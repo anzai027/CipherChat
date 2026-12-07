@@ -67,3 +67,53 @@ Get-Content build/v01/Testing/Temporary/crypto-qt.txt
 将上述三条 CMake / CTest 命令的构建目录改为全新的 `build/v01-final`，复用已下载的源码包缓存。新目录有独立的 Cargo target、CMake 缓存和 C++ 产物。Ninja 完成 35 步，配置、构建和测试均返回 0。CTest 共 3/3 通过，耗时 15.26 秒。启动、密码、Rust 三个入口分别耗时 0.19、0.14、14.84 秒。
 
 总结阶段在同一 build/v01-final 目录重新配置、增量构建并运行全部测试，退出码 0。三个入口分别用时 0.13、0.12、2.55 秒，CTest 共 3/3 通过，耗时 2.82 秒。
+
+## v0.2 网络验收
+
+2026-12-07，Windows x64、MSVC、Qt 6.12.1、Release、Ninja。沿用 v0.1 已验证的构建目录和离线 Cargo 缓存。证书生成使用本机 Python 3 和 OpenSSL 3.5.7。完整测试要求允许本机回环 TCP 连接。
+
+在项目根目录的 Visual Studio x64 开发命令提示符执行以下命令。本次由本地 build/verify.cmd v01-final 顺序执行配置、构建与 CTest；build 目录的辅助文件不随源码提交。
+
+```bat
+set "CARGO_HOME=%CD%\build\registry"
+set "CARGO_NET_OFFLINE=true"
+set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+cmake -S . -B build/v01-final -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=%CD%\build\sdk" "-DPROTOC=C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe"
+cmake --build build/v01-final
+ctest --test-dir build/v01-final --output-on-failure --no-tests=error
+```
+
+最终退出码 0，4/4 通过，总计 8.96 秒。启动回归 0.09 秒，密码模块 0.03 秒，Rust FFI 0.40 秒，网络集成 8.39 秒。
+
+| 用例（tests/network.cpp） | 实际验证 |
+|---|---|
+| frames | 逐字节分片、同一缓冲的连续帧、零长、超长、损坏 JSON、数组根节点 |
+| routing | 单独服务器进程，三个客户端对象建立独立 TLS 连接。18 条私聊包含中文、8100 字节正文和 16 条连续编号消息；逐条比较内容和 ACK，第三方收到 0 条。重复昵称、离线和断开后发送均失败 |
+| windows | 三个真实 chat_client 进程离屏加载窗口，以三个昵称上线；观察者确认三个窗口退出后在线表恢复 |
+| certificateErrors | 使用错误 CA 或不匹配证书名称的连接均在登录前失败 |
+| timeout | TCP 服务接收连接但不完成 TLS 握手，客户端返回 connection_timeout |
+
+首次生成证书时本机 OpenSSL 缺少默认 openssl.cnf，已改为脚本提供最小请求配置。最初沙箱内网络测试失败，本机回环探针返回 WinError 10013。获准在沙箱外复跑后通过。未修改防火墙或系统信任库。
+
+### 手动操作
+
+在项目根目录的 PowerShell 运行。脚本要求新的目录名。测试 CA 有效期 7 天，服务器证书 6 天。私钥仅用于本地测试，客户端只加载公开的 ca.pem。
+
+```powershell
+$env:Path = "$PWD\build\sdk\bin;$env:Path"
+python scripts/certs.py build/demo-certs
+.\build\v01-final\chat_server.exe build/demo-certs/server.pem build/demo-certs/server.key 9443
+```
+
+保留服务器窗口。在另一 PowerShell 执行以下命令，分别打开三个客户端。
+
+```powershell
+$env:Path = "$PWD\build\sdk\bin;$env:Path"
+foreach ($name in 'Alice','Bob','Eve') {
+    Start-Process .\build\v01-final\chat_client.exe -ArgumentList "localhost 9443 build/demo-certs/ca.pem $name"
+}
+```
+
+Alice 选 Bob 后发送中文。Bob 应看到来自 Alice 的正文，Eve 看不到，Alice 看到确认编号。关闭 Bob，另两个窗口应刷新收件人列表。再开一个名为 Alice 的窗口，可看到 duplicate_name。结束后关闭窗口，在服务器终端按 Ctrl+C。
+
+限制：临时昵称没有持久身份认证。ACK 只确认服务器已排队转发。异常断开可能造成投递结果未知。未对 WAN、长期静默掉线、生产证书轮换或满队列压力进行验证。下一阶段用 libsignal 密文和公开预密钥材料替换测试正文，并复验三方隔离。
