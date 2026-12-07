@@ -65,3 +65,5 @@ Get-Content build/v01/Testing/Temporary/crypto-qt.txt
 ## 独立目录复跑
 
 将上述三条 CMake / CTest 命令的构建目录改为全新的 `build/v01-final`，复用已下载的源码包缓存。新目录有独立的 Cargo target、CMake 缓存和 C++ 产物。Ninja 完成 35 步，配置、构建和测试均返回 0。CTest 共 3/3 通过，耗时 15.26 秒。启动、密码、Rust 三个入口分别耗时 0.19、0.14、14.84 秒。
+
+总结阶段在同一 build/v01-final 目录重新配置、增量构建并运行全部测试，退出码 0。三个入口分别用时 0.13、0.12、2.55 秒，CTest 共 3/3 通过，耗时 2.82 秒。
