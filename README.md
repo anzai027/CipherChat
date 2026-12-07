@@ -1,0 +1,33 @@
+# CipherChat
+
+CipherChat 是一个面向 Windows x64 的 C++ 课程项目，计划实现端到端加密聊天。v0.0 提供一个 Qt Quick 启动窗口和一个 Qt Test 启动测试。
+
+## 构建与运行
+
+准备 MSVC x64 及 Windows SDK、CMake 3.22 或更新版本、Ninja，以及 Qt 6.8 或更新版本的 Windows MSVC x64 套件。优先用 Qt 6.12，安装时选 **MSVC 2022 64-bit** 套件。套件的名称对应 Qt 预编译包使用的工具集，可搭配本项目验证所用的较新 MSVC 链接器。用 Qt 官方安装器时，可选择自己有写入权限的目录。 [Qt 安装说明](https://doc.qt.io/qt-6.12/get-and-install-qt.html) · [Microsoft ABI 兼容说明](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017)
+
+从开始菜单打开 Visual Studio 的 **x64 Native Tools Command Prompt**，再输入 `pwsh -NoProfile`。进入项目根目录，将 `$qt` 改成实际套件的目录，即包含 `bin` 和 `lib` 的那一级。
+
+```powershell
+$qt = (Resolve-Path '.\build\sdk').Path
+cmake -S . -B build/windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$qt"
+cmake --build build/windows
+ctest --test-dir build/windows --output-on-failure --no-tests=error
+$env:Path = "$qt/bin;$env:Path"
+& .\build\windows\cipherchat.exe
+```
+
+以上 `$qt` 指向本机验证时解压的 Qt 套件。如果你使用了 Qt 安装器，将这一行改为实际套件路径，例如 `$qt = 'C:/Qt/6.12.1/msvc2022_64'`。
+
+程序会打开标题为 CipherChat 的窗口，用关闭按钮退出。CTest 会启动同一个程序，使用离屏模式加载 QML 并自动退出。Qt Test 校验进程正常退出和返回码。默认启用测试，构建产物在 `build/`。本机的版本和运行结果见 [验证记录](DEPENDENCIES.md#构建和测试结果)。
+
+## 项目资料
+
+| 文件 | 内容 |
+| --- | --- |
+| [课程任务书](理论课期末课程项目.pdf)、[项目介绍](项目介绍.md) | 原始资料 |
+| [REQUIREMENTS.md](REQUIREMENTS.md)、[ROADMAP.md](ROADMAP.md) | 验收条件和实施顺序 |
+| [ARCHITECTURE.md](ARCHITECTURE.md)、[DECISIONS.md](DECISIONS.md) | 模块职责及技术选择 |
+| [SECURITY.md](SECURITY.md)、[DEPENDENCIES.md](DEPENDENCIES.md) | 安全设计、依赖依据和本机验证记录 |
+| [AGENTS.md](AGENTS.md) | 开发和协作约定 |
+| [v0.0 开发总结与验收](docs/v0.0-summary.md) | 核心源码位置、设计理由、实际测试及课程报告素材 |
