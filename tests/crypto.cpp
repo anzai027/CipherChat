@@ -1,7 +1,40 @@
 #include "engine.h"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
 #include <QtTest>
 #include <array>
+#include <cstdio>
 #include <memory>
+
+// 子进程只在匿名管道中传递本次测试的快照。
+static int checkpoint(bool save) {
+    CryptoEngine alice(CryptoEngine::Role::Alice), bob(CryptoEngine::Role::Bob);
+    QFile pipe;
+    if (save) {
+        if (!alice.trust(bob.identity().data).ok() || !bob.trust(alice.identity().data).ok()
+            || !alice.establish(bob.bundle().data).ok()) return 1;
+        auto old = alice.encrypt("before");
+        if (!old.ok() || bob.decrypt(old.data).data != "before") return 2;
+        auto a = alice.save();
+        auto b = bob.save();
+        if (!a.ok() || !b.ok() || !pipe.open(stdout, QIODevice::WriteOnly)) return 3;
+        QJsonArray snapshots{QString::fromLatin1(a.data.toBase64()),
+                             QString::fromLatin1(b.data.toBase64()),
+                             QString::fromLatin1(old.data.toBase64())};
+        auto bytes = QJsonDocument(snapshots).toJson(QJsonDocument::Compact);
+        return pipe.write(bytes) == bytes.size() && pipe.flush() ? 0 : 4;
+    }
+    if (!pipe.open(stdin, QIODevice::ReadOnly)) return 5;
+    auto snapshots = QJsonDocument::fromJson(pipe.readAll()).array();
+    if (snapshots.size() != 3) return 6;
+    auto unpack = [&](int i) { return QByteArray::fromBase64(snapshots[i].toString().toLatin1()); };
+    if (!alice.restore(unpack(0)).ok() || !bob.restore(unpack(1)).ok()) return 7;
+    if (bob.decrypt(unpack(2)).error != CryptoEngine::Error::Duplicate) return 8;
+    if (alice.decrypt(bob.encrypt("after").data).data != "after") return 9;
+    return bob.decrypt(alice.encrypt("again").data).data == "again" ? 0 : 10;
+}
 
 class Crypto : public QObject {
     Q_OBJECT
@@ -65,6 +98,66 @@ private slots:
         QCOMPARE(alice->establish(other.bundle().data).error, Error::Identity);
         QCOMPARE(bob->decrypt(alice->encrypt("trusted").data).data, "trusted");
     }
+    void volume() {
+        auto before = alice->save();
+        QVERIFY(before.ok());
+        for (int i = 0; i < 256; ++i) {
+            auto text = QByteArray::number(i) + " 中 English 🙂 with spaces";
+            auto cipher = alice->encrypt(text);
+            QVERIFY(cipher.ok());
+            auto plain = bob->decrypt(cipher.data);
+            QVERIFY(plain.ok());
+            QCOMPARE(plain.data, text);
+        }
+        auto after = alice->save();
+        QVERIFY(after.ok() && before.data != after.data);
+    }
+    void lengths() {
+        for (int size : {0, 1, 999, 1000, 1024, 8192}) {
+            QByteArray text(size, 'x');
+            auto cipher = alice->encrypt(text);
+            QVERIFY(cipher.ok());
+            auto plain = bob->decrypt(cipher.data);
+            QVERIFY(plain.ok());
+            QCOMPARE(plain.data, text);
+        }
+    }
+    void wrongKey() {
+        CryptoEngine other(Role::Bob);
+        QVERIFY(other.trust(alice->identity().data).ok());
+        auto cipher = alice->encrypt("only Bob");
+        QVERIFY(cipher.ok());
+        auto rejected = other.decrypt(cipher.data);
+        QVERIFY(!rejected.ok() && rejected.data.isEmpty());
+        QCOMPARE(bob->decrypt(cipher.data).data, "only Bob");
+    }
+    void rejectedEncryption() {
+        auto before = alice->save();
+        QVERIFY(before.ok());
+        auto rejected = alice->encrypt(QByteArray(1024 * 1024 + 1, 'x'));
+        QCOMPARE(rejected.error, Error::Invalid);
+        QVERIFY(rejected.data.isEmpty());
+        auto after = alice->save();
+        QVERIFY(after.ok() && before.data == after.data);
+        QCOMPARE(bob->decrypt(alice->encrypt("still valid").data).data, "still valid");
+    }
+    void restart() {
+        QProcess writer;
+        writer.start(QCoreApplication::applicationFilePath(), {"--save"});
+        QVERIFY(writer.waitForFinished(15000));
+        QCOMPARE(writer.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(writer.exitCode(), 0);
+        auto bytes = writer.readAllStandardOutput();
+        QVERIFY(!bytes.isEmpty());
+        QProcess reader;
+        reader.start(QCoreApplication::applicationFilePath(), {"--restore"});
+        QVERIFY(reader.waitForStarted());
+        QCOMPARE(reader.write(bytes), bytes.size());
+        reader.closeWriteChannel();
+        QVERIFY(reader.waitForFinished(15000));
+        QCOMPARE(reader.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(reader.exitCode(), 0);
+    }
     void recovery() {
         auto old = alice->encrypt("before");
         QVERIFY(old.ok());
@@ -84,5 +177,12 @@ private slots:
     }
 };
 
-QTEST_APPLESS_MAIN(Crypto)
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    const auto args = app.arguments();
+    if (args.size() == 2 && args[1] == "--save") return checkpoint(true);
+    if (args.size() == 2 && args[1] == "--restore") return checkpoint(false);
+    Crypto test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "crypto.moc"
