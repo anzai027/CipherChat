@@ -1,0 +1,23 @@
+[package]
+name = "cipherchat-crypto"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", rev = "10415b1cce9e96880e6c0161d0380ec133790efc" }
+rand = "0.9.4"
+serde = { version = "1", features = ["derive"] }
+zeroize = "1"
+serde_json = "1"
+futures-util = "0.3"
+
+[profile.release]
+panic = "unwind"
+overflow-checks = true
+
+[dev-dependencies]
+prost = "0.14"
+spqr = { git = "https://github.com/signalapp/SparsePostQuantumRatchet.git", tag = "v1.7.0", features = ["test-utils"] }

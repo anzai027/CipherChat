@@ -1,0 +1,38 @@
+#include "engine.h"
+#include <cstddef>
+#include <cstdint>
+
+struct Buffer { std::uint8_t *data; std::size_t size; };
+extern "C" {
+int cc_create(std::uint8_t role, Engine **engine);
+int cc_call(Engine *engine, std::uint32_t op, const std::uint8_t *input, std::size_t size, Buffer *out);
+void cc_destroy(Engine *engine);
+void cc_release(Buffer *out);
+}
+
+void CryptoEngine::Deleter::operator()(Engine *value) const noexcept { cc_destroy(value); }
+
+CryptoEngine::CryptoEngine(Role role) {
+    Engine *value = nullptr;
+    status = static_cast<Error>(cc_create(static_cast<std::uint8_t>(role), &value));
+    engine.reset(value);
+}
+
+CryptoEngine::Result CryptoEngine::call(unsigned op, const QByteArray &input) {
+    if (!engine) return {status == Error::Ok ? Error::Invalid : status, {}};
+    Buffer out{};
+    auto guard = std::unique_ptr<Buffer, decltype(&cc_release)>(&out, cc_release);
+    auto bytes = reinterpret_cast<const std::uint8_t *>(input.constData());
+    auto error = static_cast<Error>(cc_call(engine.get(), op, bytes, input.size(), &out));
+    if (error != Error::Ok || !out.size) return {error, {}};
+    return {error, QByteArray(reinterpret_cast<const char *>(out.data), static_cast<qsizetype>(out.size))};
+}
+
+CryptoEngine::Result CryptoEngine::identity() { return call(1); }
+CryptoEngine::Result CryptoEngine::bundle() { return call(2); }
+CryptoEngine::Result CryptoEngine::trust(const QByteArray &key) { return call(3, key); }
+CryptoEngine::Result CryptoEngine::establish(const QByteArray &bundle) { return call(4, bundle); }
+CryptoEngine::Result CryptoEngine::encrypt(const QByteArray &plain) { return call(5, plain); }
+CryptoEngine::Result CryptoEngine::decrypt(const QByteArray &cipher) { return call(6, cipher); }
+CryptoEngine::Result CryptoEngine::save() { return call(7); }
+CryptoEngine::Result CryptoEngine::restore(const QByteArray &snapshot) { return call(8, snapshot); }

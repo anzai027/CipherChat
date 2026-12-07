@@ -45,3 +45,5 @@
 | 将 `CIPHERCHAT_EXE` 指向不存在的程序，直接运行 Qt Test | `loadsWindow()` 报启动失败 | 按预期失败，系统报告找不到指定文件 |
 
 用 `cmake --build build/windows --clean-first` 清理并重建后，CTest 仍为 1/1 通过，单项耗时 0.23 秒。CTest 日志位于 `build/windows/Testing/Temporary/LastTest.log`，同目录还有 Qt Test 的正常与失败验证日志。
+
+当前密码模块的版本、许可证、上游锁文件与项目锁文件的区别见 [v0.1 集成记录](docs/v0.1-crypto.md)。

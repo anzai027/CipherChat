@@ -1,0 +1,33 @@
+#pragma once
+
+#include <QByteArray>
+#include <memory>
+
+struct Engine;
+
+class CryptoEngine final {
+public:
+    enum class Role : unsigned char { Alice, Bob };
+    enum class Error { Ok, Invalid, Identity, Duplicate, Protocol, Internal };
+    struct Result {
+        Error error;
+        QByteArray data;
+        bool ok() const { return error == Error::Ok; }
+    };
+
+    explicit CryptoEngine(Role role);
+    Result identity();
+    Result bundle();
+    Result trust(const QByteArray &key);
+    Result establish(const QByteArray &bundle);
+    Result encrypt(const QByteArray &plain);
+    Result decrypt(const QByteArray &cipher);
+    Result save();
+    Result restore(const QByteArray &snapshot);
+
+private:
+    struct Deleter { void operator()(Engine *engine) const noexcept; };
+    std::unique_ptr<Engine, Deleter> engine;
+    Error status;
+    Result call(unsigned op, const QByteArray &input = {});
+};
