@@ -22,6 +22,7 @@ public:
     Result fingerprint();
     Result identity();
     Result bundle();
+    Result issue();
     Result trust(const QByteArray &key);
     Result establish(const QByteArray &bundle);
     Result encrypt(const QByteArray &plain);

@@ -50,3 +50,5 @@ CryptoEngine::Result CryptoEngine::select(const Endpoint &local, const Endpoint 
 }
 
 CryptoEngine::Result CryptoEngine::fingerprint() { return call(10); }
+
+CryptoEngine::Result CryptoEngine::issue() { return call(11); }

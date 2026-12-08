@@ -35,8 +35,14 @@ fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn first() -> u32 {
+    1
+}
+
 #[derive(Serialize, Deserialize)]
 struct Bundle {
+    #[serde(default = "first")]
+    slot: u32,
     registration: u32,
     identity: Vec<u8>,
     single: Vec<u8>,
@@ -83,6 +89,10 @@ pub struct State {
     remote: Option<Endpoint>,
     #[serde(default)]
     contacts: BTreeMap<String, Contact>,
+    #[serde(default = "first")]
+    serial: u32,
+    #[serde(default)]
+    reserve: BTreeMap<u32, (Vec<u8>, Vec<u8>)>,
     registration: u32,
     identity: Vec<u8>,
     single: Option<Vec<u8>>,
@@ -124,6 +134,8 @@ impl State {
             .map_err(|_| Error::Internal)?;
         Ok(Self {
             version: 1,
+            serial: 1,
+            reserve: BTreeMap::new(),
             role,
             local: None,
             remote: None,
@@ -157,6 +169,14 @@ impl State {
         if let Some(data) = &self.kyber {
             store
                 .save_kyber_pre_key(1.into(), &KyberPreKeyRecord::deserialize(data)?)
+                .await?;
+        }
+        for (slot, (single, kyber)) in &self.reserve {
+            store
+                .save_pre_key((*slot).into(), &PreKeyRecord::deserialize(single)?)
+                .await?;
+            store
+                .save_kyber_pre_key((*slot).into(), &KyberPreKeyRecord::deserialize(kyber)?)
                 .await?;
         }
         if let Some(key) = &self.trusted {
@@ -225,11 +245,44 @@ impl State {
         let pair = store.get_identity_key_pair().await?;
         match op {
             1 => return Ok(pair.identity_key().serialize().into()),
-            2 => {
-                let single = store.get_pre_key(1.into()).await?;
+            2 | 11 => {
+                let slot = if op == 11 {
+                    if self.reserve.len() >= 32 {
+                        return Err(Error::Invalid);
+                    }
+                    self.serial.checked_add(1).ok_or(Error::Invalid)?
+                } else {
+                    1
+                };
+                let fresh = if op == 11 {
+                    let ec = KeyPair::generate(&mut rng);
+                    let kem = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
+                    let signature = pair
+                        .private_key()
+                        .calculate_signature(&kem.public_key.serialize(), &mut rng)
+                        .map_err(|_| Error::Internal)?;
+                    let time = Timestamp::from_epoch_millis(
+                        now.duration_since(UNIX_EPOCH)
+                            .map_err(|_| Error::Internal)?
+                            .as_millis() as u64,
+                    );
+                    Some((
+                        PreKeyRecord::new(slot.into(), &ec),
+                        KyberPreKeyRecord::new(slot.into(), time, &kem, &signature),
+                    ))
+                } else {
+                    None
+                };
+                let (single, kyber) = match fresh {
+                    Some(records) => records,
+                    None => (
+                        store.get_pre_key(1.into()).await?,
+                        store.get_kyber_pre_key(1.into()).await?,
+                    ),
+                };
                 let signed = store.get_signed_pre_key(1.into()).await?;
-                let kyber = store.get_kyber_pre_key(1.into()).await?;
-                return encode(&Bundle {
+                let public = encode(&Bundle {
+                    slot,
                     registration: self.registration,
                     identity: pair.identity_key().serialize().into(),
                     single: single.public_key()?.serialize().into(),
@@ -237,7 +290,13 @@ impl State {
                     signature: signed.signature()?,
                     kyber: kyber.public_key()?.serialize().into(),
                     proof: kyber.signature()?,
-                });
+                })?;
+                if op == 11 {
+                    self.reserve
+                        .insert(slot, (single.serialize()?, kyber.serialize()?));
+                    self.serial = slot;
+                }
+                return Ok(public);
             }
             3 => {
                 let key = IdentityKey::decode(data)?;
@@ -300,13 +359,13 @@ impl State {
                     b.registration,
                     remote.device_id(),
                     Some((
-                        1.into(),
+                        b.slot.into(),
                         PublicKey::deserialize(&b.single).map_err(|_| Error::Invalid)?,
                     )),
                     1.into(),
                     PublicKey::deserialize(&b.signed).map_err(|_| Error::Invalid)?,
                     b.signature,
-                    1.into(),
+                    b.slot.into(),
                     kem::PublicKey::deserialize(&b.kyber)?,
                     b.proof,
                     IdentityKey::decode(pin)?,
@@ -350,7 +409,10 @@ impl State {
                         if msg.identity_key().serialize().as_ref() != pin {
                             return Err(Error::Identity);
                         }
-                        if msg.pre_key_id().is_none() {
+                        if msg.pre_key_id().is_none()
+                            || msg.pre_key_id().map(u32::from)
+                                != msg.kyber_pre_key_id().map(u32::from)
+                        {
                             return Err(Error::Invalid);
                         }
                         CiphertextMessage::PreKeySignalMessage(msg)
@@ -377,7 +439,10 @@ impl State {
             .await?
             .ok_or(Error::Internal)?
             .serialize()?;
-        if store.all_pre_key_ids().next().is_none() {
+        let remaining: std::collections::BTreeSet<u32> =
+            store.all_pre_key_ids().copied().map(u32::from).collect();
+        self.reserve.retain(|slot, _| remaining.contains(slot));
+        if !remaining.contains(&1) {
             self.single = None;
             self.kyber = None;
         }
