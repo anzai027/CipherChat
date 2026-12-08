@@ -1,0 +1,63 @@
+net17
+PASS   : NetworkTest::initTestCase()
+QINFO  : NetworkTest::occupied() NET-17 default output bytes 66 Port 55094: address in use (The bound address is already in use)
+PASS   : NetworkTest::occupied()
+PASS   : NetworkTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 5294ms
+
+network-fixed
+PASS   : NetworkTest::initTestCase()
+PASS   : NetworkTest::frames()
+PASS   : NetworkTest::routing()
+PASS   : NetworkTest::segmentation()
+PASS   : NetworkTest::bounds()
+PASS   : NetworkTest::windows()
+PASS   : NetworkTest::certificateErrors()
+PASS   : NetworkTest::timeout()
+PASS   : NetworkTest::expired()
+PASS   : NetworkTest::missingCa()
+PASS   : NetworkTest::plaintext()
+PASS   : NetworkTest::wire()
+QINFO  : NetworkTest::occupied() NET-17 default output bytes 66 Port 53645: address in use (The bound address is already in use)
+PASS   : NetworkTest::occupied()
+PASS   : NetworkTest::disconnections()
+PASS   : NetworkTest::reconnect()
+PASS   : NetworkTest::validation()
+PASS   : NetworkTest::cleanupTestCase()
+Totals: 17 passed, 0 failed, 0 skipped, 0 blacklisted, 19835ms
+
+crypto-fixed
+PASS   : Crypto::initTestCase()
+PASS   : Crypto::exchange()
+PASS   : Crypto::tamper()
+PASS   : Crypto::identity()
+PASS   : Crypto::volume()
+PASS   : Crypto::lengths()
+PASS   : Crypto::wrongKey()
+PASS   : Crypto::rejectedEncryption()
+PASS   : Crypto::restart()
+PASS   : Crypto::recovery()
+PASS   : Crypto::cleanupTestCase()
+Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 159ms
+
+perf-before
+{"clients": 32, "tcp": 32, "tls": 32, "login": 32, "sent": 3200, "ack": 3200, "received": 3200, "duplicates": 0, "disconnects": 0, "seconds": 0.8698, "per_second": 3679.1, "mean_ms": 7.611, "cpu_percent": 5.5, "peak_mib": 26.83, "p50_ms": 7.39, "p95_ms": 12.225, "p99_ms": 13.94}
+{"clients": 63, "tcp": 63, "tls": 63, "login": 63, "sent": 6300, "ack": 6300, "received": 6300, "duplicates": 0, "disconnects": 0, "seconds": 1.8817, "per_second": 3348.0, "mean_ms": 17.871, "cpu_percent": 5.29, "peak_mib": 30.77, "p50_ms": 16.861, "p95_ms": 27.058, "p99_ms": 30.294}
+{"clients": 64, "tcp": 64, "tls": 64, "login": 64, "sent": 6400, "ack": 6400, "received": 6400, "duplicates": 0, "disconnects": 0, "seconds": 1.782, "per_second": 3591.5, "mean_ms": 15.846, "cpu_percent": 5.21, "peak_mib": 30.8, "p50_ms": 14.139, "p95_ms": 28.135, "p99_ms": 46.915}
+{"requested": 65, "tcp": 65, "tls": 65, "login": 64, "error": "[WinError 64] The specified network name is no longer available", "sent": 0}
+{"requested": 80, "tcp": 65, "tls": 65, "login": 64, "error": "[WinError 64] The specified network name is no longer available", "sent": 0}
+{"requested": 100, "tcp": 65, "tls": 65, "login": 64, "error": "[WinError 64] The specified network name is no longer available", "sent": 0}
+
+perf-fixed
+{"clients": 2, "tcp": 2, "tls": 2, "login": 2, "sent": 200, "ack": 200, "received": 200, "duplicates": 0, "disconnects": 0, "seconds": 0.0872, "per_second": 2292.4, "mean_ms": 0.728, "cpu_percent": 4.48, "peak_mib": 22.58, "p50_ms": 0.672, "p95_ms": 1.306, "p99_ms": 1.976}
+{"clients": 10, "tcp": 10, "tls": 10, "login": 10, "sent": 1000, "ack": 1000, "received": 1000, "duplicates": 0, "disconnects": 0, "seconds": 0.2963, "per_second": 3375.4, "mean_ms": 2.477, "cpu_percent": 4.61, "peak_mib": 23.63, "p50_ms": 2.392, "p95_ms": 4.037, "p99_ms": 5.205}
+{"clients": 32, "tcp": 32, "tls": 32, "login": 32, "sent": 3200, "ack": 3200, "received": 3200, "duplicates": 0, "disconnects": 0, "seconds": 0.7572, "per_second": 4226.1, "mean_ms": 6.344, "cpu_percent": 6.06, "peak_mib": 26.96, "p50_ms": 5.902, "p95_ms": 11.644, "p99_ms": 15.514}
+{"clients": 50, "tcp": 50, "tls": 50, "login": 50, "sent": 5000, "ack": 5000, "received": 5000, "duplicates": 0, "disconnects": 0, "seconds": 1.5694, "per_second": 3185.9, "mean_ms": 13.57, "cpu_percent": 5.29, "peak_mib": 29.06, "p50_ms": 13.203, "p95_ms": 22.522, "p99_ms": 27.004}
+{"clients": 63, "tcp": 63, "tls": 63, "login": 63, "sent": 6300, "ack": 6300, "received": 6300, "duplicates": 0, "disconnects": 0, "seconds": 1.7579, "per_second": 3583.9, "mean_ms": 16.314, "cpu_percent": 5.72, "peak_mib": 30.95, "p50_ms": 15.18, "p95_ms": 25.549, "p99_ms": 36.582}
+{"clients": 64, "tcp": 64, "tls": 64, "login": 64, "sent": 6400, "ack": 6400, "received": 6400, "duplicates": 0, "disconnects": 0, "seconds": 1.7351, "per_second": 3688.6, "mean_ms": 16.197, "cpu_percent": 5.23, "peak_mib": 31.0, "p50_ms": 16.256, "p95_ms": 22.573, "p99_ms": 26.291}
+{"clients": 65, "tcp": 65, "tls": 65, "login": 65, "sent": 6500, "ack": 6500, "received": 6500, "duplicates": 0, "disconnects": 0, "seconds": 1.7109, "per_second": 3799.2, "mean_ms": 16.018, "cpu_percent": 5.65, "peak_mib": 31.01, "p50_ms": 16.113, "p95_ms": 23.774, "p99_ms": 27.591}
+{"clients": 80, "tcp": 80, "tls": 80, "login": 80, "sent": 8000, "ack": 8000, "received": 8000, "duplicates": 0, "disconnects": 0, "seconds": 2.4512, "per_second": 3263.7, "mean_ms": 23.622, "cpu_percent": 5.06, "peak_mib": 33.12, "p50_ms": 23.56, "p95_ms": 32.161, "p99_ms": 35.53}
+{"clients": 100, "tcp": 100, "tls": 100, "login": 100, "sent": 10000, "ack": 10000, "received": 10000, "duplicates": 0, "disconnects": 0, "seconds": 3.1759, "per_second": 3148.7, "mean_ms": 29.72, "cpu_percent": 5.01, "peak_mib": 35.99, "p50_ms": 29.919, "p95_ms": 41.576, "p99_ms": 56.214}
+
+perf-burst
+{"clients": 100, "tcp": 100, "tls": 100, "login": 100, "sent": 10000, "ack": 10000, "received": 10000, "duplicates": 0, "disconnects": 0, "seconds": 3.7501, "per_second": 2666.6, "mean_ms": 31.974, "cpu_percent": 4.66, "peak_mib": 38.61, "p50_ms": 30.012, "p95_ms": 58.46, "p99_ms": 85.647}

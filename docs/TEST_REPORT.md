@@ -246,3 +246,47 @@ foreach ($name in 'Alice','Bob','Eve') {
 Alice 选 Bob 后发送中文。Bob 应看到来自 Alice 的正文，Eve 看不到，Alice 看到确认编号。关闭 Bob，另两个窗口应刷新收件人列表。再开一个名为 Alice 的窗口，可看到 duplicate_name。结束后关闭窗口，在服务器终端按 Ctrl+C。
 
 限制：临时昵称没有持久身份认证。ACK 只确认服务器已排队转发。异常断开可能造成投递结果未知。未对 WAN、长期静默掉线、生产证书轮换或满队列压力进行验证。下一阶段用 libsignal 密文和公开预密钥材料替换测试正文，并复验三方隔离。
+
+## 2026-12-08 验收修复复跑
+
+基线 d88cafa。NET-17 修复 c41c804，PERF-04 修复 32ed8cb。历史 62/64 记录见上，本次按相同 Test ID、原输入、原断言重新验收。原 64 项为 **64 PASS、0 FAIL、0 BLOCKED、0 SKIPPED**。新增独立场景 8 项均通过，合计 72/72。CTest、Qt 生命周期项及重复运行不叠加计数。[逐用例输出及前后原始负载记录](evidence/acceptance-fix.txt)
+
+| 原组别 | 通过数 | 本次证据 |
+|---|---:|---|
+| CRYPTO | 15/15 | crypto_test 全部用例，Rust boundaries 及另一协议用例通过 |
+| NET | 20/20 | network_test、下列负载档，occupied 移除 XFAIL，保留原端口号和 in use 断言 |
+| PROTO | 15/15 | 原 frames、bounds、segmentation、validation 用例均通过 |
+| TLS | 10/10 | 原证书与连接用例通过；静态复查 client.cpp 仍限制 TLS 1.3、VerifyPeer、指定 CA 和校验名，src 无 ignoreSslErrors、VerifyNone |
+| PERF | 4/4 | 原 2、10、50、100 档逐人登录后并发收发，每人 100 条，每条 1024 字节 |
+| 新增 | 8/8 | 缺证书不会误报占用、原服务继续接纳登录、32/63/64/65/80 五档、100 并行握手后并发收发 |
+
+**实际执行。** Windows x64、MSVC Release、Qt 6.12.1。本地回环，复用 SDK 与 Cargo 下载缓存。首次增量编译发现过期证书测试仍按布尔值调用启动接口（C2440），改为检查成功时的空错误字符串，保留原过期证书拒绝断言。全新 build/acceptance-fixed 完成 56/56 步，CTest 4/4、退出 0，共 44.85 秒（启动 0.43、密码 0.34、Rust 24.02、网络 19.93）。另行直接运行 Qt 得到 11 和 17 个通过项，均含生命周期项；Rust 2/2。命令如下，Qt 直接运行时另设置 CERT_SCRIPT、CERT_PYTHON 以及 Rust DLL 搜索路径。
+
+```powershell
+$env:PROTOC='C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe'
+$env:CARGO_NET_OFFLINE='true'
+$env:Path="$PWD/build/sdk/bin;$env:Path"
+scripts/acceptance.cmd build/acceptance-fixed
+python scripts/load.py build/acceptance-release --counts 32 63 64 65 80 100
+python scripts/load.py build/acceptance-fixed
+python scripts/load.py build/acceptance-fixed --counts 100 --parallel
+```
+
+**端口占用。** 旧版默认输出 0 字节；强制 Qt 日志仍只有通用提示。新版真实输出示例为 `Port 55094: address in use (The bound address is already in use)`，退出码 1，原服务仍可登录。Windows 子系统原已设为 Console。listen.cpp 直接写 stderr，server.cpp 的 ChatServer::start 用 serverError 区分 AddressInUseError，并携带 errorString。
+
+**容量定位。** 同一脚本、同机、同等证书验证运行旧版：32/63/64 档均完成全部消息；65/80/100 档均在第 65 次尝试记录 TCP=65、TLS=65、登录=64、WinError 64，整档未进入发消息阶段，脚本最终退出 2。旧 server.cpp 在 nextPendingConnection 取出已握手连接后，用 children().size() >= 64 触发 abort。修复后 server.cpp 每接纳一个会话加一、断开减一，上限见 network.h（128）。监听队列、TLS 握手和登录的 5 秒期限、系统 socket 配置、证书验证及负载总限时均保持原值。Qt 的 pending 队列管理待取出的连接，事件循环在收到信号时循环取出；成功跑过同机 100 并行握手也验证了旧边界来自应用层。[Qt 监听队列接口](https://doc.qt.io/qt-6/qtcpserver.html)
+
+| 建连方式 | 请求 | TCP/TLS/登录 | 发/ACK/收 | 丢失/重复/断线 | 条/秒 | P50/P95/P99 毫秒 | CPU % / 峰值 MiB |
+|---|---:|---|---|---|---:|---|---|
+| 依次 | 2 | 2/2/2 | 200/200/200 | 0/0/0 | 2292.4 | 0.672/1.306/1.976 | 4.48 / 22.58 |
+| 依次 | 10 | 10/10/10 | 1000/1000/1000 | 0/0/0 | 3375.4 | 2.392/4.037/5.205 | 4.61 / 23.63 |
+| 依次 | 32 | 32/32/32 | 3200/3200/3200 | 0/0/0 | 4226.1 | 5.902/11.644/15.514 | 6.06 / 26.96 |
+| 依次 | 50 | 50/50/50 | 5000/5000/5000 | 0/0/0 | 3185.9 | 13.203/22.522/27.004 | 5.29 / 29.06 |
+| 依次 | 63 | 63/63/63 | 6300/6300/6300 | 0/0/0 | 3583.9 | 15.18/25.549/36.582 | 5.72 / 30.95 |
+| 依次 | 64 | 64/64/64 | 6400/6400/6400 | 0/0/0 | 3688.6 | 16.256/22.573/26.291 | 5.23 / 31.0 |
+| 依次 | 65 | 65/65/65 | 6500/6500/6500 | 0/0/0 | 3799.2 | 16.113/23.774/27.591 | 5.65 / 31.01 |
+| 依次 | 80 | 80/80/80 | 8000/8000/8000 | 0/0/0 | 3263.7 | 23.56/32.161/35.53 | 5.06 / 33.12 |
+| 依次 | 100 | 100/100/100 | 10000/10000/10000 | 0/0/0 | 3148.7 | 29.919/41.576/56.214 | 5.01 / 35.99 |
+| 并行 | 100 | 100/100/100 | 10000/10000/10000 | 0/0/0 | 2666.6 | 30.012/58.46/85.647 | 4.66 / 38.61 |
+
+所有客户端登录后保持连接，由不同客户端并发发送并校验发件人、编号及完整正文。延迟从写请求前计到收件客户端解析正文后；CPU 为消息阶段服务端进程占全机逻辑 CPU 的平均比例，内存为服务端进程峰值工作集。吞吐按实收正文计，排除握手和登录。两次修复后负载命令退出 0。以上是单机单轮测量，期间另有回归测试运行。

@@ -36,3 +36,9 @@ Critical、High 均未确认。时间显示缺失为课程功能差距。完整�
 - 客户端要求 TLS 1.3、指定证书颁发机构（CA）、核验主机名和 VerifyPeer。生产源码搜索 `ignoreSslErrors|VerifyNone|PauseOnSslErrors` 零命中。没有观察到明文回退。详见 TLS-01 至 TLS-10。ACK 代表服务器已写入本地转发队列，断线时消息最终状态可能未知。
 - 正文出现在客户端的预期显示控件和服务端运行内存中。审查生产输出调用未发现输出聊天正文、私钥或密码。检查四个可达基线提交中的文件名、常见私钥头、令牌及显式密码赋值，零命中。未查看不可达对象、远端、缓存或二进制内部的全部字节。git fsck 输出的 dangling 对象未改动。
 - Cargo 锁定 libsignal 和 SPQR 的提交，两者声明 AGPL-3.0-only。完整目标依赖列在[环境清单](evidence/dependencies.tsv)。Qt 动态库和 OpenSSL 运行时需按实际分发组件核对许可证与通知文件。未审定发布包的许可证履行情况。libsodium、SQLite 存储、QtKeychain 和二维码模块属于规划。
+
+## 2026-12-08 修复复核
+
+NET-17 的调用链为 listen.cpp → ChatServer::start → QSslServer::listen。旧接口仅传回布尔值，入口用 qCritical 把参数、证书和监听失败合为一条通用提示。服务器已配置 Windows Console Subsystem；原始测试显示重定向时默认读到 0 字节，强制 Qt 输出也缺少具体原因。现在入口直接写标准错误，监听失败返回端口、Qt 错误详情，仅 AddressInUseError 标为占用。缺证书单独返回错误。
+
+PERF-04 的旧实现用 QObject 子对象数量限制会话，达到 64 时主动断开已握手的连接。当前改为显式计数，每个已接纳连接占一个名额，断开即归还，上限 128（含尚未登录的会话）。握手及登录超时保持 5 秒。此上限只覆盖握手后接纳的会话；大量握手、长期占用名额及慢客户端仍值得单独测试。TLS 测试正文仍对服务器可见。
