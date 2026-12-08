@@ -13,16 +13,19 @@ add_custom_target(cipherchat_bridge
     COMMAND ${cargo_cmd} build ${options}
     BYPRODUCTS "${profile}/cipherchat_crypto.dll.lib" "${profile}/cipherchat_crypto.dll"
     VERBATIM)
-add_library(cipherchat_crypto STATIC engine.cpp)
-target_link_libraries(cipherchat_crypto PUBLIC Qt6::Core PRIVATE "${profile}/cipherchat_crypto.dll.lib")
+add_library(cipherchat_crypto STATIC engine.cpp vault.cpp)
+target_link_libraries(cipherchat_crypto PUBLIC Qt6::Core PRIVATE Crypt32 "${profile}/cipherchat_crypto.dll.lib")
 target_include_directories(cipherchat_crypto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(cipherchat_crypto cipherchat_bridge)
 
 if(BUILD_TESTING)
     qt_add_executable(crypto_test ../../tests/crypto.cpp)
     target_link_libraries(crypto_test PRIVATE cipherchat_crypto Qt6::Test)
+    qt_add_executable(storage_test ../../tests/storage.cpp)
+    target_link_libraries(storage_test PRIVATE cipherchat_crypto Qt6::Test)
+    add_test(NAME cipherchat.storage COMMAND storage_test)
     add_test(NAME cipherchat.crypto COMMAND crypto_test)
-    set_tests_properties(cipherchat.crypto PROPERTIES
+    set_tests_properties(cipherchat.crypto cipherchat.storage PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${profile};PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     add_test(NAME cipherchat.ffi COMMAND ${cargo_cmd} test ${options} --lib)
 endif()
