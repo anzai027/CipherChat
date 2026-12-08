@@ -34,3 +34,17 @@ if(BUILD_TESTING)
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};QT_QUICK_BACKEND=software"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()
+
+if(CIPHERCHAT_CRYPTO)
+    find_package(Qt6 REQUIRED COMPONENTS Sql)
+    add_library(cipherchat_directory STATIC directory.cpp)
+    target_include_directories(cipherchat_directory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(cipherchat_directory PUBLIC Qt6::Sql)
+    if(BUILD_TESTING)
+        qt_add_executable(directory_test ../../tests/directory.cpp)
+        target_link_libraries(directory_test PRIVATE cipherchat_directory cipherchat_crypto Qt6::Test)
+        add_test(NAME cipherchat.directory COMMAND directory_test)
+        set_tests_properties(cipherchat.directory PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
+endif()
