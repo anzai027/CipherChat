@@ -1,0 +1,144 @@
+name	version	declared-license	source
+aead	0.6.1	MIT OR Apache-2.0	crates.io
+aes	0.9.4	MIT OR Apache-2.0	crates.io
+aes-gcm-siv	0.12.1	MIT OR Apache-2.0	crates.io
+aho-corasick	1.1.5	Unlicense OR MIT	crates.io
+anyhow	1.0.105	MIT OR Apache-2.0	crates.io
+assert_matches	1.5.0	MIT/Apache-2.0	crates.io
+async-trait	0.1.92	MIT OR Apache-2.0	crates.io
+bitflags	2.13.2	MIT OR Apache-2.0	crates.io
+block-buffer	0.12.2	MIT OR Apache-2.0	crates.io
+block-padding	0.4.2	MIT OR Apache-2.0	crates.io
+bytes	1.12.2	MIT	crates.io
+cbc	0.2.1	MIT OR Apache-2.0	crates.io
+cfg-if	1.0.5	MIT OR Apache-2.0	crates.io
+chacha20	0.10.2	MIT OR Apache-2.0	crates.io
+cipher	0.5.2	MIT OR Apache-2.0	crates.io
+cipherchat-crypto	0.1.0	unlisted	workspace
+cmov	0.5.4	Apache-2.0 OR MIT	crates.io
+const-oid	0.10.3	Apache-2.0 OR MIT	crates.io
+const-str	1.1.0	MIT	crates.io
+cpubits	0.1.1	MIT OR Apache-2.0	crates.io
+cpufeatures	0.3.1	MIT OR Apache-2.0	crates.io
+crossbeam-deque	0.8.8	MIT OR Apache-2.0	crates.io
+crossbeam-epoch	0.9.21	MIT OR Apache-2.0	crates.io
+crossbeam-utils	0.8.23	MIT OR Apache-2.0	crates.io
+crypto-common	0.2.2	MIT OR Apache-2.0	crates.io
+ctr	0.10.1	MIT OR Apache-2.0	crates.io
+ctutils	0.4.9	Apache-2.0 OR MIT	crates.io
+curve25519-dalek	5.1.0	BSD-3-Clause	crates.io
+curve25519-dalek-derive	0.1.1	MIT/Apache-2.0	crates.io
+data-encoding	2.11.1	MIT	crates.io
+data-encoding-macro	0.1.21	MIT	crates.io
+data-encoding-macro-internal	0.1.19	MIT	crates.io
+derive_more	2.1.1	MIT	crates.io
+derive_more-impl	2.1.1	MIT	crates.io
+derive-where	1.7.0	MIT OR Apache-2.0	crates.io
+digest	0.11.3	MIT OR Apache-2.0	crates.io
+displaydoc	0.2.7	MIT OR Apache-2.0	crates.io
+either	1.19.0	MIT OR Apache-2.0	crates.io
+equivalent	1.0.3	Apache-2.0 OR MIT	crates.io
+fastrand	2.5.0	Apache-2.0 OR MIT	crates.io
+fixedbitset	0.5.9	MIT OR Apache-2.0	crates.io
+foldhash	0.1.5	Zlib	crates.io
+futures-core	0.3.34	MIT OR Apache-2.0	crates.io
+futures-macro	0.3.34	MIT OR Apache-2.0	crates.io
+futures-task	0.3.34	MIT OR Apache-2.0	crates.io
+futures-util	0.3.34	MIT OR Apache-2.0	crates.io
+getrandom	0.3.4	MIT OR Apache-2.0	crates.io
+getrandom	0.4.4	MIT OR Apache-2.0	crates.io
+ghash	0.6.0	Apache-2.0 OR MIT	crates.io
+hashbrown	0.15.5	MIT OR Apache-2.0	crates.io
+hashbrown	0.17.2	MIT OR Apache-2.0	crates.io
+hax-lib	0.3.7	Apache-2.0	crates.io
+hax-lib	0.5.0	Apache-2.0	crates.io
+hax-lib-macros	0.3.7	Apache-2.0	crates.io
+hax-lib-macros	0.5.0	Apache-2.0	crates.io
+heck	0.5.0	MIT OR Apache-2.0	crates.io
+hex	0.4.3	MIT OR Apache-2.0	crates.io
+hkdf	0.13.0	MIT OR Apache-2.0	crates.io
+hmac	0.13.0	MIT OR Apache-2.0	crates.io
+hpke-rs	0.7.0	MPL-2.0	crates.io
+hpke-rs-crypto	0.7.0	MPL-2.0	crates.io
+hybrid-array	0.4.15	MIT OR Apache-2.0	crates.io
+indexmap	2.14.2	Apache-2.0 OR MIT	crates.io
+inout	0.2.6	MIT OR Apache-2.0	crates.io
+itertools	0.15.0	MIT OR Apache-2.0	crates.io
+itoa	1.0.19	MIT OR Apache-2.0	crates.io
+libc	0.2.191	MIT OR Apache-2.0	crates.io
+libcrux-hacl-rs	0.0.5	Apache-2.0	crates.io
+libcrux-hmac	0.0.8	Apache-2.0	crates.io
+libcrux-intrinsics	0.0.8	Apache-2.0	crates.io
+libcrux-macros	0.0.3	Apache-2.0	crates.io
+libcrux-ml-kem	0.0.10	Apache-2.0	crates.io
+libcrux-platform	0.0.3	Apache-2.0	crates.io
+libcrux-secrets	0.0.6	Apache-2.0	crates.io
+libcrux-sha2	0.0.8	Apache-2.0	crates.io
+libcrux-sha3	0.0.10	Apache-2.0	crates.io
+libcrux-traits	0.0.8	Apache-2.0	crates.io
+libsignal-core	0.1.0	AGPL-3.0-only	git+https://github.com/signalapp/libsignal?rev=10415b1cce9e96880e6c0161d0380ec133790efc#10415b1cce9e96880e6c0161d0380ec133790efc
+libsignal-debug	0.1.0	AGPL-3.0-only	git+https://github.com/signalapp/libsignal?rev=10415b1cce9e96880e6c0161d0380ec133790efc#10415b1cce9e96880e6c0161d0380ec133790efc
+libsignal-protocol	0.1.0	AGPL-3.0-only	git+https://github.com/signalapp/libsignal?rev=10415b1cce9e96880e6c0161d0380ec133790efc#10415b1cce9e96880e6c0161d0380ec133790efc
+log	0.4.35	MIT OR Apache-2.0	crates.io
+memchr	2.8.4	Unlicense OR MIT	crates.io
+multimap	0.10.1	MIT OR Apache-2.0	crates.io
+num_enum	0.7.6	BSD-3-Clause OR MIT OR Apache-2.0	crates.io
+num_enum_derive	0.7.6	BSD-3-Clause OR MIT OR Apache-2.0	crates.io
+once_cell	1.21.4	MIT OR Apache-2.0	crates.io
+petgraph	0.8.3	MIT OR Apache-2.0	crates.io
+pin-project-lite	0.2.19	Apache-2.0 OR MIT	crates.io
+polyval	0.7.3	Apache-2.0 OR MIT	crates.io
+ppv-lite86	0.2.21	MIT OR Apache-2.0	crates.io
+prettyplease	0.3.0	MIT OR Apache-2.0	crates.io
+proc-macro-crate	3.5.0	MIT OR Apache-2.0	crates.io
+proc-macro2	1.0.107	MIT OR Apache-2.0	crates.io
+prost	0.14.6	Apache-2.0	crates.io
+prost-build	0.14.6	Apache-2.0	crates.io
+prost-derive	0.14.6	Apache-2.0	crates.io
+prost-types	0.14.6	Apache-2.0	crates.io
+quote	1.0.47	MIT OR Apache-2.0	crates.io
+rand	0.10.4	MIT OR Apache-2.0	crates.io
+rand	0.9.5	MIT OR Apache-2.0	crates.io
+rand_chacha	0.9.0	MIT OR Apache-2.0	crates.io
+rand_core	0.10.1	MIT OR Apache-2.0	crates.io
+rand_core	0.9.5	MIT OR Apache-2.0	crates.io
+rayon	1.12.0	MIT OR Apache-2.0	crates.io
+rayon-core	1.13.0	MIT OR Apache-2.0	crates.io
+regex	1.13.2	MIT OR Apache-2.0	crates.io
+regex-automata	0.4.19	MIT OR Apache-2.0	crates.io
+regex-syntax	0.8.12	MIT OR Apache-2.0	crates.io
+rustc_version	0.4.1	MIT OR Apache-2.0	crates.io
+rustversion	1.0.23	MIT OR Apache-2.0	crates.io
+semver	1.0.28	MIT OR Apache-2.0	crates.io
+serde	1.0.229	MIT OR Apache-2.0	crates.io
+serde_core	1.0.229	MIT OR Apache-2.0	crates.io
+serde_derive	1.0.229	MIT OR Apache-2.0	crates.io
+serde_json	1.0.157	MIT OR Apache-2.0	crates.io
+sha1	0.11.0	MIT OR Apache-2.0	crates.io
+sha2	0.11.3	MIT OR Apache-2.0	crates.io
+signal-crypto	0.1.0	AGPL-3.0-only	git+https://github.com/signalapp/libsignal?rev=10415b1cce9e96880e6c0161d0380ec133790efc#10415b1cce9e96880e6c0161d0380ec133790efc
+slab	0.4.12	MIT	crates.io
+sorted-vec	0.8.11	Apache-2.0	crates.io
+spqr	1.7.0	AGPL-3.0-only	git+https://github.com/signalapp/SparsePostQuantumRatchet.git?tag=v1.7.0#3a69df8f01179fce970693f072b710a8ab8dc6c2
+subtle	2.6.1	BSD-3-Clause	crates.io
+syn	2.0.119	MIT OR Apache-2.0	crates.io
+syn	3.0.10	MIT OR Apache-2.0	crates.io
+tempfile	3.27.0	MIT OR Apache-2.0	crates.io
+thiserror	2.0.21	MIT OR Apache-2.0	crates.io
+thiserror-impl	2.0.21	MIT OR Apache-2.0	crates.io
+toml_datetime	1.1.3+spec-1.1.0	MIT OR Apache-2.0	crates.io
+toml_edit	0.25.21+spec-1.1.0	MIT OR Apache-2.0	crates.io
+toml_parser	1.1.7+spec-1.1.0	MIT OR Apache-2.0	crates.io
+typenum	1.20.1	MIT OR Apache-2.0	crates.io
+unicode-ident	1.0.27	(MIT OR Apache-2.0) AND Unicode-3.0	crates.io
+universal-hash	0.6.1	MIT OR Apache-2.0	crates.io
+uuid	1.29.3	Apache-2.0 OR MIT	crates.io
+windows-link	0.2.1	MIT OR Apache-2.0	crates.io
+windows-sys	0.61.2	MIT OR Apache-2.0	crates.io
+winnow	1.0.5	MIT	crates.io
+x25519-dalek	3.0.0	BSD-3-Clause	crates.io
+zerocopy	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT	crates.io
+zerocopy-derive	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT	crates.io
+zeroize	1.9.2	Apache-2.0 OR MIT	crates.io
+zeroize_derive	1.5.0	Apache-2.0 OR MIT	crates.io
+zmij	1.0.23	MIT	crates.io

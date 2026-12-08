@@ -1,0 +1,65 @@
+Windows Release, local loopback
+[clean build and CTest]
+-- The CXX compiler identification is MSVC 19.51.36256.0
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR)
+    Finished `release` profile [optimized] target(s) in 57.87s
+[56/56] Linking CXX executable crypto_test.exe
+1/4 Test #1: cipherchat.startup ...............   Passed    0.14 sec
+2/4 Test #2: cipherchat.crypto ................   Passed    0.16 sec
+3/4 Test #3: cipherchat.ffi ...................   Passed   12.90 sec
+4/4 Test #4: cipherchat.network ...............   Passed   16.55 sec
+100% tests passed, 0 tests failed out of 4
+Total Test time (real) =  29.88 sec
+[Rust]
+test tests::boundaries ... ok
+test state::tests::protocol_evidence ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+[crypto_test]
+********* Start testing of Crypto *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : Crypto::initTestCase()
+PASS   : Crypto::exchange()
+PASS   : Crypto::tamper()
+PASS   : Crypto::identity()
+PASS   : Crypto::volume()
+PASS   : Crypto::lengths()
+PASS   : Crypto::wrongKey()
+PASS   : Crypto::rejectedEncryption()
+PASS   : Crypto::restart()
+PASS   : Crypto::recovery()
+PASS   : Crypto::cleanupTestCase()
+Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 95ms
+********* Finished testing of Crypto *********
+[network_test]
+********* Start testing of NetworkTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : NetworkTest::initTestCase()
+PASS   : NetworkTest::frames()
+PASS   : NetworkTest::routing()
+PASS   : NetworkTest::segmentation()
+PASS   : NetworkTest::bounds()
+PASS   : NetworkTest::windows()
+PASS   : NetworkTest::certificateErrors()
+PASS   : NetworkTest::timeout()
+PASS   : NetworkTest::expired()
+PASS   : NetworkTest::missingCa()
+PASS   : NetworkTest::plaintext()
+QINFO  : NetworkTest::wire() TLS-07 TLSv1.3 TLS_AES_256_GCM_SHA384 openssl OpenSSL 3.5.9 29 Sep 2026
+QINFO  : NetworkTest::wire() TLS-10 wire bytes, client/server 108 131
+PASS   : NetworkTest::wire()
+QINFO  : NetworkTest::occupied() NET-17 default output bytes 0
+QINFO  : NetworkTest::occupied() NET-17 forced stderr bytes 77 Usage: chat_server server.pem server.key port (listen or certificate error)
+XFAIL  : NetworkTest::occupied() NET-17: listener does not report the occupied port to the caller
+PASS   : NetworkTest::occupied()
+PASS   : NetworkTest::disconnections()
+PASS   : NetworkTest::reconnect()
+PASS   : NetworkTest::validation()
+PASS   : NetworkTest::cleanupTestCase()
+Totals: 17 passed, 0 failed, 0 skipped, 0 blacklisted, 15909ms
+********* Finished testing of NetworkTest *********
+[load.py]
+{"clients": 2, "sent": 200, "ack": 200, "received": 200, "duplicates": 0, "disconnects": 0, "seconds": 0.0429, "per_second": 4666.1, "mean_ms": 0.353, "cpu_percent": 0.0, "peak_mib": 22.61, "p50_ms": 0.271, "p95_ms": 0.751, "p99_ms": 2.29}
+{"clients": 10, "sent": 1000, "ack": 1000, "received": 1000, "duplicates": 0, "disconnects": 0, "seconds": 0.119, "per_second": 8404.2, "mean_ms": 0.942, "cpu_percent": 6.57, "peak_mib": 23.7, "p50_ms": 0.712, "p95_ms": 1.986, "p99_ms": 3.68}
+{"clients": 50, "sent": 5000, "ack": 5000, "received": 5000, "duplicates": 0, "disconnects": 0, "seconds": 0.5836, "per_second": 8567.3, "mean_ms": 4.964, "cpu_percent": 6.86, "peak_mib": 28.9, "p50_ms": 4.758, "p95_ms": 7.955, "p99_ms": 9.303}
+{"requested": 100, "admitted": 64, "attempted": 65, "error": "ConnectionResetError", "sent": 0}
