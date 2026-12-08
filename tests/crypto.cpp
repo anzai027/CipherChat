@@ -56,6 +56,31 @@ private slots:
         QVERIFY(bundle.ok());
         QVERIFY(alice->establish(bundle.data).ok());
     }
+    void contacts() {
+        CryptoEngine a(Role::Alice), b(Role::Alice), c(Role::Alice);
+        CryptoEngine::Endpoint x{QUuid::createUuid(), 3}, y{QUuid::createUuid(), 4}, z{QUuid::createUuid(), 5};
+        QVERIFY(a.select(x, y).ok() && b.select(y, x).ok());
+        QVERIFY(a.trust(b.identity().data).ok() && b.trust(a.identity().data).ok());
+        const auto number = a.fingerprint();
+        QVERIFY(number.ok());
+        QCOMPARE(number.data.size(), 60);
+        QCOMPARE(b.fingerprint().data, number.data);
+        QVERIFY(a.establish(b.bundle().data).ok());
+        QCOMPARE(b.decrypt(a.encrypt("one").data).data, "one");
+        QVERIFY(a.select(x, z).ok() && c.select(z, x).ok());
+        QVERIFY(!a.fingerprint().ok());
+        QVERIFY(a.trust(c.identity().data).ok() && c.trust(a.identity().data).ok());
+        QVERIFY(a.fingerprint().data != number.data);
+        QVERIFY(a.establish(c.bundle().data).ok());
+        QCOMPARE(c.decrypt(a.encrypt("two").data).data, "two");
+        CryptoEngine restored(Role::Alice);
+        QVERIFY(restored.restore(a.save().data).ok());
+        QVERIFY(restored.select(x, y).ok());
+        QCOMPARE(restored.fingerprint().data, number.data);
+        QCOMPARE(restored.decrypt(b.encrypt("reply").data).data, "reply");
+        QVERIFY(!restored.select(z, y).ok());
+        QCOMPARE(restored.trust(c.identity().data).error, Error::Identity);
+    }
     void exchange() {
         const QByteArray first("A\0B", 3);
         auto cipher = alice->encrypt(first);

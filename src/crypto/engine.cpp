@@ -1,6 +1,9 @@
 #include "engine.h"
 #include <cstddef>
 #include <cstdint>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 struct Buffer { std::uint8_t *data; std::size_t size; };
 extern "C" {
@@ -36,3 +39,14 @@ CryptoEngine::Result CryptoEngine::encrypt(const QByteArray &plain) { return cal
 CryptoEngine::Result CryptoEngine::decrypt(const QByteArray &cipher) { return call(6, cipher); }
 CryptoEngine::Result CryptoEngine::save() { return call(7); }
 CryptoEngine::Result CryptoEngine::restore(const QByteArray &snapshot) { return call(8, snapshot); }
+
+CryptoEngine::Result CryptoEngine::select(const Endpoint &local, const Endpoint &remote) {
+    if (local.account.isNull() || remote.account.isNull()) return {Error::Invalid, {}};
+    auto encode = [](const Endpoint &endpoint) {
+        return QJsonObject{{"account", endpoint.account.toString(QUuid::WithoutBraces)},
+                           {"device", endpoint.device}};
+    };
+    return call(9, QJsonDocument(QJsonArray{encode(local), encode(remote)}).toJson(QJsonDocument::Compact));
+}
+
+CryptoEngine::Result CryptoEngine::fingerprint() { return call(10); }

@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <memory>
+#include <QUuid>
 
 struct Engine;
 
@@ -16,6 +17,9 @@ public:
     };
 
     explicit CryptoEngine(Role role);
+    struct Endpoint { QUuid account; quint8 device; };
+    Result select(const Endpoint &local, const Endpoint &remote);
+    Result fingerprint();
     Result identity();
     Result bundle();
     Result trust(const QByteArray &key);

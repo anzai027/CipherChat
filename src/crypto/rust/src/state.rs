@@ -1,6 +1,7 @@
 use libsignal_protocol::*;
 use rand::{Rng, TryRngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const LIMIT: usize = 4 * 1024 * 1024;
@@ -45,10 +46,43 @@ struct Bundle {
     proof: Vec<u8>,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Endpoint {
+    account: String,
+    device: u8,
+}
+
+impl Endpoint {
+    fn address(&self) -> Result<ProtocolAddress> {
+        let account = Aci::parse_from_service_id_string(&self.account).ok_or(Error::Invalid)?;
+        if account.service_id_string() != self.account {
+            return Err(Error::Invalid);
+        }
+        let device = DeviceId::new(self.device).map_err(|_| Error::Invalid)?;
+        Ok(ProtocolAddress::new(self.account.clone(), device))
+    }
+
+    fn key(&self) -> String {
+        format!("{}:{}", self.account, self.device)
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Contact {
+    trusted: Option<Vec<u8>>,
+    session: Option<Vec<u8>>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
     version: u8,
     role: u8,
+    #[serde(default)]
+    local: Option<Endpoint>,
+    #[serde(default)]
+    remote: Option<Endpoint>,
+    #[serde(default)]
+    contacts: BTreeMap<String, Contact>,
     registration: u32,
     identity: Vec<u8>,
     single: Option<Vec<u8>>,
@@ -91,6 +125,9 @@ impl State {
         Ok(Self {
             version: 1,
             role,
+            local: None,
+            remote: None,
+            contacts: BTreeMap::new(),
             registration: rng.random_range(1..16384),
             identity: pair.serialize().into(),
             single: Some(PreKeyRecord::new(1.into(), &single).serialize()?),
@@ -102,7 +139,11 @@ impl State {
     }
 
     async fn store(&self) -> Result<InMemSignalProtocolStore> {
-        let remote = address(1 - self.role)?;
+        let remote = self
+            .remote
+            .as_ref()
+            .map(Endpoint::address)
+            .unwrap_or_else(|| address(1 - self.role))?;
         let pair = IdentityKeyPair::try_from(self.identity.as_slice())?;
         let mut store = InMemSignalProtocolStore::new(pair, self.registration)?;
         if let Some(data) = &self.single {
@@ -132,8 +173,52 @@ impl State {
     }
 
     pub async fn run(&mut self, op: u32, data: &[u8]) -> Result<Vec<u8>> {
-        let local = address(self.role)?;
-        let remote = address(1 - self.role)?;
+        if op == 9 {
+            let (local, remote): (Endpoint, Endpoint) =
+                serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
+            local.address()?;
+            remote.address()?;
+            if local == remote
+                || self.local.as_ref().is_some_and(|old| old != &local)
+                || (self.local.is_none() && (self.session.is_some() || self.trusted.is_some()))
+            {
+                return Err(Error::Identity);
+            }
+            if self.remote.as_ref() == Some(&remote) {
+                return Ok(vec![]);
+            }
+            if let Some(old) = &self.remote {
+                if self.trusted.is_some() {
+                    if self.contacts.len() >= 512 && !self.contacts.contains_key(&remote.key()) {
+                        return Err(Error::Invalid);
+                    }
+                    self.contacts.insert(
+                        old.key(),
+                        Contact {
+                            trusted: self.trusted.take(),
+                            session: self.session.take(),
+                        },
+                    );
+                }
+            }
+            let contact = self.contacts.remove(&remote.key()).unwrap_or_default();
+            self.trusted = contact.trusted;
+            self.session = contact.session;
+            self.version = 2;
+            self.local = Some(local);
+            self.remote = Some(remote);
+            return Ok(vec![]);
+        }
+        let local = self
+            .local
+            .as_ref()
+            .map(Endpoint::address)
+            .unwrap_or_else(|| address(self.role))?;
+        let remote = self
+            .remote
+            .as_ref()
+            .map(Endpoint::address)
+            .unwrap_or_else(|| address(1 - self.role))?;
         let mut store = self.store().await?;
         let mut rng = OsRng.unwrap_err();
         let now = SystemTime::now();
@@ -166,11 +251,33 @@ impl State {
                 self.trusted = Some(key.serialize().into());
                 return Ok(vec![]);
             }
+            10 => {
+                let local = self.local.as_ref().ok_or(Error::Invalid)?.key();
+                let remote = self.remote.as_ref().ok_or(Error::Invalid)?.key();
+                let pin = IdentityKey::decode(self.trusted.as_deref().ok_or(Error::Identity)?)?;
+                let fingerprint = Fingerprint::new(
+                    2,
+                    5200,
+                    local.as_bytes(),
+                    pair.identity_key(),
+                    remote.as_bytes(),
+                    &pin,
+                )
+                .map_err(|_| Error::Protocol)?;
+                return Ok(fingerprint
+                    .display_string()
+                    .map_err(|_| Error::Protocol)?
+                    .into_bytes());
+            }
             7 => return encode(self),
             8 => {
                 let restored: State = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
-                if restored.version != 1
+                if !matches!(restored.version, 1 | 2)
+                    || (restored.version == 2) != restored.local.is_some()
                     || restored.role != self.role
+                    || restored.local.is_some() != restored.remote.is_some()
+                    || (self.local.is_some() && self.local != restored.local)
+                    || restored.contacts.len() > 512
                     || restored.single.is_some() != restored.kyber.is_some()
                     || (restored.session.is_some() && restored.trusted.is_none())
                 {
