@@ -4,9 +4,13 @@ target_include_directories(cipherchat_network PUBLIC "${CMAKE_CURRENT_SOURCE_DIR
 qt_add_executable(chat_server listen.cpp)
 set_target_properties(chat_server PROPERTIES WIN32_EXECUTABLE FALSE)
 target_link_libraries(chat_server PRIVATE cipherchat_network)
+add_library(cipherchat_desktop STATIC desktop.cpp desktop.h)
+target_link_libraries(cipherchat_desktop PUBLIC cipherchat_network Qt6::Quick)
 qt_add_executable(chat_client window.cpp)
-target_link_libraries(chat_client PRIVATE cipherchat_network Qt6::Quick)
-qt_add_resources(chat_client chat PREFIX "/" FILES Chat.qml)
+foreach(app IN ITEMS cipherchat chat_client)
+    target_link_libraries(${app} PRIVATE cipherchat_desktop)
+endforeach()
+qt_add_resources(chat_client chat PREFIX "/" FILES Chat.qml Theme.qml)
 if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     qt_add_executable(network_test ../../tests/network.cpp)
@@ -16,5 +20,17 @@ if(BUILD_TESTING)
     add_test(NAME cipherchat.network COMMAND network_test)
     set_tests_properties(cipherchat.network PROPERTIES TIMEOUT 90
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endif()
+
+
+if(BUILD_TESTING)
+    qt_add_executable(desktop_test ../../tests/desktop.cpp)
+    set_target_properties(desktop_test PROPERTIES WIN32_EXECUTABLE FALSE)
+    qt_add_resources(desktop_test views PREFIX "/" FILES Chat.qml Theme.qml)
+    target_link_libraries(desktop_test PRIVATE cipherchat_desktop Qt6::Test)
+    add_test(NAME cipherchat.desktop COMMAND desktop_test)
+    set_tests_properties(cipherchat.desktop PROPERTIES TIMEOUT 60
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};QT_QUICK_BACKEND=software"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()

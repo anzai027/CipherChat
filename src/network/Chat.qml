@@ -1,39 +1,187 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtCore
 
 ApplicationWindow {
-    width: 540
-    height: 480
+    id: win
     visible: true
-    title: "CipherChat · " + nick
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 16
-        Label { text: "TLS 1.3 测试消息 · 尚未集成端到端加密" }
-        Label { id: status; text: "正在连接…" }
-        ComboBox { id: recipient; Layout.fillWidth: true }
-        ScrollView {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            TextArea { id: history; readOnly: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap }
-        }
-        TextField { id: body; placeholderText: "测试消息"; Layout.fillWidth: true }
-        Button {
-            id: submit
-            text: "发送"
-            enabled: false
-            onClicked: chat.send(recipient.currentText, body.text)
-        }
+    width: 1040; height: 680
+    minimumWidth: 700; minimumHeight: 520
+    title: "CipherChat" + (chat.nick ? " · " + chat.nick : "")
+    font.family: "Microsoft YaHei UI"
+    font.pixelSize: 14
+    Settings { id: prefs; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
+    property alias night: prefs.night
+    Theme { id: t; dark: prefs.night }
+    color: t.canvas
+    palette.windowText: t.ink; palette.text: t.ink; palette.buttonText: t.ink
+    palette.base: t.panel; palette.button: t.panel; palette.highlight: t.accent
+    palette.placeholderText: t.muted
+    property string page: "chat"
+    onPageChanged: chat.reading = page === "chat" && win.active
+    onActiveChanged: chat.reading = page === "chat" && win.active
+    component Caption: Label { color: t.muted; font.pixelSize: 12; textFormat: Text.PlainText }
+    component Heading: Label { color: t.ink; font.pixelSize: 23; font.bold: true; textFormat: Text.PlainText }
+    component Action: Button {
+        id: button
+        implicitHeight: 38
+        background: Rectangle { radius: 9; color: button.down || button.hovered ? t.wash : t.panel; border.color: t.line }
     }
-    Connections {
-        target: chat
-        function onOnline() { status.text = "已登录"; submit.enabled = true }
-        function onUsers(names) { recipient.model = names.filter(name => name !== nick) }
-        function onReceived(from, text) { history.append(from + "：" + text) }
-        function onResult(id, accepted, reason) {
-            history.append("#" + id + (accepted ? " 服务器已接受转发" : " 发送失败：" + reason))
+    component Field: TextField {
+        id: field
+        leftPadding: 12
+        background: Rectangle { radius: 8; color: t.panel; border.color: field.activeFocus ? t.accent : t.line }
+    }
+    component Avatar: Rectangle {
+        property string name
+        width: 38; height: 38; radius: 13; color: t.wash
+        Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.name.slice(0,1).toUpperCase() }
+    }
+    Connections { target: chat
+        function onEndpoint(address, number, certificate, nickname) {
+            host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
-        function onStopped(reason) { status.text = "已断开：" + reason; submit.enabled = false }
+        function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
+    RowLayout {
+        anchors.fill: parent; spacing: 0
+        Rectangle {
+            color: "#163c34"; Layout.fillHeight: true; Layout.preferredWidth: 76
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 8; spacing: 10
+                Label { Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 12; Layout.bottomMargin: 28; text:"Cc"; font.pixelSize: 28; font.bold:true; color:"#bdedcc" }
+                Repeater {
+                    model: [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
+                    delegate: Button {
+                        required property var modelData
+                        Layout.fillWidth:true; implicitHeight:44
+                        text:modelData.label
+                        palette.buttonText: "#e2f3e8"
+                        background: Rectangle { radius:9; color:win.page === modelData.key ? "#356353" : "transparent" }
+                        onClicked: win.page = modelData.key
+                    }
+                }
+                Item { Layout.fillHeight:true }
+            }
+        }
+        Rectangle {
+            visible: win.page === "chat" && chat.state === "online"
+            color:t.panel; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 174 : 244
+            ColumnLayout {
+                anchors.fill:parent; anchors.margins:16; spacing:10
+                Heading { text:"会话"; Layout.topMargin:12 }
+                Caption { text:chat.nick + " · 已登录"; Layout.fillWidth:true; elide:Text.ElideRight }
+                ListView {
+                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:4; model:chat.people
+                    delegate: ItemDelegate {
+                        required property var entry
+                        width:ListView.view.width; height:60
+                        background: Rectangle { color:chat.peer === entry.name ? t.wash : "transparent"; radius:10 }
+                        contentItem: RowLayout {
+                            Avatar { name:entry.name }
+                            ColumnLayout {
+                                spacing:2
+                                Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
+                                Caption { text:entry.online ? "在线" : "离线" }
+                            }
+                            Rectangle { visible:entry.unread > 0; implicitWidth:Math.max(22,badge.implicitWidth+10); implicitHeight:22; radius:11; color:t.accent
+                                Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:t.panel; font.bold:true }
+                            }
+                        }
+                        onClicked:{ if (entry.name !== chat.peer) body.clear(); chat.select(entry.name); body.forceActiveFocus() }
+                    }
+                }
+            }
+        }
+        StackLayout {
+            Layout.fillHeight:true; Layout.fillWidth:true
+            currentIndex: win.page === "settings" ? 2 : win.page === "servers" || chat.state !== "online" ? 0 : 1
+            Item {
+                ScrollView {
+                    anchors.fill:parent; contentWidth:availableWidth; clip:true
+                    ColumnLayout {
+                        width:Math.min(410,parent.width-48); x:(parent.width-width)/2; y:Math.max(24,(win.height-implicitHeight)/2); spacing:10
+                        Heading { text:win.page === "servers" ? "服务器管理" : "登录 CipherChat" }
+                        Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
+                        Label { text:"服务器地址与端口" }
+                        RowLayout {
+                            Field { id:host; Layout.fillWidth:true; text:prefs.host; enabled:chat.state === "offline" }
+                            Field { id:port; Layout.preferredWidth:78; text:String(prefs.port); validator:IntValidator { bottom:1; top:65535 } enabled:host.enabled }
+                        }
+                        Label { text:"CA 证书路径" }
+                        Field { id:ca; Layout.fillWidth:true; text:prefs.ca; placeholderText:"ca.pem 文件的完整路径"; enabled:host.enabled }
+                        Label { text:"临时昵称" }
+                        Field { id:nick; Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled; onAccepted:join.clicked() }
+                        Label { text:chat.notice === "duplicate_name" ? "该昵称已被使用，请换一个昵称。" : chat.notice === "invalid_ca" ? "无法读取 CA 证书，请检查路径。" : chat.notice; visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824" }
+                        Action {
+                            id:join; palette.buttonText: t.panel; background: Rectangle { radius:9; color:t.accent } Layout.fillWidth:true; Layout.topMargin:8
+                            text:chat.state === "online" ? "断开连接" : chat.state === "connecting" ? "取消连接" : "连接并登录"
+                            onClicked: {
+                                if (chat.state !== "offline") { chat.logout(); return }
+                                prefs.host=host.text; prefs.port=Number(port.text); prefs.ca=ca.text
+                                win.page="login"; chat.login(host.text, Number(port.text), ca.text, nick.text)
+                            }
+                        }
+                        Caption { text:"TLS 保护客户端到服务器的连接。服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
+                    }
+                }
+            }
+            ColumnLayout {
+                spacing:0
+                Rectangle {
+                    Layout.fillWidth:true; implicitHeight:78; color:t.panel
+                    ColumnLayout { anchors.left:parent.left; anchors.leftMargin:24; anchors.verticalCenter:parent.verticalCenter; spacing:2
+                        Heading { text:chat.peer || "聊天" }
+                        Caption { text:"TLS 1.3 · 服务器证书已验证" }
+                    }
+                }
+                Item {
+                    Layout.fillWidth:true; Layout.fillHeight:true
+                    Caption { anchors.centerIn:parent; visible:!chat.peer; text:"从左侧选择一位在线用户开始聊天" }
+                    ListView {
+                        id:stream; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
+                        model:chat.messages
+                        onCountChanged:Qt.callLater(positionViewAtEnd)
+                        delegate: Item {
+                            required property var entry
+                            width:ListView.view.width; height:bubble.height
+                            Rectangle {
+                                id:bubble; anchors.right:entry.mine ? parent.right : undefined
+                                width:Math.min(parent.width*0.84, Math.max(150,words.implicitWidth+32))
+                                height:inside.implicitHeight+22; color:entry.mine ? t.wash : t.panel; radius:14
+                                ColumnLayout {
+                                    id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14; y:10; spacing:4
+                                    Caption { text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
+                                    Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
+                                    Caption { visible:entry.mine; text:entry.status; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                }
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    visible:!!chat.peer; Layout.fillWidth:true; Layout.margins:16
+                    ScrollView {
+                        Layout.fillWidth:true; Layout.preferredHeight:Math.min(104,Math.max(44,body.contentHeight+20)); clip:true
+                        TextArea {
+                            id:body; padding:11; background: Rectangle { color:t.panel; radius:10; border.color:body.activeFocus ? t.accent : t.line } objectName:"composer"; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
+                            Keys.onPressed: event => {
+                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
+                                    event.accepted=true; if (send.enabled) send.clicked()
+                                }
+                            }
+                        }
+                    }
+                    Action { id:send; text:"发送"; opacity:enabled ? 1 : 0.55; enabled:!!body.text.trim() && chat.state === "online"; onClicked:{ chat.send(body.text); body.clear(); body.forceActiveFocus() } }
+                }
+            }
+            Item {
+                ColumnLayout { anchors.left:parent.left; anchors.top:parent.top; anchors.margins:32; spacing:16
+                    Heading { text:"设置" }
+                    Switch { text:"深色主题"; checked:prefs.night; onToggled:prefs.night=checked }
+                    Caption { text:"连接使用 TLS 1.3，当前版本尚未集成端到端加密。" }
+                }
+            }
+        }
     }
 }
