@@ -19,7 +19,7 @@
 
 ## Development Workflow
 
-- Follow the current milestone in docs/ROADMAP.md.
+- Follow the current milestone in ROADMAP.md.
 - Do not implement unrelated future features without approval.
 - Inspect existing implementation before making changes.
 - Preserve working features and avoid unnecessary architectural rewrites.
@@ -90,7 +90,7 @@ Before making any code changes:
 
 1. Run `git status` to inspect the working tree.
 2. Check the current branch and recent commit history.
-3. Read the current milestone in `docs/ROADMAP.md`.
+3. Read the current milestone in `ROADMAP.md`.
 4. Create or reuse an appropriate development branch.
 
 Use the following branch naming conventions:

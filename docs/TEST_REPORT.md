@@ -290,3 +290,15 @@ python scripts/load.py build/acceptance-fixed --counts 100 --parallel
 | 并行 | 100 | 100/100/100 | 10000/10000/10000 | 0/0/0 | 2666.6 | 30.012/58.46/85.647 | 4.66 / 38.61 |
 
 所有客户端登录后保持连接，由不同客户端并发发送并校验发件人、编号及完整正文。延迟从写请求前计到收件客户端解析正文后；CPU 为消息阶段服务端进程占全机逻辑 CPU 的平均比例，内存为服务端进程峰值工作集。吞吐按实收正文计，排除握手和登录。两次修复后负载命令退出 0。以上是单机单轮测量，期间另有回归测试运行。
+
+## 2026-12-08 正式版本发布回归
+
+三个版本分别在 main 对应提交上重新配置、构建并运行 CTest（Windows x64、MSVC Release）。所有命令退出码为 0，使用本机已准备的 SDK 与离线 Cargo 缓存。
+
+| 附注标签 | 提交 | 实际构建目录 | 发布前回归 |
+|---|---|---|---|
+| v0.0.0 | 0e93ef2 | build/windows | CTest 1/1，0.30 秒；cipherchat_qmllint 通过 |
+| v0.1.0 | b6d62b3 | build/v01 | CTest 3/3，5.91 秒 |
+| v0.2.0 | 62a243c | build/acceptance-fixed | CTest 4/4，24.50 秒；全部负载档与 100 并行握手通过 |
+
+实际命令：依次运行本机 build/verify.cmd windows、v01、acceptance-fixed（分别执行 CMake 配置、构建及 CTest）；v0.0 另运行 `cmake --build build/windows --target cipherchat_qmllint`。v0.2 另运行 `python scripts/load.py build/acceptance-fixed` 以及同一命令加 `--counts 100 --parallel`。对应构建参数与测试脚本见本报告前文。版本管理文档单独提交，三个标签保留各自验收时的源码和测试。
