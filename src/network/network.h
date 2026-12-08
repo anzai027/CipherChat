@@ -43,7 +43,7 @@ private:
 class ChatServer : public QObject {
 public:
     ChatServer();
-    bool start(const QString &cert, const QString &key, quint16 port);
+    QString start(const QString &cert, const QString &key, quint16 port);
     quint16 port() const { return listener.serverPort(); }
 private:
     MessageRouter router;

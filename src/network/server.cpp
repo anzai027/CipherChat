@@ -96,17 +96,21 @@ ChatServer::ChatServer() {
     });
 }
 
-bool ChatServer::start(const QString &cert, const QString &key, quint16 port) {
+QString ChatServer::start(const QString &cert, const QString &key, quint16 port) {
     auto chain = QSslCertificate::fromPath(cert);
     QFile file(key);
-    if (chain.isEmpty() || !file.open(QIODevice::ReadOnly)) return false;
+    if (chain.isEmpty()) return QStringLiteral("Cannot load server certificate");
+    if (!file.open(QIODevice::ReadOnly)) return file.errorString();
     QSslKey secret(&file, QSsl::Rsa);
-    if (secret.isNull()) return false;
+    if (secret.isNull()) return QStringLiteral("Cannot load server private key");
     auto config = QSslConfiguration::defaultConfiguration();
     config.setProtocol(QSsl::TlsV1_3);
     config.setLocalCertificateChain(chain);
     config.setPrivateKey(secret);
     listener.setSslConfiguration(config);
     listener.setHandshakeTimeout(5000);
-    return listener.listen(QHostAddress::LocalHost, port);
+    if (listener.listen(QHostAddress::LocalHost, port)) return {};
+    const auto reason = listener.serverError() == QAbstractSocket::AddressInUseError
+        ? QStringLiteral("address in use") : QStringLiteral("listen failed");
+    return QStringLiteral("Port %1: %2 (%3)").arg(port).arg(reason, listener.errorString());
 }

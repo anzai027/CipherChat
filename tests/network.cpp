@@ -224,7 +224,7 @@ private slots:
         QVERIFY(verify.exitCode() != 0);
         QVERIFY(verify.readAll().contains("certificate has expired"));
         ChatServer old;
-        QVERIFY(old.start(path, cert("server.key"), 0));
+        QCOMPARE(old.start(path, cert("server.key"), 0), QString{});
         ChatClient client;
         QSignalSpy stopped(&client, &ChatClient::stopped), accepted(&client, &ChatClient::online);
         client.open("127.0.0.1", old.port(), cert("ca.pem"), "Expired");
@@ -318,16 +318,15 @@ private slots:
         QCOMPARE(another.exitCode(), 1);
         auto reason = another.readAll();
         qInfo().noquote() << "NET-17 default output bytes" << reason.size() << reason.trimmed();
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert("QT_FORCE_STDERR_LOGGING", "1");
-        another.setProcessEnvironment(env);
-        another.start(exe, {cert("server.pem"), cert("server.key"), QString::number(port)});
+        QVERIFY(reason.contains(QByteArray::number(port)) && reason.contains("in use"));
+        another.start(exe, {cert("missing.pem"), cert("server.key"), QString::number(port)});
         QVERIFY(another.waitForFinished());
         QCOMPARE(another.exitCode(), 1);
-        auto forced = another.readAll();
-        qInfo().noquote() << "NET-17 forced stderr bytes" << forced.size() << forced.trimmed();
-        QEXPECT_FAIL("", "NET-17: listener does not report the occupied port to the caller", Continue);
-        QVERIFY(reason.contains(QByteArray::number(port)) && reason.contains("in use"));
+        auto invalid = another.readAll();
+        QVERIFY(invalid.contains("certificate") && !invalid.contains("in use"));
+        ChatClient survivor;
+        survivor.open("localhost", port, cert("ca.pem"), "survivor");
+        QTRY_COMPARE(survivor.state(), ChatClient::Online);
     }
 
     void disconnections() {
