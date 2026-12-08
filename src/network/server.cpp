@@ -71,12 +71,13 @@ ChatServer::ChatServer() {
         while (listener.hasPendingConnections()) {
             auto socket = qobject_cast<QSslSocket *>(listener.nextPendingConnection());
             if (!socket) continue;
-            if (!socket->isEncrypted() || children().size() >= 64) {
+            if (!socket->isEncrypted() || sessions >= capacity) {
                 socket->abort();
                 socket->deleteLater();
                 continue;
             }
             auto session = new ClientSession(socket, this);
+            ++sessions;
             auto read = [this, session] {
                 while (session->socket->bytesAvailable()) {
                     Message message;
@@ -88,6 +89,7 @@ ChatServer::ChatServer() {
             };
             connect(socket, &QSslSocket::readyRead, session, read);
             connect(socket, &QSslSocket::disconnected, this, [this, session] {
+                --sessions;
                 router.remove(*session);
                 session->deleteLater();
             });

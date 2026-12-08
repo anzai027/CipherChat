@@ -46,6 +46,8 @@ public:
     QString start(const QString &cert, const QString &key, quint16 port);
     quint16 port() const { return listener.serverPort(); }
 private:
+    static constexpr int capacity = 128;
+    int sessions = 0;
     MessageRouter router;
     QSslServer listener;
 };

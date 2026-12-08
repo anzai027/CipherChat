@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import socket
 import ssl
 import statistics
 import struct
@@ -46,10 +47,11 @@ def sample(process):
     return (times[2].value + times[3].value) / 1e7, memory.peak / 1048576
 
 
-async def trial(exe, folder, count):
+async def trial(exe, folder, count, parallel):
     context = ssl.create_default_context(cafile=str(folder / "ca.pem"))
     context.minimum_version = ssl.TLSVersion.TLSv1_3
-    sockets = []
+    sockets = [None] * count
+    stages = dict(tcp=0, tls=0, login=0)
     receipts = set()
     arrivals = set()
     starts = {}
@@ -59,17 +61,32 @@ async def trial(exe, folder, count):
                           stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW) as server:
         try:
             port = int(server.stdout.readline().split()[4])
-            for index in range(count):
-                reader, writer = await asyncio.open_connection(
-                    "127.0.0.1", port, ssl=context, server_hostname="localhost")
-                sockets.append((reader, writer))
-                writer.write(frame({"type": "login", "name": f"user{index}"}))
+            async def login(index):
+                raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                raw.setblocking(False)
                 try:
-                    assert (await read(reader))["type"] == "welcome"
-                except (ConnectionError, asyncio.IncompleteReadError) as error:
-                    print(json.dumps(dict(requested=count, admitted=index, attempted=index+1,
-                                          error=type(error).__name__, sent=0)), flush=True)
-                    return False
+                    await asyncio.get_running_loop().sock_connect(raw, ("127.0.0.1", port))
+                    stages["tcp"] += 1
+                    reader, writer = await asyncio.open_connection(
+                        sock=raw, ssl=context, server_hostname="localhost")
+                except BaseException:
+                    raw.close()
+                    raise
+                stages["tls"] += 1
+                sockets[index] = reader, writer
+                writer.write(frame({"type": "login", "name": f"user{index}"}))
+                assert (await read(reader))["type"] == "welcome"
+                stages["login"] += 1
+
+            try:
+                if parallel:
+                    await asyncio.gather(*(login(i) for i in range(count)))
+                else:
+                    for index in range(count):
+                        await login(index)
+            except (OSError, asyncio.IncompleteReadError) as error:
+                print(json.dumps(dict(requested=count, **stages, error=str(error), sent=0)), flush=True)
+                return False
 
             async def participant(index):
                 nonlocal duplicate
@@ -121,7 +138,7 @@ async def trial(exe, folder, count):
                     else:
                         assert extra["type"] == "users"
             delays.sort()
-            result = dict(clients=count, sent=len(starts), ack=len(receipts), received=len(arrivals),
+            result = dict(clients=count, **stages, sent=len(starts), ack=len(receipts), received=len(arrivals),
                           duplicates=duplicate, disconnects=0, seconds=round(elapsed, 4),
                           per_second=round(len(arrivals)/elapsed, 1),
                           mean_ms=round(statistics.mean(delays), 3),
@@ -133,24 +150,28 @@ async def trial(exe, folder, count):
             assert len(starts) == len(receipts) == len(arrivals) == count*100 and duplicate == 0
             return True
         finally:
-            for _, writer in sockets:
-                writer.close()
+            for pair in sockets:
+                if pair:
+                    pair[1].close()
             server.terminate()
 
 
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--counts", nargs="+", type=int, default=[2, 10, 32, 50, 63, 64, 65, 80, 100])
+    parser.add_argument("--parallel", action="store_true")
     args = parser.parse_args()
+    success = True
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp) / "cert"
         subprocess.run([sys.executable, "scripts/certs.py", folder], check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
-        for count in (2, 10, 50, 100):
-            passed = await asyncio.wait_for(trial(args.directory / "chat_server.exe", folder, count), 60)
+        for count in args.counts:
+            passed = await asyncio.wait_for(trial(args.directory / "chat_server.exe", folder, count, args.parallel), 60)
             if not passed:
-                return 2
-    return 0
+                success = False
+    return 0 if success else 2
 
 
 if __name__ == "__main__":
