@@ -1,0 +1,91 @@
+#include "desktop.h"
+#include <QDateTime>
+
+void Rows::replace(const QList<QVariantMap> &items) {
+    beginResetModel();
+    rows = items;
+    endResetModel();
+}
+void Rows::append(const QVariantMap &item) {
+    beginInsertRows({}, rows.size(), rows.size());
+    rows.append(item);
+    endInsertRows();
+}
+void Rows::update(int i, const QVariantMap &item) {
+    rows[i] = item;
+    emit dataChanged(index(i), index(i));
+}
+
+Desktop::Desktop() {
+    connect(&client, &ChatClient::online, this, [this] { state = "online"; emit changed(); });
+    connect(&client, &ChatClient::users, this, [this](QStringList list) {
+        list.removeAll(nick);
+        online = list;
+        refresh();
+    });
+    connect(&client, &ChatClient::received, this, [this](QString from, QString body) {
+        if (!reading || peer != from) ++unread[from];
+        add(from, {{"sender",from},{"body",body},{"mine",false},{"status",""}});
+    });
+    connect(&client, &ChatClient::result, this, [this](QString id, bool accepted, QString reason) {
+        if (!pending.contains(id)) return;
+        auto [name, i] = pending.take(id);
+        auto &item = history[name][i];
+        item["status"] = accepted ? QStringLiteral("服务器已确认") : QStringLiteral("发送失败 · ") + reason;
+        if (peer == name) feed.update(i, item);
+    }, Qt::QueuedConnection);
+    connect(&client, &ChatClient::stopped, this, [this](QString reason) {
+        state = "offline";
+        notice = reason == "closed" ? QString{} : reason;
+        online.clear();
+        refresh();
+        emit changed();
+    });
+}
+void Desktop::login(QString host, int port, QString ca, QString name) {
+    if (state != "offline") return;
+    if (host.trimmed().isEmpty() || port < 1 || port > 65535 || name.trimmed().isEmpty() || ca.trimmed().isEmpty()) {
+        notice = "请填写地址、有效端口、CA 证书路径和昵称";
+        emit changed();
+        return;
+    }
+    history.clear(); pending.clear(); unread.clear(); peer.clear(); feed.replace({}); refresh();
+    nick = name.trimmed();
+    emit endpoint(host.trimmed(), port, ca.trimmed(), nick);
+    notice.clear();
+    state = "connecting";
+    emit changed();
+    client.open(host.trimmed(), port, ca.trimmed(), nick);
+}
+void Desktop::refresh() {
+    QStringList names = online;
+    for (const auto &name : history.keys()) if (!names.contains(name)) names.append(name);
+    names.sort();
+    QList<QVariantMap> rows;
+    for (const auto &name : names)
+        rows.append({{"name",name},{"online",online.contains(name)},{"unread",unread.value(name)}});
+    roster.replace(rows);
+}
+void Desktop::setReading(bool value) {
+    reading = value;
+    if (reading && unread.remove(peer)) refresh();
+}
+void Desktop::select(QString name) {
+    peer = name;
+    unread.remove(peer);
+    feed.replace(history.value(peer));
+    refresh();
+    emit changed();
+}
+void Desktop::add(const QString &name, QVariantMap item) {
+    item["time"] = QDateTime::currentDateTime().toString("HH:mm:ss");
+    history[name].append(item);
+    if (name == peer) feed.append(item);
+    refresh();
+}
+void Desktop::send(QString body) {
+    if (peer.isEmpty() || body.trimmed().isEmpty()) return;
+    const auto id = client.send(peer, body);
+    pending.insert(id, {peer, int(history[peer].size())});
+    add(peer, {{"sender",nick},{"body",body},{"mine",true},{"status","等待服务器确认"}});
+}
