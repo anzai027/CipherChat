@@ -7,6 +7,7 @@
 
 struct Buffer { std::uint8_t *data; std::size_t size; };
 extern "C" {
+int cc_verify(const void *key, const void *digest, const void *signature);
 int cc_create(std::uint8_t role, Engine **engine);
 int cc_call(Engine *engine, std::uint32_t op, const std::uint8_t *input, std::size_t size, Buffer *out);
 void cc_destroy(Engine *engine);
@@ -52,3 +53,10 @@ CryptoEngine::Result CryptoEngine::select(const Endpoint &local, const Endpoint 
 CryptoEngine::Result CryptoEngine::fingerprint() { return call(10); }
 
 CryptoEngine::Result CryptoEngine::issue() { return call(11); }
+
+CryptoEngine::Result CryptoEngine::sign(const QByteArray &digest) { return call(12, digest); }
+
+bool CryptoEngine::verify(const QByteArray &key, const QByteArray &digest, const QByteArray &signature) {
+    return key.size() == 33 && digest.size() == 32 && signature.size() == 64 &&
+           cc_verify(key.constData(), digest.constData(), signature.constData()) == 0;
+}

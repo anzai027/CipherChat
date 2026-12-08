@@ -97,6 +97,16 @@ private slots:
         QCOMPARE(restored.decrypt(a.encrypt("first").data).data, "first");
         QVERIFY(restored.issue().ok());
     }
+    void loginProof() {
+        QByteArray digest(32, 'x');
+        const auto proof = alice->sign(digest);
+        QVERIFY(proof.ok());
+        QVERIFY(CryptoEngine::verify(alice->identity().data, digest, proof.data));
+        QVERIFY(!CryptoEngine::verify(bob->identity().data, digest, proof.data));
+        digest[0] = 'y';
+        QVERIFY(!CryptoEngine::verify(alice->identity().data, digest, proof.data));
+        QVERIFY(!alice->sign("short").ok());
+    }
     void exchange() {
         const QByteArray first("A\0B", 3);
         auto cipher = alice->encrypt(first);

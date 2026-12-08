@@ -35,6 +35,10 @@ fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+pub fn login_message(digest: &[u8]) -> Vec<u8> {
+    [b"CipherChat/device-login/v1\0".as_slice(), digest].concat()
+}
+
 fn first() -> u32 {
     1
 }
@@ -309,6 +313,17 @@ impl State {
                 }
                 self.trusted = Some(key.serialize().into());
                 return Ok(vec![]);
+            }
+            12 => {
+                if data.len() != 32 {
+                    return Err(Error::Invalid);
+                }
+                let message = login_message(data);
+                return Ok(pair
+                    .private_key()
+                    .calculate_signature(&message, &mut rng)
+                    .map_err(|_| Error::Internal)?
+                    .into());
             }
             10 => {
                 let local = self.local.as_ref().ok_or(Error::Invalid)?.key();

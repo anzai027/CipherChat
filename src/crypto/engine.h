@@ -21,6 +21,8 @@ public:
     Result select(const Endpoint &local, const Endpoint &remote);
     Result fingerprint();
     Result identity();
+    Result sign(const QByteArray &digest);
+    static bool verify(const QByteArray &key, const QByteArray &digest, const QByteArray &signature);
     Result bundle();
     Result issue();
     Result trust(const QByteArray &key);

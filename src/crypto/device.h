@@ -11,6 +11,7 @@ public:
     CryptoEngine::Endpoint address() const { return local; }
     using Result = CryptoEngine::Result;
     Result identity();
+    Result sign(const QByteArray &digest) { return active ? engine.sign(digest) : Result{CryptoEngine::Error::Internal, {}}; }
     Result issue();
     Result trust(const CryptoEngine::Endpoint &peer, const QByteArray &key);
     Result number(const CryptoEngine::Endpoint &peer);

@@ -75,7 +75,7 @@ pub unsafe extern "C" fn cc_call(
         if op == 255 {
             panic!("test");
         }
-        if !(1..=11).contains(&op) {
+        if !(1..=12).contains(&op) {
             return Err(Error::Invalid);
         }
         let data = if size == 0 {
@@ -103,6 +103,25 @@ pub unsafe extern "C" fn cc_call(
         engine.failed = true;
     }
     code
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cc_verify(key: *const u8, digest: *const u8, signature: *const u8) -> i32 {
+    if key.is_null() || digest.is_null() || signature.is_null() {
+        return Error::Invalid as i32;
+    }
+    guard(|| {
+        let key =
+            libsignal_protocol::IdentityKey::decode(unsafe { slice::from_raw_parts(key, 33) })?;
+        let message = state::login_message(unsafe { slice::from_raw_parts(digest, 32) });
+        if !key
+            .public_key()
+            .verify_signature(&message, unsafe { slice::from_raw_parts(signature, 64) })
+        {
+            return Err(Error::Identity);
+        }
+        Ok(())
+    })
 }
 
 #[unsafe(no_mangle)]
