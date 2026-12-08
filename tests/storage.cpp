@@ -1,4 +1,4 @@
-#include "engine.h"
+#include "device.h"
 #include "vault.h"
 #include <QFile>
 #include <QTemporaryDir>
@@ -7,6 +7,46 @@
 class Storage : public QObject {
     Q_OBJECT
 private slots:
+    void delivery() {
+        QTemporaryDir dir;
+        Device bob(dir.filePath("bob")), carol(dir.filePath("carol"));
+        QVERIFY(bob.ready() && carol.ready());
+        const auto path = dir.filePath("alice");
+        const auto id = QUuid::createUuid();
+        CryptoEngine::Endpoint alice;
+        QByteArray bytes, key;
+        {
+            Device sender(path);
+            QVERIFY(sender.ready());
+            alice = sender.address();
+            key = sender.identity().data;
+            QVERIFY(sender.trust(bob.address(), bob.identity().data).ok());
+            QVERIFY(bob.trust(alice, key).ok());
+            QVERIFY(sender.establish(bob.address(), bob.issue().data).ok());
+            auto sealed = sender.seal(bob.address(), id, "private content");
+            QVERIFY(sealed.ok());
+            bytes = sealed.data;
+            QVERIFY(!bytes.contains("private content"));
+        }
+        Device sender(path);
+        QVERIFY(sender.ready());
+        QCOMPARE(sender.identity().data, key);
+        QCOMPARE(sender.retry(bob.address(), id), bytes);
+        QVERIFY(sender.retry(carol.address(), id).isEmpty());
+        QVERIFY(!bob.open(alice, QUuid::createUuid(), bytes).ok());
+        QVERIFY(!carol.open(alice, id, bytes).ok());
+        QCOMPARE(bob.open(alice, id, bytes).data, "private content");
+        QCOMPARE(bob.open(alice, id, bytes).error, CryptoEngine::Error::Duplicate);
+        auto reply = QUuid::createUuid();
+        QCOMPARE(sender.open(bob.address(), reply, bob.seal(alice, reply, "ok").data).data, "ok");
+        QVERIFY(sender.acknowledge(id));
+        QVERIFY(sender.retry(bob.address(), id).isEmpty());
+        QVERIFY(QFile::rename(path, path + ".previous"));
+        QVERIFY(QDir().mkdir(path));
+        auto blocked = sender.seal(bob.address(), QUuid::createUuid(), "blocked");
+        QVERIFY(!blocked.ok() && blocked.data.isEmpty());
+        QVERIFY(!sender.ready());
+    }
     void restart() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
