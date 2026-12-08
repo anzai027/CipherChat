@@ -302,3 +302,29 @@ python scripts/load.py build/acceptance-fixed --counts 100 --parallel
 | v0.2.0 | 62a243c | build/acceptance-fixed | CTest 4/4，24.50 秒；全部负载档与 100 并行握手通过 |
 
 实际命令：依次运行本机 build/verify.cmd windows、v01、acceptance-fixed（分别执行 CMake 配置、构建及 CTest）；v0.0 另运行 `cmake --build build/windows --target cipherchat_qmllint`。v0.2 另运行 `python scripts/load.py build/acceptance-fixed` 以及同一命令加 `--counts 100 --parallel`。对应构建参数与测试脚本见本报告前文。版本管理文档单独提交，三个标签保留各自验收时的源码和测试。
+
+## v0.3 桌面客户端（2026-12-08，等待人工验收）
+
+Windows 11 x64、MSVC Release、Qt 6.12.1。全新 build/gui-release 完成 51/51 个构建步骤。CTest 共 5 项通过、0 项失败，用时 39.72 秒。其中启动 0.29 秒、密码 0.18 秒、Rust 边界 13.35 秒、网络 19.12 秒、桌面交互 6.64 秒。命令均从仓库根目录执行。
+
+```powershell
+$env:PROTOC='C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe'
+$env:CARGO_NET_OFFLINE='true'
+$env:GUI_EVIDENCE="$PWD/docs/evidence/gui"
+.\scripts\acceptance.cmd build/gui-release
+$env:Path="$PWD/build/sdk/bin;$env:Path"
+python scripts/load.py build/gui-release
+python scripts/load.py build/gui-release --counts 100 --parallel
+```
+
+上述三个命令退出码均为 0。按此前验收表复核，CRYPTO 15、NET 20、PROTO 15、TLS 10、PERF 4、追加 8，共 72 项通过。原有测试文件和负载脚本与稳定基线一致。静态检查确认客户端仍要求 TLS 1.3、指定 CA、VerifyPeer 和校验名，src 中未发现 ignoreSslErrors 或 VerifyNone。GUI 专项另计一个完整场景。
+
+九档依次连接全部通过。独立并行档 100 个客户端全部完成 TCP、TLS 和登录，发送、确认、接收均为 10,000，重复和断连均为 0。每条正文 1024 字节。吞吐 5314 条/秒，P50/P95/P99 延迟为 10.901/44.194/57.212 毫秒，服务端 CPU 4.46%，峰值工作集 37.22 MiB。[九档原始输出](evidence/gui/load.jsonl) · [并行档原始输出](evidence/gui/parallel.jsonl)
+
+### 三轮实际窗口检查
+
+1. 首轮无屏幕平台截图中文字呈方框，改用 Windows 原生窗口抓图，中文可读。登录表单偏上，原生直角输入框与其他控件不协调。将表单垂直居中，统一输入框圆角，突出登录按钮。[首轮原生截图](evidence/gui/round1.png) · [最终登录页](evidence/gui/login.png)
+2. 在 720 个逻辑像素宽的深色窗口检查长中文、换行与发送区。输入区边界不清，随后增加主题背景、边框和键盘焦点提示。三窗口键盘测试首跑未取得输入焦点；改为激活 Alice 窗口并断言焦点后发送，保留原确认断言。[第二轮截图](evidence/gui/round2.png) · [最终深色窄窗口](evidence/gui/compact.png)
+3. 检查浅色对话和重名失败页。将重名提示改为中文、修正命令行登录后表单仍显示默认连接参数的问题，空输入时降低发送按钮亮度。最终干净构建再抓取四个状态。[私聊](evidence/gui/chat.png) · [重名提示](evidence/gui/error.png)
+
+网络回归用独立服务进程和三个 GUI 进程验证登录与退出。新增桌面测试在同一进程内建立真实服务、三个独立窗口和三个 TLS 客户端，验证键盘发送、换行、中文、连续消息、长正文、未读计数、私聊隔离、离线失败及重复昵称。截图由 QQuickWindow::grabWindow 采集。系统中文输入法候选窗选词、跨屏 DPI 切换和长时间运行内存增长尚待人工检查。消息只保存在本次登录的内存中，暂无历史条数上限；ACK 表示服务器已接受转发。实际操作步骤见[桌面设计与验收](../DESIGN.md)。
