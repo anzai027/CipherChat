@@ -51,3 +51,5 @@ $env:Path = "$qt/bin;$env:Path"
 ## v0.5 账号与可靠消息
 
 开发分支增加本机账号、好友、离线密文队列、加密历史及人工设备恢复。正式客户端需要注册或登录。Windows 构建额外依赖固定的 libsodium 1.0.22 MSVC SDK。[启动与操作步骤](docs/v0.5-acceptance.md) · [数据库设计和依赖](docs/v0.5-design.md)
+
+课程报告和 PPT 可从 [v0.5 十二问总结](docs/v0.5-summary.md) 查找完整文件清单、核心源码、消息流转、设计依据和实测数据。

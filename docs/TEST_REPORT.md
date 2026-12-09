@@ -450,3 +450,17 @@ scripts/acceptance.cmd build/v05-final
 另启动本次构建的正式 `chat_server.exe`，以临时证书和资料确认 TLS 1.3、拒绝无账号字段的旧证明、八张生产 SQLite 表、以及不存在账号时无法签发恢复码。第一次外部检查的断言通过，但 Python 检查器未关闭只读连接，Windows 拒绝清理临时文件。修正检查器显式关闭连接后整项退出码 0。
 
 旧 TLS 性能九档及独立 100 并行档全部通过。旧隔离 TLS 和 v0.4 Signal 夹具通过经证书验证的 IPv4 地址完成两轮、共 16 组。所有组退出码 0，旧 Signal 两轮各有一个 100 客户端、10,000 条密文档通过。正式 v0.5 账号路径另用两端 96 条正文测量，数据和三条运行命令见[性能剖析与旧负载回归](v0.5-performance.md)。
+
+### 2026-12-09 v0.5 文档复核
+
+在 `feature/accounts` 的 `a4173e4` 上复用 Windows x64 Release 构建目录和 Qt、Cargo 缓存。实际命令在 Visual Studio x64 开发环境中运行。
+
+```powershell
+$env:CARGO_HOME="$PWD/build/registry"
+$env:CARGO_NET_OFFLINE='true'
+$env:PATH="$env:USERPROFILE/.cargo/bin;$PWD/build/sdk/bin;$env:PATH"
+cmake --build build/v05-final
+ctest --test-dir build/v05-final --output-on-failure --no-tests=error
+```
+
+增量构建退出 0。CTest 14 项通过、0 项失败、0 项跳过，118.70 秒，退出 0。其中正式账号路径性能专项 19.62 秒，含 96 条正文、解密和已读回执。旧版多人负载数据沿用原始记录。本次源码、测试和构建配置无改动。[十二问总结](v0.5-summary.md)
