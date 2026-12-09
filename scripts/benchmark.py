@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("build", type=Path)
 parser.add_argument("--counts", type=int, nargs="+", default=[2, 10, 50, 100])
 parser.add_argument("--rounds", type=int, default=3)
+parser.add_argument("--host", choices=("localhost", "127.0.0.1"), default="localhost")
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
 build = args.build.resolve()
@@ -26,7 +27,7 @@ with tempfile.TemporaryDirectory() as temp, args.output.open("x", encoding="utf-
             for mode in (["tls", "signal"] if run % 2 == 0 else ["signal", "tls"]):
                 work = root / f"{run}-{count}-{mode}"
                 work.mkdir()
-                env = dict(os.environ, CIPHERCHAT_SERVER_DATA=str(work))
+                env = dict(os.environ, CIPHERCHAT_SERVER_DATA=str(work), CIPHERCHAT_BENCH_HOST=args.host)
                 server = "tls_test_server"
                 if mode == "signal":
                     server = "signal_test_server" if (build / "signal_test_server.exe").exists() else "chat_server"
@@ -48,7 +49,7 @@ with tempfile.TemporaryDirectory() as temp, args.output.open("x", encoding="utf-
                             cpu, memory = sample(client)
                             used, peak = sample(proc)
                         row = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
-                        row.update(round=run+1, mode=mode, clients=count, exit=code, wall=wall,
+                        row.update(round=run+1, mode=mode, clients=count, exit=code, wall=wall, host=args.host,
                                    client_cpu_seconds=cpu, server_cpu_seconds=used-baseline,
                                    client_cpu_percent=100*cpu/wall/os.cpu_count(),
                                    server_cpu_percent=100*(used-baseline)/wall/os.cpu_count(),

@@ -23,6 +23,7 @@ int main(int argc,char **argv) {
     if (args.size()!=6) return 1;
     const bool secure=args[1]=="signal";
     const int count=args[2].toInt(), port=args[3].toInt();
+    const auto host=qEnvironmentVariable("CIPHERCHAT_BENCH_HOST","localhost");
     if (count<2 || count>100 || port<1 || port>65535) return 1;
     QTemporaryDir folder;
     if (!folder.isValid()) return 1;
@@ -73,7 +74,7 @@ int main(int argc,char **argv) {
             QObject::connect(p.signal,&Messenger::stopped,&app,[&](QString why){failure="disconnect:"+why;});
             QObject::connect(p.signal,&Messenger::notice,&app,[&](QString why){failure="signal:"+why;});
             QObject::connect(p.signal,&Messenger::delivered,&app,[&](QString){++decrypted;});
-            p.signal->login("localhost",quint16(port),args[4],name);
+            p.signal->login(host,quint16(port),args[4],name);
         } else {
             p.tls=new ChatClient();
             p.tls->setParent(p.worker);
@@ -83,7 +84,7 @@ int main(int argc,char **argv) {
             QObject::connect(p.tls,&ChatClient::result,&app,confirm);
             QObject::connect(p.tls,&ChatClient::received,&app,collect);
             QObject::connect(p.tls,&ChatClient::stopped,&app,[&](QString why){failure="disconnect:"+why;});
-            p.tls->open("localhost",quint16(port),args[4],name);
+            p.tls->open(host,quint16(port),args[4],name);
         }
         },Qt::BlockingQueuedConnection);
         if (!wait([&]{return online==i+1;},10000)) break;
