@@ -10,6 +10,10 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
     Q_PROPERTY(QVariantList requests MEMBER requests NOTIFY changed)
     Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
+    Q_PROPERTY(QVariantList matches MEMBER matches NOTIFY changed)
+    Q_PROPERTY(QString quote MEMBER quote NOTIFY changed)
+    Q_PROPERTY(bool older READ older NOTIFY changed)
+    Q_PROPERTY(bool moreMatches READ moreMatches NOTIFY changed)
     Q_PROPERTY(bool secure READ secure CONSTANT)
     Q_PROPERTY(bool reading MEMBER reading NOTIFY changed)
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
@@ -30,7 +34,9 @@ public:
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return names.value(peer,peer); }
-    QVariantMap contact() const { return details.value(peer); }
+    QVariantMap contact() const;
+    bool older() const { return cursor>0; }
+    bool moreMatches() const { return searchCursor>0; }
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
@@ -38,6 +44,12 @@ public:
     Q_INVOKABLE void search(QString user);
     Q_INVOKABLE void relate(QString account,QString action);
     Q_INVOKABLE void edit(QString name,QString avatar,QString bio);
+    Q_INVOKABLE void olderHistory();
+    Q_INVOKABLE void searchHistory(QString search,bool more=false);
+    Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void settings(bool pinned,bool muted);
+    Q_INVOKABLE void quoteMessage(QString id,QString text);
+    Q_INVOKABLE QString reference(QString id) const;
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE bool send(QString body);
@@ -52,6 +64,8 @@ private:
     void inspect();
     void append(QString account,QVariantMap row);
     void accountAction(QString type,QJsonObject fields);
+    void load(qint64 before);
+    void seen();
     bool room();
     QThread thread;
     QObject *worker;
@@ -62,8 +76,10 @@ private:
     QMap<QString,QVariantMap> details;
     QSet<QString> online, used;
     QMap<QString,int> unread;
-    QVariantMap profile, match;
-    QVariantList requests, blocks;
+    QVariantMap profile, match, statistics;
+    QVariantList requests, blocks, matches;
+    QString quoted, quote, term;
+    qint64 cursor=0, searchCursor=0;
     QString nick, peer, notice, number, trust = "new", state = "offline";
     bool reading = false, encrypted = false, accountMode;
 };

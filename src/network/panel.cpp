@@ -5,7 +5,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
     thread.start();
     QMetaObject::invokeMethod(worker,[this,path]{
-        wire = new Messenger(path);
+        wire = new Messenger(path,accountMode);
         wire->setParent(worker);
         connect(wire,&Messenger::online,this,[this]{state="online"; emit changed();});
         connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
@@ -32,10 +32,12 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             refresh(); inspect();
         });
         connect(wire,&Messenger::updated,this,&Panel::inspect);
-        connect(wire,&Messenger::received,this,[this](QString from,QString body){
+        connect(wire,&Messenger::historyChanged,this,[this](const QVariantMap &summary){statistics=summary; refresh();});
+        connect(wire,&Messenger::receivedMessage,this,[this](QString from,QString id,QString body,QString reply){
             used.insert(from);
-            if (!reading || peer!=from) ++unread[from];
-            append(from,{{"mine",false},{"sender",names.value(from,from)},{"body",body}});
+            if (reading && peer==from) seen();
+            else if (!accountMode) ++unread[from];
+            append(from,{{"mine",false},{"sender",names.value(from,from)},{"body",body},{"id",id},{"reply",reply}});
         });
         connect(wire,&Messenger::delivered,this,[this](QString id){
             for (auto &row : history) if (row.value("id")==id) {
@@ -106,9 +108,102 @@ void Panel::search(QString user) {
 }
 void Panel::relate(QString account,QString action) { accountAction("contact",{{"to",account},{"action",action}}); }
 void Panel::edit(QString name,QString avatar,QString bio) { accountAction("profile",{{"name",name.trimmed()},{"avatar",avatar},{"bio",bio}}); }
+QVariantMap Panel::contact() const {
+    auto row=details.value(peer);
+    const auto status=statistics.value(peer).toMap();
+    row.insert("pinned",status.value("pinned",false));
+    row.insert("muted",status.value("muted",false));
+    return row;
+}
+void Panel::settings(bool pinned,bool muted) {
+    if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer,pinned,muted]{
+        wire->historySettings(id,pinned,muted);
+    });
+}
+void Panel::seen() {
+    if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer]{wire->historySeen(id);});
+}
+void Panel::quoteMessage(QString id,QString text) {
+    if (!accountMode) return;
+    quoted=id; quote=text.left(70); emit changed();
+}
+QString Panel::reference(QString id) const {
+    for (const auto &row : history)
+        if (row.value("account")==peer && row.value("id")==id) return row.value("body").toString().left(70);
+    return QStringLiteral("较早的消息");
+}
+void Panel::olderHistory() { if (cursor>0) load(cursor); }
+void Panel::load(qint64 before) {
+    if (!accountMode || peer.isEmpty()) return;
+    QMetaObject::invokeMethod(worker,[this,id=peer,before]{
+        const auto page=wire->historyPage(id,before);
+        QMetaObject::invokeMethod(this,[this,id,before,page]{
+            if (id!=peer) return;
+            if (page.value("error").toBool()) { notice="历史记录无法读取"; emit changed(); return; }
+            cursor=page.value("next").toLongLong();
+            QList<QVariantMap> older;
+            for (const auto &value : page.value("rows").toList()) {
+                auto row=value.toMap();
+                const auto mine=row.value("mine").toBool();
+                const auto found=std::find_if(history.begin(),history.end(),[&](const auto &item) {
+                    return item.value("account")==id && item.value("id")==row.value("id") && item.value("mine")==mine;
+                });
+                if (found!=history.end()) {
+                    if (found->value("body")=="已保存的密文") (*found)["body"]=row.value("body");
+                    continue;
+                }
+                row["sender"]=mine ? nick : names.value(id,id);
+                const auto progress=row.value("progress").toInt();
+                if (mine) row["status"]=progress>=3 ? QStringLiteral("对方已读") : progress==2 ? QStringLiteral("对方设备已解密") :
+                    progress==1 ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("等待确认");
+                older.append(row);
+            }
+            while (older.size()+history.size()>512) {
+                auto it=std::find_if(history.rbegin(),history.rend(),[&](const auto &item){
+                    return item.value("account")!=id && !item.value("pending").toBool();
+                });
+                if (it==history.rend())
+                    it=std::find_if(history.rbegin(),history.rend(),[](const auto &item){return !item.value("pending").toBool();});
+                if (it==history.rend()) break;
+                history.erase(std::prev(it.base()));
+            }
+            history=older+history;
+            if (before==0) seen();
+            refresh();
+        });
+    });
+}
+void Panel::searchHistory(QString search,bool more) {
+    if (!accountMode || peer.isEmpty() || search.trimmed().isEmpty()) return;
+    if (!more) { term=search.trimmed(); searchCursor=0; matches.clear(); }
+    const auto before=searchCursor;
+    QMetaObject::invokeMethod(worker,[this,id=peer,search=term,before]{
+        const auto page=wire->historyPage(id,before,search);
+        QMetaObject::invokeMethod(this,[this,id,search,page]{
+            if (id!=peer || search!=term) return;
+            if (page.value("error").toBool()) notice="历史记录无法读取";
+            else { matches=page.value("rows").toList(); searchCursor=page.value("next").toLongLong(); }
+            emit changed();
+        });
+    });
+}
+void Panel::clearHistory() {
+    if (!accountMode || peer.isEmpty()) return;
+    QMetaObject::invokeMethod(worker,[this,id=peer]{
+        const bool cleared=wire->historyClear(id);
+        QMetaObject::invokeMethod(this,[this,id,cleared]{
+            if (!cleared) { notice="历史记录无法删除"; emit changed(); return; }
+            history.removeIf([&](const auto &row){return row.value("account")==id && !row.value("pending").toBool();});
+            if (id==peer) { cursor=searchCursor=0; term.clear(); matches.clear(); }
+            refresh();
+        });
+    });
+}
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {
-    peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); refresh(); inspect();
+    peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); cursor=searchCursor=0;
+    term.clear(); matches.clear(); quote.clear(); quoted.clear();
+    refresh(); inspect(); load(0);
 }
 void Panel::inspect() {
     const auto id=peer;
@@ -132,9 +227,10 @@ void Panel::retry(QString id) {
     for (const auto &row : std::as_const(history)) if (row.value("id")==id && row.value("account")==peer) {
         const auto body=row.value("body").toString();
         const bool draft=row.value("draft").toBool();
-        QMetaObject::invokeMethod(worker,[this,account=peer,id,body,draft]{
+        const auto reply=row.value("reply").toString();
+        QMetaObject::invokeMethod(worker,[this,account=peer,id,body,draft,reply]{
             if (wire->retry(account,id)) return;
-            if (draft && !wire->pendingMessages().contains(id)) wire->send(account,body,id);
+            if (draft && !wire->pendingMessages().contains(id)) wire->send(account,body,id,reply);
             else emit wire->notice("retry_unavailable");
         });
         return;
@@ -159,8 +255,9 @@ bool Panel::send(QString body) {
     if (state!="online" || !(accountMode ? details.contains(peer) : online.contains(peer)) || (trust!="unverified" && trust!="verified") ||
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
-    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"status","等待确认"},{"pending",true}});
-    QMetaObject::invokeMethod(worker,[this,account=peer,id,body]{wire->send(account,body,id);}); return true;
+    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",quoted},{"status","等待确认"},{"pending",true}});
+    QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply=quoted]{wire->send(account,body,id,reply);});
+    quote.clear(); quoted.clear(); emit changed(); return true;
 }
 void Panel::refresh() {
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
@@ -172,8 +269,16 @@ void Panel::refresh() {
     for (auto it=names.begin(); it!=names.end();) {
         if (!retained.contains(it.key())) { unread.remove(it.key()); it=names.erase(it); } else ++it;
     }
-    for (const auto &id : retained) people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},
-                                                  {"avatar",details.value(id).value("avatar")},{"unread",unread.value(id)}});
-    std::sort(people.begin(),people.end(),[](const auto &a,const auto &b){return a.value("name").toString()<b.value("name").toString();});
+    for (const auto &id : retained) {
+        const auto status=statistics.value(id).toMap();
+        people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},
+                       {"avatar",details.value(id).value("avatar")},{"unread",accountMode ? status.value("unread").toInt() : unread.value(id)},
+                       {"pinned",status.value("pinned")},{"muted",status.value("muted")},{"last",status.value("last")}});
+    }
+    std::sort(people.begin(),people.end(),[](const auto &a,const auto &b){
+        if (a.value("pinned").toBool()!=b.value("pinned").toBool()) return a.value("pinned").toBool();
+        if (a.value("last").toLongLong()!=b.value("last").toLongLong()) return a.value("last").toLongLong()>b.value("last").toLongLong();
+        return a.value("name").toString()<b.value("name").toString();
+    });
     roster.replace(people); feed.replace(visible); emit changed();
 }

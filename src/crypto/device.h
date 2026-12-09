@@ -21,18 +21,23 @@ public:
     QString check(const CryptoEngine::Endpoint &peer, const QByteArray &key) const;
     Result number(const CryptoEngine::Endpoint &peer);
     Result establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle);
-    Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body);
-    struct Receipt { QUuid id; QByteArray cipher; bool delivered = false; QUuid original; };
-    Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher, Receipt *receipt = nullptr);
+    Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
+                bool archive = false, const QString &reply = {});
+    struct Receipt { QUuid id; QByteArray cipher; bool delivered = false; QUuid original; QString reply; };
+    Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
+                Receipt *receipt = nullptr, bool archive = false);
+    QJsonObject archived() const { return active ? journal : QJsonObject{}; }
+    bool forget(const QString &entry);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
 private:
     Result change(const std::function<Result()> &operation);
     bool persist();
     Result select(const CryptoEngine::Endpoint &peer);
+    void record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine,const QByteArray &body,const QString &reply);
     Vault vault;
     CryptoEngine engine{CryptoEngine::Role::Alice};
     CryptoEngine::Endpoint local{};
-    QJsonObject queue, verifiedNumbers, bindings, receipts;
+    QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
     QStringList order;
     bool active = false;
 };

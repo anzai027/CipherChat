@@ -1,0 +1,172 @@
+#include "history.h"
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSqlQuery>
+#include <sodium.h>
+#include <limits>
+
+namespace {
+constexpr auto nonceSize=crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+constexpr auto tagSize=crypto_aead_xchacha20poly1305_ietf_ABYTES;
+constexpr auto keySize=crypto_aead_xchacha20poly1305_ietf_KEYBYTES;
+
+const unsigned char *read(const QByteArray &bytes) {
+    return reinterpret_cast<const unsigned char *>(bytes.constData());
+}
+unsigned char *write(QByteArray &bytes) {
+    return reinterpret_cast<unsigned char *>(bytes.data());
+}
+bool uuid(const QString &value) {
+    const QUuid id(value);
+    return !id.isNull() && id.toString(QUuid::WithoutBraces)==value;
+}
+}
+
+History::History(const QString &path,const QUuid &owner)
+    : owner(owner), vault(path+".key"), db(QSqlDatabase::addDatabase("QSQLITE",QUuid::createUuid().toString())) {
+    if (owner.isNull() || sodium_init()<0) return;
+    const bool exists=QFileInfo::exists(path);
+    auto state=vault.load(key);
+    if (state==Vault::Status::Missing && !exists) {
+        key.resize(keySize);
+        randombytes_buf(key.data(),key.size());
+        state=vault.save(key);
+    }
+    if (state!=Vault::Status::Ok || key.size()!=keySize) return;
+    db.setDatabaseName(path);
+    db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=1000");
+    if (!db.open()) return;
+    QSqlQuery query(db);
+    if (!query.exec("PRAGMA synchronous=FULL") || !query.exec("PRAGMA secure_delete=ON") ||
+        !query.exec("CREATE TABLE IF NOT EXISTS marker(id INTEGER PRIMARY KEY CHECK(id=1), value BLOB NOT NULL)") ||
+        !query.exec(R"sql(CREATE TABLE IF NOT EXISTS history(
+            seq INTEGER PRIMARY KEY, peer TEXT NOT NULL, message TEXT NOT NULL, mine INTEGER NOT NULL,
+            time INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, progress INTEGER NOT NULL DEFAULT 0,
+            cipher BLOB NOT NULL, UNIQUE(peer,message,mine)
+        ))sql") || !query.exec("CREATE INDEX IF NOT EXISTS history_peer ON history(peer,seq)") ||
+        !query.exec("CREATE TABLE IF NOT EXISTS settings(peer TEXT PRIMARY KEY, pinned INTEGER, muted INTEGER)") ||
+        !query.exec("SELECT value FROM marker WHERE id=1")) return;
+    const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
+    if (query.next()) {
+        active=decrypt(query.value(0).toByteArray(),context)=="history-key-check";
+        return;
+    }
+    if (exists) return;
+    query.prepare("INSERT INTO marker(id,value) VALUES(1,?)");
+    query.addBindValue(encrypt("history-key-check",context));
+    active=query.exec();
+}
+
+History::~History() {
+    if (!key.isEmpty()) sodium_memzero(key.data(),key.size());
+    const auto name=db.connectionName();
+    db.close();
+    db={};
+    QSqlDatabase::removeDatabase(name);
+}
+
+QByteArray History::aad(const QString &peer,const QString &id,bool mine) const {
+    return QJsonDocument(QJsonArray{"cipherchat/history/row/1",owner.toString(),peer,id,mine}).toJson(QJsonDocument::Compact);
+}
+
+QByteArray History::encrypt(const QByteArray &body,const QByteArray &context) const {
+    QByteArray packet(nonceSize+body.size()+tagSize,Qt::Uninitialized);
+    auto *out=write(packet);
+    randombytes_buf(out,nonceSize);
+    if (crypto_aead_xchacha20poly1305_ietf_encrypt(out+nonceSize,nullptr,read(body),body.size(),
+            read(context),context.size(),nullptr,out,read(key))!=0) return {};
+    return packet;
+}
+QByteArray History::decrypt(const QByteArray &cipher,const QByteArray &context) const {
+    if (cipher.size()<=nonceSize+tagSize || cipher.size()>65536) return {};
+    QByteArray plain(cipher.size()-nonceSize-tagSize,Qt::Uninitialized);
+    if (crypto_aead_xchacha20poly1305_ietf_decrypt(write(plain),nullptr,nullptr,read(cipher)+nonceSize,
+            cipher.size()-nonceSize,read(context),context.size(),read(cipher),read(key))!=0) return {};
+    return plain;
+}
+
+bool History::put(const QString &peer,const QString &id,bool mine,const QString &text,const QString &reply) {
+    if (!active || !uuid(peer) || !uuid(id) || (!reply.isEmpty() && !uuid(reply)) ||
+        text.isEmpty() || text.toUtf8().size()>8192) return false;
+    const auto body=QJsonDocument(QJsonObject{{"body",text},{"reply",reply}}).toJson(QJsonDocument::Compact);
+    const auto cipher=encrypt(body,aad(peer,id,mine));
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO history(peer,message,mine,time,seen,cipher) VALUES(?,?,?,?,?,?) "
+                  "ON CONFLICT(peer,message,mine) DO NOTHING");
+    for (const auto &value : QList<QVariant>{peer,id,mine,QDateTime::currentMSecsSinceEpoch(),mine,cipher})
+        query.addBindValue(value);
+    return !cipher.isEmpty() && query.exec();
+}
+
+QVariantMap History::page(const QString &peer,qint64 before,const QString &search) {
+    if (!active || !uuid(peer) || search.size()>256) return {{"error",true}};
+    QSqlQuery query(db);
+    query.prepare("SELECT seq,message,mine,time,progress,cipher FROM history WHERE peer=? AND seq<? ORDER BY seq DESC LIMIT ?");
+    query.addBindValue(peer);
+    query.addBindValue(before>0 ? before : std::numeric_limits<qint64>::max());
+    const int limit=search.isEmpty() ? 60 : 128;
+    query.addBindValue(limit);
+    if (!query.exec()) return {{"error",true}};
+    int scanned=0;
+    qint64 cursor=0;
+    QVariantList rows;
+    while (query.next()) {
+        ++scanned;
+        cursor=query.value(0).toLongLong();
+        const auto id=query.value(1).toString();
+        const bool mine=query.value(2).toBool();
+        const auto body=QJsonDocument::fromJson(decrypt(query.value(5).toByteArray(),aad(peer,id,mine))).object();
+        const auto text=body.value("body").toString();
+        if (text.isEmpty()) return {{"error",true}};
+        if (!search.isEmpty() && !text.contains(search,Qt::CaseInsensitive)) continue;
+        rows.prepend(QVariantMap{{"account",peer},{"id",id},{"mine",mine},{"body",text},
+                 {"reply",body.value("reply").toString()},{"progress",query.value(4)},
+                 {"time",QDateTime::fromMSecsSinceEpoch(query.value(3).toLongLong()).toString("MM-dd HH:mm")}});
+    }
+    return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
+}
+
+bool History::clear(const QString &peer) {
+    QSqlQuery query(db);
+    query.prepare("DELETE FROM history WHERE peer=?");
+    query.addBindValue(peer);
+    return active && uuid(peer) && query.exec();
+}
+bool History::seen(const QString &peer) {
+    QSqlQuery query(db);
+    query.prepare("UPDATE history SET seen=1 WHERE peer=? AND mine=0 AND seen=0");
+    query.addBindValue(peer);
+    return active && uuid(peer) && query.exec();
+}
+bool History::status(const QString &peer,const QString &id,int progress) {
+    QSqlQuery query(db);
+    query.prepare("UPDATE history SET progress=MAX(progress,?) WHERE peer=? AND message=? AND mine=1");
+    query.addBindValue(progress); query.addBindValue(peer); query.addBindValue(id);
+    return active && uuid(peer) && uuid(id) && query.exec();
+}
+bool History::settings(const QString &peer,bool pinned,bool muted) {
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO settings(peer,pinned,muted) VALUES(?,?,?) "
+                  "ON CONFLICT(peer) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted");
+    query.addBindValue(peer); query.addBindValue(pinned); query.addBindValue(muted);
+    return active && uuid(peer) && query.exec();
+}
+QVariantMap History::summary() {
+    QVariantMap rows;
+    if (!active) return rows;
+    QSqlQuery query(db);
+    if (query.exec(R"sql(SELECT h.peer,MAX(h.time),SUM(CASE WHEN h.seen=0 THEN 1 ELSE 0 END),
+                       COALESCE(s.pinned,0),COALESCE(s.muted,0) FROM history h
+                       LEFT JOIN settings s ON s.peer=h.peer GROUP BY h.peer
+                       UNION ALL SELECT peer,0,0,pinned,muted FROM settings s
+                       WHERE NOT EXISTS (SELECT 1 FROM history h WHERE h.peer=s.peer)
+                       ORDER BY 4 DESC,2 DESC LIMIT 256)sql")) {
+        while (query.next())
+            rows.insert(query.value(0).toString(),QVariantMap{{"last",query.value(1)},{"unread",query.value(2)},
+                        {"pinned",query.value(3).toBool()},{"muted",query.value(4).toBool()}});
+    }
+    return rows;
+}

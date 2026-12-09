@@ -1,0 +1,71 @@
+#include "history.h"
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+class HistoryTest : public QObject {
+    Q_OBJECT
+private slots:
+    void persistence() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath("history.sqlite");
+        const auto owner=QUuid::createUuid();
+        const auto peer=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto other=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString text="保密记录 history-only-marker";
+        {
+            History history(path,owner);
+            QVERIFY(history.ready());
+            QVERIFY(history.put(peer,id,false,text));
+            QVERIFY(history.put(peer,id,false,text));
+            QVERIFY(history.settings(peer,true,true));
+            QCOMPARE(history.summary().value(peer).toMap().value("unread").toInt(),1);
+            for (int i=0;i<140;++i)
+                QVERIFY(history.put(peer,QUuid::createUuid().toString(QUuid::WithoutBraces),true,QString::number(i)));
+        }
+        {
+            History history(path,owner);
+            QVERIFY(history.ready());
+            auto page=history.page(peer,0);
+            QCOMPARE(page.value("rows").toList().size(),60);
+            QVERIFY(page.value("next").toLongLong()>0);
+            page=history.page(peer,page.value("next").toLongLong());
+            QCOMPARE(page.value("rows").toList().size(),60);
+            QCOMPARE(history.page(other,0).value("rows").toList().size(),0);
+            auto search=history.page(peer,0,"history-only-marker");
+            QCOMPARE(search.value("rows").toList().size(),0);
+            search=history.page(peer,search.value("next").toLongLong(),"history-only-marker");
+            QCOMPARE(search.value("rows").toList().first().toMap().value("body").toString(),text);
+            QVERIFY(history.summary().value(peer).toMap().value("pinned").toBool());
+            QVERIFY(history.summary().value(peer).toMap().value("muted").toBool());
+            QVERIFY(history.seen(peer));
+            QCOMPARE(history.summary().value(peer).toMap().value("unread").toInt(),0);
+        }
+        QFile raw(path);
+        QVERIFY(raw.open(QIODevice::ReadOnly));
+        const auto bytes=raw.readAll();
+        QVERIFY(!bytes.contains("history-only-marker") && !bytes.contains(text.toUtf8()));
+        raw.close();
+        {
+            History mismatch(path,QUuid::createUuid());
+            QVERIFY(!mismatch.ready());
+            QVERIFY(mismatch.page(peer,0).value("error").toBool());
+        }
+        {
+            History history(path,owner);
+            QVERIFY(history.ready());
+            QVERIFY(history.clear(peer));
+            QVERIFY(history.page(peer,0).value("rows").toList().isEmpty());
+        }
+        {
+            Vault key(path+".key");
+            QCOMPARE(key.save(QByteArray(32,'a')),Vault::Status::Ok);
+        }
+        History wrongKey(path,owner);
+        QVERIFY(!wrongKey.ready());
+    }
+};
+QTEST_GUILESS_MAIN(HistoryTest)
+#include "history.moc"

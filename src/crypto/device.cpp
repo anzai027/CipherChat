@@ -34,6 +34,7 @@ Device::Device(const QString &path) : vault(path) {
         bindings = record.value("bindings").toObject();
         verifiedNumbers = record.value("verified").toObject();
         queue = record.value("queue").toObject();
+        journal = record.value("journal").toObject();
         active = engine.restore(QByteArray::fromBase64(record.value("engine").toString().toLatin1())).ok();
     }
 }
@@ -42,7 +43,7 @@ bool Device::persist() {
     const auto snapshot = engine.save();
     if (!snapshot.ok()) return false;
     QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device},
-                       {"engine", QString::fromLatin1(snapshot.data.toBase64())}, {"queue", queue}, {"verified", verifiedNumbers}, {"bindings",bindings},{"receipts",receipts},{"order",QJsonArray::fromStringList(order)}};
+                       {"engine", QString::fromLatin1(snapshot.data.toBase64())}, {"queue", queue}, {"verified", verifiedNumbers}, {"bindings",bindings},{"receipts",receipts},{"order",QJsonArray::fromStringList(order)},{"journal",journal}};
     return vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact)) == Vault::Status::Ok;
 }
 
@@ -78,24 +79,40 @@ Device::Result Device::establish(const CryptoEngine::Endpoint &peer, const QByte
     return change([&] { auto r = select(peer); return r.ok() ? engine.establish(bundle) : r; });
 }
 
-Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body) {
+void Device::record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine,const QByteArray &body,const QString &reply) {
+    const auto account=token(peer.account), message=token(id);
+    journal.insert(account+"/"+message+(mine ? "/sent" : "/received"),
+                   QJsonObject{{"peer",account},{"id",message},{"mine",mine},{"body",QString::fromUtf8(body)},{"reply",reply}});
+}
+
+bool Device::forget(const QString &entry) {
+    return change([&]{journal.remove(entry); return Result{Error::Ok,{}};}).ok();
+}
+
+Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
+                            bool archive,const QString &reply) {
     if (id.isNull() || queue.contains(token(id)) || queue.size() >= 128 ||
-        body.isEmpty() || body.size() > 8192) return failed();
+        body.isEmpty() || body.size() > 8192 || (archive && journal.size()>=8) ||
+        (!reply.isEmpty() && (QUuid(reply).isNull() || token(QUuid(reply))!=reply))) return failed();
     return change([&] {
         auto result = select(peer);
         if (!result.ok()) return result;
         QJsonObject content{{"v",1},{"type","chat"},{"id",token(id)},{"from",label(local)},
                             {"to",label(peer)},{"body",QString::fromLatin1(body.toBase64())}};
+        if (!reply.isEmpty()) content.insert("reply",reply);
         result = engine.encrypt(QJsonDocument(content).toJson(QJsonDocument::Compact));
-        if (result.ok()) queue.insert(token(id), QJsonObject{{"to",label(peer)},
-                                   {"cipher",QString::fromLatin1(result.data.toBase64())}});
+        if (result.ok()) {
+            queue.insert(token(id), QJsonObject{{"to",label(peer)},{"cipher",QString::fromLatin1(result.data.toBase64())}});
+            if (archive) record(peer,id,true,body,reply);
+        }
         return result;
     });
 }
 
-Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher, Receipt *receipt) {
+Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
+                            Receipt *receipt,bool archive) {
     if (receipt) *receipt = {};
-    if (id.isNull() || cipher.isEmpty() || cipher.size() > 49152) return failed();
+    if (id.isNull() || cipher.isEmpty() || cipher.size() > 49152 || (archive && journal.size()>=8)) return failed();
     const auto cache = label(peer) + "/" + token(id);
     const auto hash = QString::fromLatin1(QCryptographicHash::hash(cipher,QCryptographicHash::Sha256).toHex());
     if (active && receipt && receipts.contains(cache)) {
@@ -117,7 +134,11 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         const auto body = QByteArray::fromBase64Encoding(content.value("body").toString().toLatin1(),
                                                         QByteArray::AbortOnBase64DecodingErrors);
         const bool confirmation = content.value("type") == "receipt";
-        if (content.size() != 6 || content.value("v") != 1 || (!confirmation && content.value("type") != "chat") ||
+        const bool quoted=content.contains("reply");
+        const auto reply=content.value("reply").toString();
+        if (content.size() != (quoted ? 7 : 6) ||
+            (quoted && (confirmation || QUuid(reply).isNull() || token(QUuid(reply))!=reply)) ||
+            content.value("v") != 1 || (!confirmation && content.value("type") != "chat") ||
             content.value("id") != token(id) || content.value("from") != label(peer) ||
             content.value("to") != label(local) || !body || body.decoded.isEmpty() || body.decoded.size() > 8192) {
             if (!engine.restore(before.data).ok()) active = false;
@@ -135,6 +156,7 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             return Result{Error::Ok, {}};
         }
         if (receipt) {
+            candidate.reply=reply;
             candidate.id = QUuid::createUuid();
             const QJsonObject envelope{{"v",1},{"type","receipt"},{"id",token(candidate.id)},
                                        {"from",label(local)},{"to",label(peer)},
@@ -150,6 +172,7 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             receipts.insert(cache,QJsonObject{{"hash",hash},{"id",token(candidate.id)},
                             {"cipher",QString::fromLatin1(candidate.cipher.toBase64())}});
         }
+        if (archive) record(peer,id,false,body.decoded,reply);
         return Result{Error::Ok, body.decoded};
     });
     if (opened.ok() && receipt) *receipt = candidate;

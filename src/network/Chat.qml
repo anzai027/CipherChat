@@ -46,6 +46,36 @@ ApplicationWindow {
         }
         function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
     Dialog {
+        id:historyDialog; modal:true; anchors.centerIn:parent; width:Math.min(520,win.width-48)
+        title:"搜索本地记录"
+        background:Rectangle { color:t.panel; radius:12; border.color:t.line }
+        ColumnLayout {
+            width:parent.width
+            RowLayout {
+                Layout.fillWidth:true
+                Field { id:find; Layout.fillWidth:true; placeholderText:"正文关键词"; maximumLength:256; onAccepted:chat.searchHistory(text,false) }
+                Action { text:"搜索"; onClicked:chat.searchHistory(find.text,false) }
+            }
+            ListView {
+                Layout.fillWidth:true; Layout.preferredHeight:230; clip:true
+                model: chat.accounts ? chat.matches : []
+                delegate: Label { required property var modelData; width:ListView.view.width; padding:8
+                    text:modelData.time+"  "+modelData.body; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.ink }
+            }
+            RowLayout {
+                Action { text:"继续搜索更早内容"; enabled:chat.accounts && chat.moreMatches; onClicked:chat.searchHistory(find.text,true) }
+                Action { text:"关闭"; onClicked:historyDialog.close() }
+            }
+        }
+    }
+    Dialog {
+        id:clearDialog; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
+        title:"删除本地聊天记录"
+        standardButtons:Dialog.Ok | Dialog.Cancel
+        onAccepted:chat.clearHistory()
+        Caption { width:parent.width; wrapMode:Text.Wrap; text:"删除本设备的聊天记录。会话密钥和待发密文会保留。" }
+    }
+    Dialog {
         id:details; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
         title:"联系人资料"
         property var person: ({})
@@ -62,6 +92,11 @@ ApplicationWindow {
                 Action { text:"移除好友"; onClicked:{ chat.relate(details.person.account,"remove"); details.close() } }
                 Action { text:"加入黑名单"; onClicked:{ chat.relate(details.person.account,"block"); details.close() } }
                 Action { text:"关闭"; onClicked:details.close() }
+            }
+            RowLayout {
+                Action { text:chat.accounts && chat.contact.pinned ? "取消置顶" : "置顶"; onClicked:chat.settings(!chat.contact.pinned,chat.contact.muted) }
+                Action { text:chat.accounts && chat.contact.muted ? "取消静音" : "静音"; onClicked:chat.settings(chat.contact.pinned,!chat.contact.muted) }
+                Action { text:"清空本地记录"; onClicked:{ details.close(); clearDialog.open() } }
             }
         }
     }
@@ -148,7 +183,7 @@ ApplicationWindow {
                             ColumnLayout {
                                 spacing:2
                                 Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
-                                Caption { text:entry.online ? "在线" : "离线" }
+                                Caption { text:(entry.online ? "在线" : "离线")+(entry.pinned ? " · 置顶" : "")+(entry.muted ? " · 静音" : "") }
                             }
                             Rectangle { visible:entry.unread > 0; implicitWidth:Math.max(22,badge.implicitWidth+10); implicitHeight:22; radius:11; color:t.accent
                                 Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:t.panel; font.bold:true }
@@ -252,13 +287,22 @@ ApplicationWindow {
                                 ColumnLayout {
                                     id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14; y:10; spacing:4
                                     Caption { text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
+                                    Caption { visible:chat.accounts && !!entry.reply; text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                     Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
+                                    Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
                                     Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
                                     Caption { visible:entry.mine; text:entry.status; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
                             }
                         }
                     }
+                }
+                RowLayout {
+                    visible:chat.accounts && !!chat.peer; Layout.leftMargin:16
+                    Action { text:"加载更早记录"; enabled:chat.accounts && chat.older; onClicked:chat.olderHistory() }
+                    Action { text:"搜索记录"; onClicked:historyDialog.open() }
+                    Caption { visible:!!chat.quote; text:visible ? "回复："+chat.quote : ""; Layout.fillWidth:true; elide:Text.ElideRight }
+                    Action { visible:!!chat.quote; text:"取消"; onClicked:chat.quoteMessage("","") }
                 }
                 RowLayout {
                     visible:!!chat.peer; Layout.fillWidth:true; Layout.margins:16

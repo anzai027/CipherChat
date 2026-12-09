@@ -1,11 +1,13 @@
 #pragma once
 #include "device.h"
+#include "history.h"
 #include "network.h"
+#include <memory>
 
 class Messenger final : public QObject {
     Q_OBJECT
 public:
-    explicit Messenger(const QString &path);
+    explicit Messenger(const QString &path, bool archive = false);
     ~Messenger() override { socket.disconnect(this); timer.stop(); socket.abort(); }
     QJsonObject pendingMessages() const { return device.pending(); }
     void login(QString host, quint16 port, QString ca, QString name);
@@ -14,7 +16,11 @@ public:
     void changePassword(QString previous, QString password);
     void accountAction(QString type, QJsonObject fields);
     void logout();
-    QString send(const QString &account, const QString &text, QString id = {});
+    QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
+    QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
+    bool historyClear(const QString &account);
+    void historySeen(const QString &account);
+    void historySettings(const QString &account,bool pinned,bool muted);
     bool accept(const QString &account);
     bool verify(const QString &account, const QString &number);
     bool retry(const QString &account, const QString &id);
@@ -30,7 +36,8 @@ signals:
     void notice(QString reason);
     void stopped(QString reason);
     void received(QString from, QString text);
-    void receivedMessage(QString from, QString id, QString text);
+    void receivedMessage(QString from, QString id, QString text, QString reply);
+    void historyChanged(QVariantMap summary);
     void result(QString id, bool accepted, QString reason);
     void delivered(QString id);
     void updated();
@@ -39,16 +46,18 @@ private:
     void stop(const QString &reason);
     void stock();
     bool write(QString type, QJsonObject fields);
-    void transmit(const QString &account, const QString &id, const QString &body);
+    bool flushHistory();
+    void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
     Device device;
+    std::unique_ptr<History> history;
     QSslSocket socket;
     QTimer timer;
     Protocol protocol;
     QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
     QSet<QString> conflicts, replenished;
-    struct Draft { QString peer, body; QDeadlineTimer deadline; quint64 position; };
+    struct Draft { QString peer, body, reply; QDeadlineTimer deadline; quint64 position; };
     quint64 sequence = 0;
     QMap<QString,Draft> drafts;
     QMap<QString,QDeadlineTimer> pending;
