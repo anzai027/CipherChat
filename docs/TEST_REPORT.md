@@ -362,3 +362,21 @@ python scripts/benchmark.py build/e2ee-verified --counts 2 10 50 100 --rounds 2 
 ```
 
 两轮对照共 16 组，全部退出码 0。TLS 与 Signal 各收到 32,400 条，Signal 返回 32,400 份经过认证的解密回执。两次 100 客户端 Signal 各发送并解密 10,000 条。所有组实际重复和丢失均为 0。各档吞吐、首批与已有会话延迟、两端 CPU 和内存见[性能报告](v0.4-performance.md)及[逐轮数据](evidence/e2ee/comparison.jsonl)。
+
+### 2026-12-09 文档复核与回归复跑
+
+在 `feature/e2ee` 的 `85c27d3` 上复用已有的 Windows x64 Release 构建目录，同一天只更新项目文档。以下命令在项目根目录执行。
+
+```powershell
+$env:PROTOC='C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe'
+$env:CARGO_HOME="$PWD/build/registry"
+$env:CARGO_NET_OFFLINE='true'
+$env:PATH="$env:USERPROFILE/.cargo/bin;$PWD/build/sdk/bin;$env:PATH"
+cmake --build build/e2ee-final
+ctest --test-dir build/e2ee-final --output-on-failure --no-tests=error
+```
+
+- 增量构建退出码 0，Cargo 确认 Release 产物并执行运行库复制步骤。
+- 第一遍 CTest 在受限执行环境运行，5 项通过、4 项未通过，耗时 151.31 秒，退出码 8。network 超时，desktop、sealed、panel 失败。sealed 日志显示在线名单未凑齐预期的两位联系人。
+- 在允许本机回环和原生窗口的环境中，用同一目录和相同命令复跑。9 项通过、0 项失败、0 项跳过，耗时 34.42 秒，退出码 0。网络 18.84 秒、桌面 5.45 秒、密文路径 5.52 秒、身份界面 3.37 秒。两次之间测试断言、证书验证、超时和程序代码保持一致。
+- 本次复核重新汇总了现有 16 组性能记录，未重跑负载。课程报告的文件清单、源码位置和设计依据见[开发总结](v0.4-summary.md)。
