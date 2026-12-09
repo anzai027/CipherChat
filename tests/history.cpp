@@ -46,6 +46,11 @@ private slots:
             QVERIFY(history.seen(peer));
             QCOMPARE(history.summary().value(peer).toMap().value("unread").toInt(),0);
         }
+        QProcess second;
+        second.start(QCoreApplication::applicationFilePath(),{"--read",path,owner.toString(),peer});
+        QVERIFY(second.waitForFinished(10000));
+        QCOMPARE(second.exitStatus(),QProcess::NormalExit);
+        QCOMPARE(second.exitCode(),0);
         QFile raw(path);
         QVERIFY(raw.open(QIODevice::ReadOnly));
         const auto bytes=raw.readAll();
@@ -70,5 +75,17 @@ private slots:
         QVERIFY(!wrongKey.ready());
     }
 };
-QTEST_GUILESS_MAIN(HistoryTest)
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    const auto args=app.arguments();
+    if (args.size()==5 && args[1]=="--read") {
+        History history(args[2],QUuid(args[3]));
+        if (!history.ready()) return 1;
+        const auto first=history.page(args[4],0,"history-only-marker");
+        const auto rows=history.page(args[4],first.value("next").toLongLong(),"history-only-marker").value("rows").toList();
+        return rows.size()==1 && rows.first().toMap().value("body").toString()=="保密记录 history-only-marker" ? 0 : 2;
+    }
+    HistoryTest tests;
+    return QTest::qExec(&tests,argc,argv);
+}
 #include "history.moc"

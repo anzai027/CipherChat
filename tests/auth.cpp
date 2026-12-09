@@ -1,6 +1,7 @@
 #include "accounts.h"
 #include "messenger.h"
 #include "secure.h"
+#include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -28,6 +29,12 @@ private slots:
         QTRY_COMPARE(signedIn.size(),1);
         const auto profile = signedIn.first().first().toJsonObject();
         QCOMPARE(profile.value("account").toString(),alice.address());
+        QVERIFY(QFile::copy(folder.filePath("alice"),folder.filePath("clone")));
+        Messenger clone(folder.filePath("clone"));
+        QSignalSpy duplicate(&clone,&Messenger::stopped);
+        clone.loginAccount("localhost",server.port(),root,{},"alice",password,false);
+        QTRY_COMPARE(duplicate.size(),1);
+        QCOMPARE(duplicate.first().first().toString(),"identity_conflict");
         other.login("localhost",server.port(),root,"Legacy");
         QTRY_COMPARE(denied.size(),1);
         QCOMPARE(denied.takeFirst().first().toString(),"authentication_required");
@@ -47,6 +54,12 @@ private slots:
         alice.loginAccount("localhost",server.port(),root,{},"alice",changed,false);
         QTRY_COMPARE(signedIn.size(),2);
         QCOMPARE(signedIn.last().first().toJsonObject(),profile);
+        QTest::qWait(1000);
+        for (int i=0;i<6;++i) {
+            other.loginAccount("localhost",server.port(),root,{},"unknown_user",password,false);
+            QTRY_COMPARE(denied.size(),1);
+            QCOMPARE(denied.takeFirst().first().toString(),i==5 ? "login_rate_limited" : "invalid_credentials");
+        }
     }
 };
 QTEST_GUILESS_MAIN(AuthTest)
