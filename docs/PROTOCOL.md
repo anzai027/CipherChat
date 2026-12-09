@@ -38,13 +38,13 @@
 
 | 消息 | 附加字段或语义 |
 | --- | --- |
-| `proof` | `signature`、`mode`、`username`。注册或登录增加 `password`，重连增加随机 `session`，人工更换设备增加 `password` 和 `recovery`。 |
-| `recover_account` | 仅在验证密码和恢复码后返回已有账号 UUID，新设备持久接受后用该标识重新走签名挑战。 |
+| `proof` | `signature`、`mode`、`username`。注册或登录增加 `password`，重连增加随机 `session`，人工更换设备增加 `password` 和 `recovery`。恢复的最后一份证明还带 `bundles`，包含两份 Base64 公开预密钥包。 |
+| `recover_account` | 仅在验证密码和恢复码后返回已有账号 UUID，新设备持久接受后用该标识重新走签名挑战。服务端在同一事务内换绑、清理旧状态并写入新的预密钥，提交后确认上线。 |
 | `welcome` | 返回已绑定资料、预密钥库存、重连凭据及可靠路由开关。 |
 | `password`、`logout` | 已认证账号修改自己的密码或撤销当前重连凭据。 |
 | `profile`、`search`、`contact` | 编辑自己的资料、按完整用户名查找、向目标发起申请或按授权变更好友和黑名单。 |
 | `roster`、`social` | 按当前认证账号返回有容量上限的好友资料、在线状态、申请和黑名单。 |
-| `claim`、`sealed` | 仍由目标、消息编号、公开预密钥或 Signal 密文构成。由服务端验证双方好友关系。 |
+| `claim`、`bundle`、`sealed` | 正式账号的 `claim` 和发往服务器的 `sealed` 附带目标的 `generation`，即账号名册中的身份版本。服务端先验证好友授权及当前版本。`bundle` 回送与该请求相同的版本，接收端在建立 Signal 会话前核对。 |
 | `ack` | 持久化后返回消息编号以及 `stored` 或 `queued`。后者表示存储时收件人不在线。 |
 | `consume` | 当前收件连接处理完服务器实际提供给它的密文后，报告发件人和消息编号，允许服务器释放队列项。 |
 | `pull` | 接受新的联系人身份后，请求重新投递该已授权好友的待处理密文。 |

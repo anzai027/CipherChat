@@ -494,3 +494,65 @@ $env:Path="$PWD/build/sdk/bin;$env:Path"
 失败发生在 [offline.cpp:143](../tests/offline.cpp#L143)。Alice 和新设备完成测试中的身份处理后，测试等待新设备收到第一条消息，实际收到 0 条，预期 1 条。Qt 信号追踪显示 Alice 的首发结果是 `no_prekey`。服务器在预密钥领取返回空结果时发出该错误。客户端发出上线信号前会提交异步上传请求，且此时无需等待服务器确认上传。领取函数也会在数据库事务失败时返回空结果。现有追踪确认了领取失败，尚未区分此次领取时库存为空和目录事务失败。[客户端上线与补充](../src/network/messenger.cpp#L247) · [路由领取](../src/network/secure.cpp#L244) · [目录事务](../src/network/directory.cpp#L73)
 
 未修改业务代码、断言和安全要求。完整首次运行记录保存在本机忽略目录的 `build/v050-release/release-gate-failed.log`，诊断输出另存同目录。含测试状态信号的原始追踪只保留在本机。发布流程在失败处停止。
+
+## v0.5.0 设备恢复专项复验
+
+旧程序在相同证书配置下连续复跑五次，2 通过、3 失败。原 `cipherchat.offline` 入口独立复跑失败，39.61 秒，退出码 8。全部 CTest 顺序复跑为 13/14，217.95 秒，失败入口仍为 `cipherchat.offline`。仅增日志的第二轮追踪中，领取先返回零影响行且无 SQLite 错误，随后两个公钥包才写入数据库。见[根因与改动](v0.5.0-device-recovery-fix.md)。
+
+开发过程中，Rust 直接传播椭圆曲线解析错误时遇到 `E0277`，已在 FFI 桥接显式转换。第一轮故障注入发现 Qt 的数据库连接提交接口会在锁冲突时给出空原生错误码，导致错误被归为 `prekey_storage`。改为用查询接口执行同一个 SQL 事务的 `COMMIT`，原断言未改动。复跑采集到 SQLite 错误码 5，客户端错误为 `prekey_busy`。触发器造成的领取写入失败是错误码 19，仍报告 `prekey_storage`。预密钥写入第二包失败时，恢复事务整体回滚，日志记录错误码 1811。详细内部测试编号见[专项覆盖表](v0.5.0-device-recovery-fix.md#测试覆盖)。
+
+### 修复版 Release 构建与回归
+
+隔离检出的代码和测试提交为 `b2348ffbf8c9486baaf62bb9add4914c591c86c8`。环境为 Windows x64、MSVC 19.51.36256、Ninja、Qt 6.12.1、Rust 1.98.1、libsodium 1.0.22，libsignal 继续固定到原有提交。复用下载缓存，新的构建目录从头编译。Ninja 完成 131 步，退出码 0。
+
+| 验证 | 实测结果 |
+| --- | --- |
+| 完整 CTest 第 1 轮 | 15 通过、0 失败、0 跳过，168.13 秒，退出 0。设备恢复专项 27.41 秒 |
+| 完整 CTest 第 2 轮 | 15 通过、0 失败、0 跳过，150.38 秒，退出 0。设备恢复专项 27.59 秒 |
+| 设备恢复覆盖 | 原 14 项 CTest 保留，新增 1 个 CTest 入口。原 `recovery` 及新增的两个 Qt Test 用例共同覆盖 REC-01 至 REC-15 |
+| 正式 v0.5 账号专项 | `accounts`、`auth`、`profile_workload` 单独运行，3 通过、0 失败、0 跳过，56.55 秒，退出 0。正式双账号共 96 条 1024 字节正文的消息阶段耗时 14.965 秒 |
+| 原失败场景连续复跑 | 按顺序逐次启动新进程，50 次均检查首条消息和认证回执。50 通过、0 失败、0 跳过，耗时范围 13.674–18.442 秒，中位数 14.028 秒。[逐次退出码与耗时](evidence/recovery/recovery-50.csv) |
+
+在隔离检出的项目根目录及 Visual Studio x64 开发环境中，`$env:CIPHERCHAT_DEPS` 指向原工作区的 `build` 目录。该目录提供 Qt 软件开发包和 libsodium。本机 `PROTOC` 指向已核实的 Protobuf 编译器，`CARGO_HOME` 指向原工作区的 Cargo 缓存。
+
+```powershell
+cmake -S . -B build/verified -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$env:CIPHERCHAT_DEPS/sdk" "-DCIPHERCHAT_SODIUM_ROOT=$env:CIPHERCHAT_DEPS/libsodium-1.0.22/libsodium" "-DPROTOC=$env:PROTOC"
+cmake --build build/verified
+ctest --test-dir build/verified -j 1 --output-on-failure --no-tests=error
+ctest --test-dir build/verified -j 1 --output-on-failure --no-tests=error
+ctest --test-dir build/verified -j 1 -R '^cipherchat\.(accounts|auth|profile_workload)$' --output-on-failure --no-tests=error
+```
+
+首次编译及两轮 CTest 日志分别保存在本机 `build/recovery-evidence/isolated-release-build.log` 和 `isolated-ctest-1.log`、`isolated-ctest-2.log`。
+
+50 次定向运行使用已有 Release 构建目录 `build/v050-recovery-candidate`，每轮重新启动二进制。执行前设置 Qt 路径、`CERT_PYTHON` 和 `CERT_SCRIPT`，值同构建生成的 CTest 环境。下面的命令逐次保留日志和退出码。实际逐轮统计另包含进程壁钟耗时。
+
+```powershell
+foreach ($i in 1..50) {
+    $name = '{0:00}' -f $i
+    $log = "$PWD/build/recovery-evidence/repeat-$name.log"
+    & ./build/v050-recovery-candidate/offline_test.exe recovery -o "$log,txt"
+    "$name,$LASTEXITCODE"
+}
+```
+
+### 旧版链路负载补跑
+
+```powershell
+python scripts/load.py build/v050-recovery-candidate
+python scripts/load.py build/v050-recovery-candidate --counts 100 --parallel
+python scripts/benchmark.py build/v050-recovery-candidate --host 127.0.0.1 --counts 2 10 50 100 --rounds 2 --output build/recovery-evidence/fixed-legacy-comparison.jsonl
+```
+
+旧版 TLS 的九档及 100 客户端并行档均退出 0，两个 100 客户端档各收 10,000 条，零重复、零断线。并行档 100 个客户端均完成 TCP、TLS 和应用登录，消息阶段 1.751 秒，吞吐 5,711.2 条/秒，P50/P95/P99 为 10.753/43.800/58.778 毫秒。
+
+IPv4 对照两轮共 16 组全部退出 0。两种模式分别收到 32,400 条，零丢失、零重复；旧版 Signal 的 32,400 条均有认证回执。100 客户端档每轮发、确认、接收各 10,000 条。
+
+| 独立测试链路 | 轮次 | 消息阶段（秒） | 条/秒 | P50 / P95 / P99（毫秒） |
+| --- | ---: | ---: | ---: | --- |
+| 旧版 TLS | 1 | 8.293 | 1205.8 | 40.569 / 62.960 / 77.972 |
+| 旧版 TLS | 2 | 8.924 | 1120.5 | 45.787 / 72.992 / 80.439 |
+| 旧版 Signal | 1 | 90.589 | 110.4 | 434.767 / 895.188 / 1615.483 |
+| 旧版 Signal | 2 | 109.038 | 91.7 | 513.482 / 1199.986 / 1751.717 |
+
+旧链路使用隔离夹具。正式账号专项使用账号鉴权、好友授权及 SQLite 密文队列，单独记录。补跑与开发复验存在时间重叠，以上数据用于回归核对。原始测量保存在本机 `build/recovery-evidence/fixed-legacy-*.jsonl`。
