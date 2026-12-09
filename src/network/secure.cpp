@@ -1,4 +1,5 @@
 #include "secure.h"
+#include "accounts.h"
 #include "engine.h"
 
 namespace {
@@ -35,6 +36,22 @@ void SecureRouter::remove(ClientSession &s) {
     }
 }
 
+bool SecureRouter::admit(const QString &user) {
+    while (!attempts.isEmpty() && attempts.first().hasExpired()) attempts.removeFirst();
+    if (attempts.size() >= 6) return false;
+    for (auto it = failures.begin(); it != failures.end();) {
+        auto &window = it.value();
+        while (!window.isEmpty() && window.first().hasExpired()) window.removeFirst();
+        if (window.isEmpty()) it = failures.erase(it);
+        else ++it;
+    }
+    auto &window = failures[user.left(24).toLower()];
+    if (window.size() >= 5) return false;
+    attempts.append(QDeadlineTimer(1000));
+    window.append(QDeadlineTimer(30000));
+    return true;
+}
+
 void SecureRouter::route(ClientSession &s, const Message &msg) {
     const auto &f = msg.fields;
     const auto id = f.value("id").toString();
@@ -54,25 +71,51 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             write(s,"challenge",{{"nonce",QString::fromLatin1(nonce.toBase64())}});
             return;
         }
-        if (msg.type != "proof" || f.size() != 1 || entry.challenge.isEmpty()) return error("authentication_required");
+        if (msg.type != "proof" || entry.challenge.isEmpty() ||
+            f.size() != (accounts ? 4 : 1)) return error("authentication_required");
         const auto profile = entry.profile;
         const auto key = decode(profile.value("key"));
         if (!CryptoEngine::verify(key,std::exchange(entry.challenge,{}),decode(f.value("signature")))) return error("invalid_proof");
         const auto account = profile.value("account").toString(), name = profile.value("name").toString();
-        for (const auto &e : std::as_const(entries))
-            if (e.online && e.profile.value("name") == name) return error("duplicate_name");
+        if (accounts) {
+            const auto user = f.value("username").toString(), mode = f.value("mode").toString();
+            if (!admit(user)) return error("login_rate_limited");
+            if (mode != "register" && mode != "login") return error("authentication_required");
+            const auto password = f.value("password").toString().toUtf8();
+            const auto issue = mode == "register" ?
+                accounts->enroll(QUuid(account),profile.value("device").toInt(),key,user,name,password) :
+                accounts->login(QUuid(account),profile.value("device").toInt(),key,user,password);
+            if (!issue.isEmpty()) return error(issue);
+            failures.remove(user.toLower());
+            entry.profile = accounts->profile(QUuid(account));
+            if (entry.profile.isEmpty()) return error("account_storage");
+        } else {
+            for (const auto &e : std::as_const(entries))
+                if (e.online && e.profile.value("name") == name) return error("duplicate_name");
+        }
         if (devices.contains(account) || !directory.bind(QUuid(account),profile.value("device").toInt(),key))
             return error("identity_conflict");
         devices.insert(account,&s);
-        s.name = name;
+        s.name = entry.profile.value("name").toString();
         entry.online = true;
         s.deadline.stop();
         const auto stock = directory.available(QUuid(account));
         entry.listed = stock > 0;
-        if (write(s,"welcome",{{"stock",stock}}) && entry.listed) publish();
+        QJsonObject welcome{{"stock",stock}};
+        if (accounts) welcome.insert("profile",entry.profile);
+        if (write(s,"welcome",welcome) && entry.listed) publish();
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
+    if (accounts && msg.type == "password" && f.size() == 2) {
+        const auto user = entry.profile.value("username").toString();
+        if (!admit(user)) return error("login_rate_limited");
+        const auto issue = accounts->change(owner,f.value("previous").toString().toUtf8(),f.value("password").toString().toUtf8());
+        if (!issue.isEmpty()) return error(issue);
+        failures.remove(user);
+        write(s,"account_result",{{"code","password_changed"}});
+        return;
+    }
     if (msg.type == "upload" && f.size() == 1) {
         if (!directory.upload(owner,decode(f.value("bundle")))) return error("invalid_bundle");
         if (!entry.listed) {

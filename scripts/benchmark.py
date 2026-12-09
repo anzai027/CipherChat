@@ -27,7 +27,9 @@ with tempfile.TemporaryDirectory() as temp, args.output.open("x", encoding="utf-
                 work = root / f"{run}-{count}-{mode}"
                 work.mkdir()
                 env = dict(os.environ, CIPHERCHAT_SERVER_DATA=str(work))
-                server = "chat_server" if mode == "signal" else "tls_test_server"
+                server = "tls_test_server"
+                if mode == "signal":
+                    server = "signal_test_server" if (build / "signal_test_server.exe").exists() else "chat_server"
                 with subprocess.Popen([build / (server + ".exe"), cert / "server.pem", cert / "server.key", "0"],
                                       env=env, stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW) as proc:
                     try:

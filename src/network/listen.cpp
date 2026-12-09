@@ -2,6 +2,7 @@
 #include <cstdio>
 #ifndef CIPHERCHAT_LEGACY_TEST
 #include "secure.h"
+#include "accounts.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -15,7 +16,13 @@ int main(int argc, char **argv) {
     QString root = qEnvironmentVariable("CIPHERCHAT_SERVER_DATA");
     if (root.isEmpty()) root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (!QDir().mkpath(root)) return 1;
+#ifdef CIPHERCHAT_SIGNAL_TEST
     SecureRouter router(QDir(root).filePath("directory.sqlite"));
+#else
+    Accounts accounts(QDir(root).filePath("accounts.sqlite"));
+    if (!accounts.ready()) { fputs("Cannot open account storage\n",stderr); return 1; }
+    SecureRouter router(QDir(root).filePath("directory.sqlite"),&accounts);
+#endif
     if (!router.ready()) { fputs("Cannot open device directory\n",stderr); return 1; }
     ChatServer server(&router);
 #endif

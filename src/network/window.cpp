@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
     QString root = qEnvironmentVariable("CIPHERCHAT_PROFILE");
     if (root.isEmpty()) root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (!QDir().mkpath(root)) return 1;
-    Panel client(QDir(root).filePath("device.vault"));
+    Panel client(QDir(root).filePath("device.vault"),true);
 #endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("chat", &client);

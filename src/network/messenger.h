@@ -9,6 +9,9 @@ public:
     ~Messenger() override { socket.disconnect(this); timer.stop(); socket.abort(); }
     QJsonObject pendingMessages() const { return device.pending(); }
     void login(QString host, quint16 port, QString ca, QString name);
+    void loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
+                      QString password, bool create);
+    void changePassword(QString previous, QString password);
     void logout();
     QString send(const QString &account, const QString &text, QString id = {});
     bool accept(const QString &account);
@@ -20,6 +23,7 @@ public:
     QString address() const;
 signals:
     void online();
+    void signedIn(QJsonObject profile);
     void roster(QJsonArray people);
     void notice(QString reason);
     void stopped(QString reason);
@@ -38,7 +42,7 @@ private:
     QSslSocket socket;
     QTimer timer;
     Protocol protocol;
-    QJsonObject profile;
+    QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
     QSet<QString> conflicts, replenished;
     struct Draft { QString peer, body; QDeadlineTimer deadline; quint64 position; };

@@ -57,6 +57,17 @@ void Messenger::login(QString host, quint16 port, QString ca, QString name) {
     timer.start(5000);
     socket.connectToHostEncrypted(host,port);
 }
+void Messenger::loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
+                             QString password, bool create) {
+    if (phase) return;
+    credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
+    login(host,port,ca,name.isEmpty() ? user : name);
+    if (!phase) credentials = {};
+}
+void Messenger::changePassword(QString previous, QString password) {
+    if (phase != 4 || !write("password",{{"previous",previous},{"password",password}}))
+        emit notice("account_unavailable");
+}
 QString Messenger::address() const { return token(device.address().account); }
 bool Messenger::write(QString type,QJsonObject fields) { return Protocol::write(socket,{type,fields}); }
 void Messenger::logout() { stop("closed"); }
@@ -68,6 +79,7 @@ void Messenger::stop(const QString &reason) {
     for (const auto &id : pending.keys()) emit result(id,false,reason);
     for (const auto &id : drafts.keys()) emit result(id,false,reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
+    credentials = {};
     emit stopped(reason);
 }
 CryptoEngine::Endpoint Messenger::endpoint(const QString &account) const {
@@ -121,18 +133,22 @@ void Messenger::frame(const Message &message) {
         if (nonce.size() != 32) return stop("invalid_challenge");
         auto proof = device.sign(SecureRouter::digest(profile,nonce,socket.peerCertificate()));
         phase = 3;
-        if (!proof.ok() || !write("proof",{{"signature",pack(proof.data)}})) stop("proof_failed");
+        auto fields = std::exchange(credentials,{});
+        fields.insert("signature",pack(proof.data));
+        if (!proof.ok() || !write("proof",fields)) stop("proof_failed");
         return;
     }
     if (phase == 3 && message.type == "welcome") {
         const int available = f.value("stock").toInt(-1);
         if (available < 0) return stop("invalid_inventory");
         phase = 4;
+        if (f.value("profile").isObject()) emit signedIn(f.value("profile").toObject());
         timer.start(200);
         for (int i = available; i < 2; ++i) stock();
         emit online(); return;
     }
     if (phase != 4) return stop("invalid_response");
+    if (message.type == "account_result") { emit notice(f.value("code").toString()); return; }
     if (message.type == "published") return;
     if (message.type == "roster") {
         const auto list = f.value("devices").toArray();

@@ -1,6 +1,6 @@
 #include "panel.h"
 
-Panel::Panel(const QString &path) : worker(new QObject) {
+Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountMode(accounts) {
     worker->moveToThread(&thread);
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
     thread.start();
@@ -8,6 +8,9 @@ Panel::Panel(const QString &path) : worker(new QObject) {
         wire = new Messenger(path);
         wire->setParent(worker);
         connect(wire,&Messenger::online,this,[this]{state="online"; emit changed();});
+        connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
+            nick=profile.value("name").toString(); emit changed();
+        });
         connect(wire,&Messenger::stopped,this,[this](QString why){
             state="offline"; notice=why=="closed"?QString{}:why; online.clear(); used.clear(); encrypted=false; refresh();
         });
@@ -59,6 +62,7 @@ Panel::Panel(const QString &path) : worker(new QObject) {
 Panel::~Panel() { thread.quit(); thread.wait(); }
 
 void Panel::login(QString host,int port,QString ca,QString name) {
+    if (accountMode) { emit endpoint(host,port,ca,name); return; }
     if (state!="offline") return;
     if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || name.trimmed().isEmpty()) {
         notice="请填写服务器、证书和昵称"; emit changed(); return;
@@ -66,6 +70,21 @@ void Panel::login(QString host,int port,QString ca,QString name) {
     nick=name.trimmed(); notice.clear(); state="connecting";
     emit endpoint(host,port,ca,nick); emit changed();
     QMetaObject::invokeMethod(worker,[this,host,port,ca,name=nick]{wire->login(host,quint16(port),ca,name);});
+}
+void Panel::loginAccount(QString host,int port,QString ca,QString name,QString user,QString password,bool create) {
+    if (!accountMode || state!="offline") return;
+    if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || user.trimmed().isEmpty() ||
+        password.toUtf8().size()<12 || password.toUtf8().size()>256 || (create && name.trimmed().isEmpty())) {
+        notice="请填写连接信息、用户名和至少 12 字节的密码"; emit changed(); return;
+    }
+    notice.clear(); state="connecting"; emit changed();
+    QMetaObject::invokeMethod(worker,[this,host,port,ca,name,user,password,create]{
+        wire->loginAccount(host,quint16(port),ca,create ? name.trimmed() : QString{},user.trimmed(),password,create);
+    });
+}
+void Panel::changePassword(QString previous,QString password) {
+    if (accountMode && state=="online")
+        QMetaObject::invokeMethod(worker,[this,previous,password]{wire->changePassword(previous,password);});
 }
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {

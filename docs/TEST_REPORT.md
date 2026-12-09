@@ -386,3 +386,5 @@ ctest --test-dir build/e2ee-final --output-on-failure --no-tests=error
 Windows x64，Qt 6.12.1，MSVC Release，官方 libsodium 1.0.22。校验下载包 SHA-256 与上游一致。以现有 CMake 构建目录执行 `cmake --build build/e2ee-final --target accounts_test` 及 `ctest --test-dir build/e2ee-final -R "^cipherchat[.]accounts$" --output-on-failure --no-tests=error`。首次测试目标缺少头文件搜索路径，修正 CMake 后构建退出码 0，专项 1/1 通过（0.87 秒）。
 
 用例检查大小写用户名冲突、错误密码、密码正确但设备错误、旧密码拒绝、关闭数据库后新密码仍可登录及身份公钥保持一致。另检查测试数据库包含 Argon2id 参数，未包含用例密码。
+
+账号接入正式 TLS 后，在 x64 开发环境中执行 `cmake --build build/e2ee-final` 和 `ctest --test-dir build/e2ee-final --output-on-failure`。全部构建完成，11/11 通过，耗时 48.50 秒。新增 auth 测试经真实 TLS 验证注册、拒绝无账号证明的旧登录、拒绝正确密码但设备不同的登录，以及修改密码后仅新密码有效、账号和公钥不变。

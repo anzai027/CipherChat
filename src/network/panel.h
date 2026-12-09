@@ -4,6 +4,7 @@
 
 class Panel final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool accounts READ accounts CONSTANT)
     Q_PROPERTY(bool secure READ secure CONSTANT)
     Q_PROPERTY(bool reading MEMBER reading NOTIFY changed)
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
@@ -17,13 +18,17 @@ class Panel final : public QObject {
     Q_PROPERTY(Rows* people READ contacts CONSTANT)
     Q_PROPERTY(Rows* messages READ messages CONSTANT)
 public:
-    explicit Panel(const QString &path);
+    explicit Panel(const QString &path, bool accounts = false);
     ~Panel() override;
     bool secure() const { return true; }
+    bool accounts() const { return accountMode; }
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return names.value(peer,peer); }
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
+    Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
+                                  QString user,QString password,bool create);
+    Q_INVOKABLE void changePassword(QString previous,QString password);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE bool send(QString body);
@@ -47,5 +52,5 @@ private:
     QSet<QString> online, used;
     QMap<QString,int> unread;
     QString nick, peer, notice, number, trust = "new", state = "offline";
-    bool reading = false, encrypted = false;
+    bool reading = false, encrypted = false, accountMode;
 };

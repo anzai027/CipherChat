@@ -19,6 +19,7 @@ ApplicationWindow {
     palette.base: t.panel; palette.button: t.panel; palette.highlight: t.accent
     palette.placeholderText: t.muted
     property string page: "chat"
+    property bool signup: false
     onPageChanged: chat.reading = page === "chat" && win.active
     onActiveChanged: chat.reading = page === "chat" && win.active
     component Caption: Label { color: t.muted; font.pixelSize: 12; textFormat: Text.PlainText }
@@ -43,6 +44,19 @@ ApplicationWindow {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
         function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
+    Dialog {
+        id: passwordDialog; modal:true; anchors.centerIn:parent; width:Math.min(420,win.width-48)
+        title:"修改密码"
+        onClosed:{ oldPassword.clear(); newPassword.clear() }
+        background:Rectangle { color:t.panel; radius:12; border.color:t.line }
+        ColumnLayout {
+            width:parent.width
+            Field { id:oldPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"当前密码" }
+            Field { id:newPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新密码" }
+            Action { text:"保存"; enabled:!!oldPassword.text && !!newPassword.text
+                onClicked:{ chat.changePassword(oldPassword.text,newPassword.text); passwordDialog.close() } }
+        }
+    }
     Dialog {
         id:safety; objectName:"safetyDialog"; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
         property string digits: ""
@@ -117,7 +131,7 @@ ApplicationWindow {
                     anchors.fill:parent; contentWidth:availableWidth; clip:true
                     ColumnLayout {
                         width:Math.min(410,parent.width-48); x:(parent.width-width)/2; y:Math.max(24,(win.height-implicitHeight)/2); spacing:10
-                        Heading { text:win.page === "servers" ? "服务器管理" : "登录 CipherChat" }
+                        Heading { text:win.page === "servers" ? "服务器管理" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
                         Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
                         Label { text:"服务器地址与端口" }
                         RowLayout {
@@ -126,18 +140,39 @@ ApplicationWindow {
                         }
                         Label { text:"CA 证书路径" }
                         Field { id:ca; Layout.fillWidth:true; text:prefs.ca; placeholderText:"ca.pem 文件的完整路径"; enabled:host.enabled }
-                        Label { text:"临时昵称" }
-                        Field { id:nick; Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled; onAccepted:join.clicked() }
-                        Label { text:chat.notice === "duplicate_name" ? "该昵称已被使用，请换一个昵称。" : chat.notice === "invalid_ca" ? "无法读取 CA 证书，请检查路径。" : chat.notice; visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824" }
+                        Label { visible:!chat.accounts || win.signup; text:chat.accounts ? "显示昵称" : "临时昵称" }
+                        Field { id:nick; visible:!chat.accounts || win.signup; Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled; onAccepted:join.clicked() }
+                        Label { visible:chat.accounts; text:"用户名" }
+                        Field { id:user; visible:chat.accounts; Layout.fillWidth:true; placeholderText:"3–24 位英文字母、数字或下划线"; enabled:host.enabled }
+                        Label { visible:chat.accounts; text:"密码" }
+                        Field { id:password; visible:chat.accounts; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; onAccepted:join.clicked() }
+                        Label {
+                            text: ({
+                                duplicate_name:"该昵称已被使用，请换一个昵称。", invalid_ca:"无法读取 CA 证书，请检查路径。",
+                                invalid_credentials:"用户名或密码错误。", invalid_registration:"注册资料格式不正确。",
+                                registration_unavailable:"用户名或当前设备已绑定，或服务器账号容量已满。",
+                                account_device_conflict:"这个账号绑定了其他设备。请使用原资料目录，身份不会自动替换。",
+                                identity_conflict:"设备在线或身份绑定冲突。", login_rate_limited:"请求过多，请稍后再试。",
+                                password_changed:"密码已修改，设备身份保持不变。", invalid_password:"新密码长度不合要求。"
+                            })[chat.notice] || chat.notice
+                            visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824"
+                        }
                         Action {
                             id:join; palette.buttonText: t.panel; background: Rectangle { radius:9; color:t.accent } Layout.fillWidth:true; Layout.topMargin:8
-                            text:chat.state === "online" ? "断开连接" : chat.state === "connecting" ? "取消连接" : "连接并登录"
+                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.signup ? "注册并登录" : "连接并登录"
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
                                 prefs.host=host.text; prefs.port=Number(port.text); prefs.ca=ca.text
-                                win.page="login"; chat.login(host.text, Number(port.text), ca.text, nick.text)
+                                win.page="login"
+                                if (chat.accounts) {
+                                    chat.loginAccount(host.text,Number(port.text),ca.text,nick.text,user.text,password.text,win.signup)
+                                    password.clear()
+                                } else chat.login(host.text,Number(port.text),ca.text,nick.text)
                             }
                         }
+                        Action { visible:chat.accounts && host.enabled; text:win.signup ? "已有账号，返回登录" : "创建账号"
+                            onClicked:{ win.signup=!win.signup; win.page="login"; password.clear() } }
+                        Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
                         Caption { text:chat.secure ? "此设备使用独立身份。首次聊天时请确认联系人的安全号码。" : "TLS 测试连接，服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
                     }
                 }
