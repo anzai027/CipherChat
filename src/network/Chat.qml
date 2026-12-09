@@ -53,6 +53,7 @@ ApplicationWindow {
         footer:Item { implicitHeight:50; Action { anchors.right:parent.right; anchors.rightMargin:14; text:"关闭"; onClicked:safety.close() } }
         ColumnLayout {
             width:parent.width
+            Caption { text:"账号  " + safety.account; wrapMode:Text.WrapAnywhere; Layout.fillWidth:true }
             Caption { text:"通过见面或电话逐组比对双方显示的号码。"; wrapMode:Text.Wrap }
             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:20; color:t.ink; text:safety.digits ? safety.digits.match(/.{1,5}/g).join("  ") : "" }
             Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
@@ -154,6 +155,7 @@ ApplicationWindow {
                     visible:chat.secure && !!chat.peer
                     Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20
                     Caption { color:chat.secure && chat.trust==="changed" ? (t.dark ? "#ffaea3" : "#923824") : t.muted; text:!chat.secure ? "" : chat.trust === "changed" ? "警告：联系人身份已变化，发送已停止。" : chat.trust === "new" ? "首次联系，请确认是否信任此设备。" : (chat.encrypted ? "Signal 端到端加密" : "等待建立 Signal 会话") + " · " + (chat.trust === "verified" ? "身份已核验" : "身份未核验") }
+                    Caption { visible:chat.secure && chat.trust==="new"; text:"设备所属账号  " + chat.peer }
                     RowLayout {
                         Action { visible:chat.secure && chat.trust==="new"; text:"接受首次身份"; onClicked:chat.accept() }
                         Action { visible:chat.secure && !!chat.number; text:"查看安全号码"; onClicked:safety.open() }

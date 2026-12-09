@@ -9,7 +9,7 @@ Panel::Panel(const QString &path) : worker(new QObject) {
         wire->setParent(worker);
         connect(wire,&Messenger::online,this,[this]{state="online"; emit changed();});
         connect(wire,&Messenger::stopped,this,[this](QString why){
-            state="offline"; notice=why=="closed"?QString{}:why; online.clear(); encrypted=false; refresh();
+            state="offline"; notice=why=="closed"?QString{}:why; online.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
         connect(wire,&Messenger::roster,this,[this](QJsonArray list){
@@ -22,18 +22,21 @@ Panel::Panel(const QString &path) : worker(new QObject) {
         });
         connect(wire,&Messenger::updated,this,&Panel::inspect);
         connect(wire,&Messenger::received,this,[this](QString from,QString body){
+            used.insert(from);
             if (!reading || peer!=from) ++unread[from];
             append(from,{{"mine",false},{"sender",names.value(from,from)},{"body",body}});
         });
         connect(wire,&Messenger::delivered,this,[this](QString id){
             for (auto &row : history) if (row.value("id")==id) {
+                used.insert(row.value("account").toString());
                 row["status"]="对方设备已解密"; row["pending"]=false; row["retry"]=false; row["delivered"]=true;
                 break;
             }
-            refresh();
+            refresh(); inspect();
         });
         connect(wire,&Messenger::result,this,[this](QString id,bool ok,QString why){
             for (auto &row : history) if (row.value("id")==id) {
+                if (ok) used.insert(row.value("account").toString());
                 if (row.value("delivered").toBool()) break;
                 row["status"]=ok ? QStringLiteral("服务器已确认转发 · 等待对方解密") : QStringLiteral("发送失败 · ")+why;
                 row["pending"]=true; row["retry"]=true;
@@ -76,7 +79,7 @@ void Panel::inspect() {
         const bool live=wire->session(id);
         QMetaObject::invokeMethod(this,[this,id,status,digits,live]{
             if (peer!=id || state!="online") return;
-            trust=status; number=digits; encrypted=live; emit changed();
+            trust=status; number=digits; encrypted=live && used.contains(id); emit changed();
         });
     });
 }
@@ -111,6 +114,9 @@ void Panel::append(QString account,QVariantMap row) {
     history.append(row); refresh();
 }
 bool Panel::send(QString body) {
+    if (std::count_if(history.cbegin(),history.cend(),[](const auto &row){return row.value("pending").toBool();})>=128) {
+        notice="待处理的发送已达上限"; emit changed(); return false;
+    }
     if (state!="online" || !online.contains(peer) || (trust!="unverified" && trust!="verified") ||
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);

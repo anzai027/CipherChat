@@ -44,7 +44,7 @@ private:
     Rows roster,feed;
     QList<QVariantMap> history;
     QMap<QString,QString> names;
-    QSet<QString> online;
+    QSet<QString> online, used;
     QMap<QString,int> unread;
     QString nick, peer, notice, number, trust = "new", state = "offline";
     bool reading = false, encrypted = false;
