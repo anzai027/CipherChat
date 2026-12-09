@@ -27,3 +27,7 @@ CMakeUserPresets.json
 *.p12
 .DS_Store
 Thumbs.db
+
+__pycache__/
+*.vault
+*.vault.lock
