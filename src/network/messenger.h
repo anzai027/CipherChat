@@ -1,0 +1,50 @@
+#pragma once
+#include "device.h"
+#include "network.h"
+
+class Messenger final : public QObject {
+    Q_OBJECT
+public:
+    explicit Messenger(const QString &path);
+    ~Messenger() override { socket.disconnect(this); timer.stop(); socket.abort(); }
+    QJsonObject pendingMessages() const { return device.pending(); }
+    void login(QString host, quint16 port, QString ca, QString name);
+    void logout();
+    QString send(const QString &account, const QString &text, QString id = {});
+    bool accept(const QString &account);
+    bool verify(const QString &account, const QString &number);
+    bool retry(const QString &account, const QString &id);
+    QString number(const QString &account);
+    QString trust(const QString &account);
+    bool session(const QString &account);
+    QString address() const;
+signals:
+    void online();
+    void roster(QJsonArray people);
+    void notice(QString reason);
+    void stopped(QString reason);
+    void received(QString from, QString text);
+    void result(QString id, bool accepted, QString reason);
+    void delivered(QString id);
+    void updated();
+private:
+    void frame(const Message &message);
+    void stop(const QString &reason);
+    void stock();
+    bool write(QString type, QJsonObject fields);
+    void transmit(const QString &account, const QString &id, const QString &body);
+    CryptoEngine::Endpoint endpoint(const QString &account) const;
+    Device device;
+    QSslSocket socket;
+    QTimer timer;
+    Protocol protocol;
+    QJsonObject profile;
+    QMap<QString,QJsonObject> people;
+    QSet<QString> conflicts, replenished;
+    struct Draft { QString peer, body; QDeadlineTimer deadline; };
+    QMap<QString,Draft> drafts;
+    QMap<QString,QDeadlineTimer> pending;
+    QMap<QString,QString> requests;
+    QMap<QString,QList<Message>> held;
+    int phase = 0;
+};

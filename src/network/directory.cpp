@@ -38,7 +38,7 @@ Directory::~Directory() {
 bool Directory::bind(const QUuid &account, int device, const QByteArray &identity) {
     if (!active || account.isNull() || device < 1 || device > 127 || identity.size() != 33) return false;
     QSqlQuery query(db);
-    query.prepare("INSERT OR IGNORE INTO devices(account,device,identity) VALUES(?,?,?)");
+    query.prepare("INSERT OR IGNORE INTO devices(account,device,identity) SELECT ?,?,? WHERE (SELECT COUNT(*) FROM devices)<4096");
     query.addBindValue(account.toRfc4122());
     query.addBindValue(device);
     query.addBindValue(identity);
@@ -62,7 +62,7 @@ bool Directory::upload(const QUuid &account, const QByteArray &bundle) {
     const auto key = octets(object.value("identity"),33);
     if (key.isEmpty()) return false;
     QSqlQuery query(db);
-    query.prepare("INSERT INTO bundles(account,slot,material) SELECT account,?,? FROM devices WHERE account=? AND identity=?");
+    query.prepare("INSERT INTO bundles(account,slot,material) SELECT account,?,? FROM devices d WHERE account=? AND identity=? AND (SELECT COUNT(*) FROM bundles b WHERE b.account=d.account)<4096 AND (SELECT COUNT(*) FROM bundles b WHERE b.account=d.account AND claimant IS NULL)<32");
     query.addBindValue(slot);
     query.addBindValue(QJsonDocument(object).toJson(QJsonDocument::Compact));
     query.addBindValue(account.toRfc4122());
@@ -90,4 +90,11 @@ QByteArray Directory::claim(const QUuid &owner, const QUuid &requester, const QU
     }
     db.rollback();
     return {};
+}
+
+int Directory::available(const QUuid &account) {
+    QSqlQuery query(db);
+    query.prepare("SELECT COUNT(*) FROM bundles WHERE account=? AND claimant IS NULL");
+    query.addBindValue(account.toRfc4122());
+    return query.exec() && query.next() ? query.value(0).toInt() : -1;
 }

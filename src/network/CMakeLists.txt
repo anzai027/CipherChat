@@ -40,6 +40,8 @@ if(CIPHERCHAT_CRYPTO)
     add_library(cipherchat_directory STATIC directory.cpp)
     target_include_directories(cipherchat_directory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_directory PUBLIC Qt6::Sql)
+    add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h)
+    target_link_libraries(cipherchat_secure PUBLIC cipherchat_directory cipherchat_network cipherchat_crypto)
     if(BUILD_TESTING)
         qt_add_executable(directory_test ../../tests/directory.cpp)
         target_link_libraries(directory_test PRIVATE cipherchat_directory cipherchat_crypto Qt6::Test)
@@ -47,4 +49,14 @@ if(CIPHERCHAT_CRYPTO)
         set_tests_properties(cipherchat.directory PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     endif()
+endif()
+
+if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
+    qt_add_executable(sealed_test ../../tests/sealed.cpp)
+    target_link_libraries(sealed_test PRIVATE cipherchat_secure Qt6::Test)
+    set_target_properties(sealed_test PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME cipherchat.sealed COMMAND sealed_test -o "${CMAKE_BINARY_DIR}/sealed-results.txt,txt" -o -,txt)
+    set_tests_properties(cipherchat.sealed PROPERTIES TIMEOUT 90
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()

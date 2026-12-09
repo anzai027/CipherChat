@@ -66,7 +66,7 @@ void MessageRouter::route(ClientSession &session, const Message &message) {
     deliver(session, {"ack", {{"id", id}}});
 }
 
-ChatServer::ChatServer() {
+ChatServer::ChatServer(MessageRouter *routes) : router(routes ? routes : &legacy) {
     connect(&listener, &QTcpServer::pendingConnectionAvailable, this, [this] {
         while (listener.hasPendingConnections()) {
             auto socket = qobject_cast<QSslSocket *>(listener.nextPendingConnection());
@@ -84,13 +84,13 @@ ChatServer::ChatServer() {
                     auto status = session->protocol.next(*session->socket, message);
                     if (status == Protocol::More) return;
                     if (status == Protocol::Invalid) { session->socket->abort(); return; }
-                    router.route(*session, message);
+                    router->route(*session, message);
                 }
             };
             connect(socket, &QSslSocket::readyRead, session, read);
             connect(socket, &QSslSocket::disconnected, this, [this, session] {
                 --sessions;
-                router.remove(*session);
+                router->remove(*session);
                 session->deleteLater();
             });
             read();

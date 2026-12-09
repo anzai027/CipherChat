@@ -33,8 +33,9 @@ public:
 
 class MessageRouter {
 public:
-    void route(ClientSession &session, const Message &message);
-    void remove(ClientSession &session);
+    virtual ~MessageRouter() = default;
+    virtual void route(ClientSession &session, const Message &message);
+    virtual void remove(ClientSession &session);
 private:
     QMap<QString, ClientSession *> users;
     void publish();
@@ -42,13 +43,14 @@ private:
 
 class ChatServer : public QObject {
 public:
-    ChatServer();
+    explicit ChatServer(MessageRouter *routes = nullptr);
     QString start(const QString &cert, const QString &key, quint16 port);
     quint16 port() const { return listener.serverPort(); }
 private:
     static constexpr int capacity = 128;
     int sessions = 0;
-    MessageRouter router;
+    MessageRouter legacy;
+    MessageRouter *router;
     QSslServer listener;
 };
 
