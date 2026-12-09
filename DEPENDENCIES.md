@@ -47,3 +47,8 @@
 用 `cmake --build build/windows --clean-first` 清理并重建后，CTest 仍为 1/1 通过，单项耗时 0.23 秒。CTest 日志位于 `build/windows/Testing/Temporary/LastTest.log`，同目录还有 Qt Test 的正常与失败验证日志。
 
 当前密码模块的版本、许可证、上游锁文件与项目锁文件的区别见 [v0.1 集成记录](docs/v0.1-crypto.md)。
+
+## v0.4 新增使用的系统组件
+
+- Qt 6.12.1 的 Qt SQL / QSQLITE 用于服务端公开目录。前端沿用 Qt Quick，TLS 沿用 Qt Network。设备状态使用 Windows SDK 的 Crypt32.lib 和当前用户范围 DPAPI，不依赖额外密钥服务。该取舍与本阶段的 Windows x64 平台有关，移植时需要替换 Vault 后端。
+- Signal 会话继续使用原已锁定的 Rust FFI 库。登录证明使用同一官方库的签名和验签，显示号码使用 Fingerprint::new。服务器公钥目录和会话状态不使用自写密码算法。

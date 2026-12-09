@@ -1,6 +1,6 @@
 # CipherChat 架构
 
-## 目录与模块
+## v0.0 目录规划
 
 | 路径 | 职责 | v0.0 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@
 
 在对应功能开始时创建规划目录。QML 调用客户端的 C++ 接口。客户端和服务器共同使用协议模块，分别管理各自的数据库连接。客户端独占端到端解密能力，服务器只读取用于校验、投递和存储的必要信息。
 
-## 后续数据流
+## v0.0 设计的数据流
 
 1. 发送者在客户端输入正文，C++ 调用密码模块得到密文。
 2. 客户端将密文和路由字段放入 JSON，以长度前缀分帧，经 TLS 1.3 连接发送。
@@ -39,3 +39,39 @@ TCP 提供一串连续字节。一条消息可能分几次收到，也可能一�
 | MessageRouter | src/network/server.cpp | 维护在线表，校验请求，只给指定收件人转发私聊 |
 
 窗口 → ChatClient → Protocol → TLS → ClientSession → MessageRouter → 收件人的 TLS 连接 → ChatClient → 窗口。服务器根据登录连接填写发送者，向发件人返回服务器确认（ACK）。**本阶段服务器可读测试正文，尚未接入端到端加密（E2EE）。** v0.1 的 CryptoEngine 继续独立验证。字段、上限和错误处理见[协议说明](docs/PROTOCOL.md)。Qt 接口依据 [QSslServer](https://doc.qt.io/qt-6/qsslserver.html) 和 [QSslSocket](https://doc.qt.io/qt-6/qsslsocket.html)。
+
+## v0.4 设备、会话与消息路径
+
+正式入口是 window.cpp → Panel → Messenger。Panel 用 Qt 信号跨线程传递事件，将网络和密码操作交给一个专用工作线程。每个设备按顺序推进棘轮。QML 仅显示状态。正式服务器由 listen.cpp 选择 SecureRouter，原昵称明文路由留在 tls_test_server 基准程序中。
+
+```mermaid
+sequenceDiagram
+    participant A as Alice 桌面设备
+    participant V as Alice 本地受保护存储
+    participant S as TLS 服务器与公钥目录
+    participant B as Bob 桌面设备
+    A->>S: 校验证书并证明设备身份
+    B->>S: 上传公开预密钥
+    A->>S: 按设备和请求编号领取 Bob 的公钥包
+    S-->>A: SQLite 事务选定的一次性公钥包
+    A->>A: 检查固定公钥，调用 libsignal 加密正文及上下文
+    A->>V: 原子保存棘轮和待发送密文
+    A->>S: 收件设备、消息编号、密文
+    S->>B: 已认证的发件设备、消息编号、密文
+    S-->>A: 已接受转发
+    B->>B: 检查身份，解密，核对内外编号及设备，保存状态和回执
+    B->>S: 加密的解密回执
+    S->>A: 转发回执密文
+    A->>V: 核对并移除对应发件箱记录
+    A->>A: 显示对方设备已解密
+```
+
+Device 在 Windows 用户范围的 DPAPI 文件中同时保存账号标识、设备号、身份、每个对端的信任和会话记录、发件箱及最近回执。发送失败可以重发原密文。收到重复密文时，最近 128 条已处理消息可重发既有回执。显示模型最多保留 512 条，优先移出已处理记录。尚待处理的发送占满容量时显示错误。持久发件箱上限为 128 条。没有实现普通聊天历史的磁盘存档。
+
+| 核心代码 | 职责 |
+| --- | --- |
+| src/crypto/rust/src/state.rs、lib.rs | 官方 libsignal 数据类型、按设备切换会话、签名预密钥、一份常规一次性密钥配一份 Kyber 密钥、安全号码及登录签名 |
+| src/crypto/device.cpp、vault.cpp | 持久身份、一次写入保存相关状态、上下文检查、回执、磁盘写入失败停用 |
+| src/network/directory.cpp、secure.cpp | 绑定公开身份、可重试的原子领取、认证连接与密文转发 |
+| src/network/messenger.cpp | TLS 会话、首次信任、发件、解密、重连、明确的错误与回执 |
+| src/network/panel.cpp、Chat.qml | 工作线程与显示模型之间的信号、用户核验及消息状态 |

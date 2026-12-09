@@ -1,8 +1,8 @@
 # CipherChat
 
-CipherChat 是一个面向 Windows x64 的 C++ 课程项目，计划实现端到端加密聊天。v0.0 提供一个 Qt Quick 启动窗口和一个 Qt Test 启动测试。
+CipherChat 是面向 Windows x64 的 C++ 桌面聊天课程项目。v0.4 开发分支使用 Signal 加密正文，使用 TLS 1.3 连接服务器。[双设备启动与身份核验](docs/v0.4-acceptance.md) · [实际构建与测试](docs/TEST_REPORT.md)
 
-## 构建与运行
+## v0.0 基线构建示例
 
 准备 MSVC x64 及 Windows SDK、CMake 3.22 或更新版本、Ninja，以及 Qt 6.8 或更新版本的 Windows MSVC x64 套件。优先用 Qt 6.12，安装时选 **MSVC 2022 64-bit** 套件。套件的名称对应 Qt 预编译包使用的工具集，可搭配本项目验证所用的较新 MSVC 链接器。用 Qt 官方安装器时，可选择自己有写入权限的目录。 [Qt 安装说明](https://doc.qt.io/qt-6.12/get-and-install-qt.html) · [Microsoft ABI 兼容说明](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017)
 
@@ -34,10 +34,12 @@ $env:Path = "$qt/bin;$env:Path"
 
 ## v0.1 密码协议验证
 
-此版本在 Windows x64 上另行构建密码测试程序。默认构建还需要 Rust 1.98.1 MSVC 和 protoc。只复跑 v0.0 窗口时可传入 `-DCIPHERCHAT_CRYPTO=OFF`。详见[密码模块说明](docs/v0.1-crypto.md)和[构建与验收记录](docs/TEST_REPORT.md)。
+此版本在 Windows x64 上另行构建密码测试程序。默认构建还需要 Rust 1.98.1 MSVC 和 protoc。检出旧版 v0.1 后，只复跑当时的窗口时可传入 `-DCIPHERCHAT_CRYPTO=OFF`。详见[密码模块说明](docs/v0.1-crypto.md)和[构建与验收记录](docs/TEST_REPORT.md)。
 
 课程报告与 PPT 可从 [v0.1 十二问总结](docs/v0.1-summary.md) 查找代码、测试结果和演示步骤。
 
 ## v0.2 本机通信
 
 独立 Qt Quick 网络客户端、TLS 1.3 服务器和三客户端自动化验收见[测试报告](docs/TEST_REPORT.md#v02-网络验收)。服务器可读测试正文，尚未接入端到端加密。
+
+v0.4 正式桌面的启动、两台设备的独立状态目录、安全号码核验及截图见[本机验收](docs/v0.4-acceptance.md)。首次运行请为每个测试客户端指定单独的设备目录。

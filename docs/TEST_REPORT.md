@@ -328,3 +328,37 @@ python scripts/load.py build/gui-release --counts 100 --parallel
 3. 检查浅色对话和重名失败页。将重名提示改为中文、修正命令行登录后表单仍显示默认连接参数的问题，空输入时降低发送按钮亮度。最终干净构建再抓取四个状态。[私聊](evidence/gui/chat.png) · [重名提示](evidence/gui/error.png)
 
 网络回归用独立服务进程和三个 GUI 进程验证登录与退出。新增桌面测试在同一进程内建立真实服务、三个独立窗口和三个 TLS 客户端，验证键盘发送、换行、中文、连续消息、长正文、未读计数、私聊隔离、离线失败及重复昵称。截图由 QQuickWindow::grabWindow 采集。系统中文输入法候选窗选词、跨屏 DPI 切换和长时间运行内存增长尚待人工检查。消息只保存在本次登录的内存中，暂无历史条数上限；ACK 表示服务器已接受转发。实际操作步骤见[桌面设计与验收](../DESIGN.md)。
+
+## v0.4 Signal 桌面集成 · Windows 本机复验
+
+MSVC 14.51.36231、Qt 6.12.1、Rust 1.98.1、Ninja、Release、Windows x64。项目自带 Cargo.lock，以离线缓存构建固定的 libsignal 提交。SQLite 通过 Qt SQL 的 QSQLITE 插件使用。当前 Qt SDK 的 CMake 包目录没有 QtKeychain 包，本阶段用 Windows 自带的用户范围 DPAPI 保护快照及发件箱，不需要设置系统级凭据。
+
+```powershell
+$env:PROTOC='C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe'
+$env:CARGO_NET_OFFLINE='true'
+$env:E2EE_EVIDENCE="$PWD/docs/evidence/e2ee"
+scripts/acceptance.cmd build/e2ee-verified
+$env:PATH="$PWD/build/sdk/bin;$env:PATH"
+python scripts/load.py build/e2ee-verified
+python scripts/load.py build/e2ee-verified --counts 100 --parallel
+```
+
+新目录中完成 100/100 构建步骤。CTest 9/9 通过，0 失败，耗时 74.93 秒。包括 startup、storage、crypto、ffi、network、desktop、directory、sealed 和 panel。storage 子进程在写盘之后以 73 非正常退出，父进程仍能恢复；该行为是测试输入，storage 目标退出码为 0。测试中另有真实的磁盘提交失败。此项不涉及真实断电或操作系统崩溃。原 TLS 九档全部通过；独立并行档 TCP、TLS、登录各 100，发送、确认、接收各 10,000，重复及断连均为 0。负载运行与构建有部分重叠，其速率仅供这次回归参考。原始输出见[九档](evidence/e2ee/tls-regression.jsonl)与[并行档](evidence/e2ee/tls-parallel.jsonl)。
+
+首轮 CTest 的 sealed 测试失败，Qt Test 明确记录 no_prekey 和收到 0 条、预期 1 条。原因是设备已出现在名单，但首次上传仍在网络队列中。修正 SecureRouter 后，第一份预密钥成功入库才公布新设备在线；保留原来的首条消息断言通过测试。另一次开发中构建遇到 LNK2019，当时工作树中的新回执信号与此前已编译的 Qt 元对象不同步。最终使用上述独立目录从头构建通过。
+
+服务器见证点在 TLS 解密与应用层路由之间。sealed 用例实际观察 Alice 的首条正文、Bob 的四条回复及对应五条加密回执，共十个密文信封。逐帧检查字段集合和密文数据，两端验证解密内容，Carol 接收计数为零。panel 用真实 Qt Quick 窗口显示核验号码和公钥替换阻断。检查截图后修正了浅色主题下对话框的背景对比度，并在打开弹窗时固定所展示的号码。[18 项用例与人工验收](v0.4-acceptance.md)
+
+最终复跑使用 scripts/acceptance.cmd build/e2ee-final。独立目录完成 101/101 步，CTest 9/9 通过，耗时 55.84 秒。随后调整 Rows::replace，使联系人目录变化时相同消息记录保留原位；在同一目录执行 cmake --build build/e2ee-final 和 ctest --test-dir build/e2ee-final --output-on-failure，9/9 通过，耗时 41.59 秒。正式客户端、服务端和 Cargo 输出的 Signal DLL 位于同一构建树，部署文件与 Cargo 原件 SHA-256 相同。未修改系统安全配置。
+
+正式程序独立进程补验使用 build/e2ee-final/chat_server.exe、一个 cipherchat.exe 和两个 chat_client.exe。三个客户端使用独立临时 CIPHERCHAT_PROFILE，经本机可信 CA 登录。只读查询服务端 SQLite 得到 3 个不同账号、3 个不同身份公钥、6 份可领取预密钥；三个 GUI 进程均存活，检查程序退出码为 0。此补验在 offscreen 模式检查进程和协议，真实截图另由原生 panel 测试采集。
+
+首次建会话时的连续输入另作了专项回归。请求预密钥期间，草稿按本机递增序号排列。测试在同一轮事件处理中提交 9 条消息并逐条核对到达顺序，随后反向发送 4 条，检查共 26 个密文信封及回执。最终完整回归 9/9，0 失败，耗时 40.42 秒。负载对照使用 build/e2ee-verified 的相同设备加解密、持久化及 TLS 路径，每个联系人在首轮只有一份待发送草稿。之后的界面刷新、首次多草稿排序和删除闲置测试接口由 build/e2ee-final 的回归覆盖。
+
+两轮负载命令如下。输出采用新文件，复跑时请使用一个尚未存在的文件名。
+
+```powershell
+python scripts/benchmark.py build/e2ee-verified --counts 2 10 50 100 --rounds 2 --output docs/evidence/e2ee/comparison.jsonl
+```
+
+两轮对照共 16 组，全部退出码 0。TLS 与 Signal 各收到 32,400 条，Signal 返回 32,400 份经过认证的解密回执。两次 100 客户端 Signal 各发送并解密 10,000 条。所有组实际重复和丢失均为 0。各档吞吐、首批与已有会话延迟、两端 CPU 和内存见[性能报告](v0.4-performance.md)及[逐轮数据](evidence/e2ee/comparison.jsonl)。
