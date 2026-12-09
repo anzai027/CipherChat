@@ -2,21 +2,74 @@
 #include "messenger.h"
 #include "secure.h"
 #include "spool.h"
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QSqlQuery>
 #include <QtTest>
 #include <cstdio>
+#include <iostream>
 #include <memory>
+#include <utility>
 
 namespace {
+class RecoveryTap final : public MessageRouter {
+public:
+    explicit RecoveryTap(SecureRouter &router) : router(router) {}
+    void route(ClientSession &session,const Message &message) override {
+        if (pause && message.type=="proof" && message.fields.value("mode")=="recover" &&
+            message.fields.contains("bundles")) {
+            paused=&session;
+            proof=message;
+            return;
+        }
+        router.route(session,message);
+        if (message.type=="proof" && !session.name.isEmpty()) wires.insert(session.name,&session);
+    }
+    void remove(ClientSession &session) override {
+        if (wires.value(session.name)==&session) wires.remove(session.name);
+        if (paused==&session) { paused.clear(); proof={}; }
+        router.remove(session);
+    }
+    void release() {
+        pause=false;
+        if (!paused) return;
+        const auto session=std::exchange(paused,{});
+        route(*session,std::exchange(proof,{}));
+    }
+    QHash<QString,QPointer<ClientSession>> wires;
+    QPointer<ClientSession> paused;
+    bool pause=false;
+private:
+    SecureRouter &router;
+    Message proof;
+};
+
 struct Host {
     explicit Host(const QTemporaryDir &folder,bool shared=false)
         : accounts(folder.filePath("accounts.sqlite")), spool(folder.filePath(shared ? "accounts.sqlite" : "spool.sqlite")),
-          router(folder.filePath(shared ? "accounts.sqlite" : "directory.sqlite"),&accounts,&spool), server(&router) {}
+          router(folder.filePath(shared ? "accounts.sqlite" : "directory.sqlite"),&accounts,&spool),
+          tap(router), server(&tap) {}
     Accounts accounts;
     Spool spool;
     SecureRouter router;
+    RecoveryTap tap;
     ChatServer server;
+};
+
+class Connection {
+public:
+    explicit Connection(const QString &path)
+        : db(QSqlDatabase::addDatabase("QSQLITE",QUuid::createUuid().toString())) {
+        db.setDatabaseName(path);
+    }
+    ~Connection() {
+        const auto name=db.connectionName();
+        db.close();
+        db={};
+        QSqlDatabase::removeDatabase(name);
+    }
+    bool exec(const QString &sql) { return QSqlQuery(db).exec(sql); }
+    QSqlDatabase db;
 };
 }
 
@@ -143,9 +196,12 @@ private slots:
         QCOMPARE(alice.trust(peer),"unverified");
         QCOMPARE(alice.number(peer),replacement.number(owner));
         QVERIFY(alice.number(peer)!=number);
-        QSignalSpy received(&replacement,&Messenger::received);
-        alice.send(peer,"更换后的第一条消息");
+        QSignalSpy received(&replacement,&Messenger::received), delivered(&alice,&Messenger::delivered);
+        const auto id=alice.send(peer,"更换后的第一条消息");
         QTRY_COMPARE(received.size(),1);
+        QCOMPARE(received.first().at(1).toString(),QStringLiteral("更换后的第一条消息"));
+        QTRY_COMPARE(delivered.size(),1);
+        QCOMPARE(delivered.first().first().toString(),id);
         QTest::qWait(1000);
         bob.loginAccount("localhost",port,ca,{},"bob",password,false);
         QTRY_COMPARE(stopped.size(),2);
@@ -153,6 +209,227 @@ private slots:
         stranger.recoverAccount("localhost",port,ca,"bob",password,code);
         QTRY_COMPARE(denied.size(),2);
         QCOMPARE(denied.last().first().toString(),"invalid_recovery");
+    }
+
+    void recoveryBarriers() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto cert=folder.filePath("cert"), ca=cert+"/ca.pem", path=folder.filePath("accounts.sqlite");
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        auto host=std::make_unique<Host>(folder,true);
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        const auto port=host->server.port();
+        Messenger alice(folder.filePath("alice")), bob(folder.filePath("bob"));
+        QSignalSpy login(&alice,&Messenger::online), old(&bob,&Messenger::online), closed(&bob,&Messenger::stopped);
+        QSignalSpy roster(&alice,&Messenger::roster);
+        const QString password="recovery-barrier-test-password";
+        alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,true);
+        QTRY_COMPARE(login.size(),1);
+        QTRY_COMPARE(old.size(),1);
+        const auto owner=alice.address(), peer=bob.address();
+        const QUuid id(peer);
+        QCOMPARE(host->accounts.relate(QUuid(owner),id,"request"),QString());
+        bob.accountAction("contact",{{"to",owner},{"action","accept"}});
+        QTRY_VERIFY(alice.accept(peer));
+        const auto before=host->accounts.profile(id);
+        bob.logout();
+        QTRY_COMPARE(closed.size(),1);
+        const auto ticket=host->accounts.recovery("bob");
+        QCOMPARE(ticket.size(),24);
+        const auto code=QString::fromLatin1(ticket.toBase64());
+        const auto vault=folder.filePath("replacement");
+
+        // REC-02, REC-07
+        host->tap.pause=true;
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(),
+                    {"--recovery-child",vault,QString::number(port),ca});
+        QVERIFY(child.waitForStarted());
+        const auto input=QJsonDocument(QJsonObject{{"pass",password},{"code",code}}).toJson(QJsonDocument::Compact);
+        QCOMPARE(child.write(input),input.size());
+        child.closeWriteChannel();
+        QTRY_VERIFY(host->tap.paused);
+        QCOMPARE(host->accounts.profile(id),before);
+        QCOMPARE(alice.trust(peer),"unverified");
+        QVERIFY(!host->tap.wires.contains("Bob"));
+        auto *aliceWire=host->tap.wires.value("Alice").data();
+        QVERIFY(aliceWire);
+        QSignalSpy notice(&alice,&Messenger::notice);
+        host->router.route(*aliceWire,{"claim",{{"to",peer},{"generation",2},
+            {"id",QUuid::createUuid().toString(QUuid::WithoutBraces)}}});
+        QTRY_COMPARE(notice.size(),1);
+        QCOMPARE(notice.first().first().toString(),"identity_version_mismatch");
+        child.kill();
+        QVERIFY(child.waitForFinished());
+        QVERIFY(child.exitStatus()==QProcess::CrashExit || child.exitCode()!=0);
+        QTRY_VERIFY(!host->tap.paused);
+        QCOMPARE(host->accounts.profile(id),before);
+
+        // REC-03, REC-06
+        Connection db(path);
+        QVERIFY(db.db.open());
+        QVERIFY(db.exec("CREATE TRIGGER reject_bundle BEFORE INSERT ON bundles "
+                        "WHEN NEW.slot=(SELECT MIN(slot)+1 FROM bundles WHERE account=NEW.account) "
+                        "BEGIN SELECT RAISE(ABORT,'fixture'); END"));
+        auto replacement=std::make_unique<Messenger>(vault);
+        QSignalSpy failed(replacement.get(),&Messenger::stopped), notReady(replacement.get(),&Messenger::online);
+        host->tap.pause=false;
+        replacement->recoverAccount("localhost",port,ca,"bob",password,code);
+        QTRY_COMPARE(failed.size(),1);
+        QCOMPARE(failed.first().first().toString(),"recovery_storage");
+        QCOMPARE(notReady.size(),0);
+        QCOMPARE(host->accounts.profile(id),before);
+        QCOMPARE(host->accounts.recoveryAccount("bob",password.toUtf8(),ticket),id);
+        Directory directory(path);
+        QCOMPARE(directory.available(id),2);
+        QVERIFY(db.exec("DROP TRIGGER reject_bundle"));
+        replacement.reset();
+
+        // REC-08, REC-09
+        host.reset();
+        QVERIFY(db.exec("ALTER TABLE accounts DROP COLUMN generation"));
+        host=std::make_unique<Host>(folder,true);
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",port),QString());
+        QCOMPARE(host->accounts.profile(id),before);
+        host->tap.pause=true;
+        replacement=std::make_unique<Messenger>(vault);
+        QSignalSpy interrupted(replacement.get(),&Messenger::stopped);
+        replacement->recoverAccount("localhost",port,ca,"bob",password,code);
+        QTRY_VERIFY(host->tap.paused);
+        host->tap.release();
+        QCOMPARE(host->accounts.profile(id).value("generation").toInteger(),2);
+        QCOMPARE(directory.available(id),2);
+        host.reset();
+        QTRY_COMPARE(interrupted.size(),1);
+        replacement.reset();
+        host=std::make_unique<Host>(folder,true);
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",port),QString());
+        QCOMPARE(host->accounts.profile(id).value("generation").toInteger(),2);
+        QCOMPARE(directory.available(id),2);
+        replacement=std::make_unique<Messenger>(vault);
+        QSignalSpy ready(replacement.get(),&Messenger::online), denied(replacement.get(),&Messenger::stopped);
+        replacement->recoverAccount("localhost",port,ca,"bob",password,code);
+        QTRY_COMPARE(denied.size(),1);
+        QCOMPARE(denied.first().first().toString(),"invalid_recovery");
+        replacement->loginAccount("localhost",port,ca,{},"bob",password,false);
+        QTRY_COMPARE(ready.size(),1);
+        QCOMPARE(replacement->address(),peer);
+        QTRY_COMPARE(login.size(),2);
+        QTRY_COMPARE(alice.trust(peer),"changed");
+        QVERIFY(alice.replace(peer));
+        QTRY_VERIFY(replacement->accept(owner));
+        QVERIFY(QFile::copy(folder.filePath("bob"),folder.filePath("retired")));
+        Device retired(folder.filePath("retired"));
+        const auto retiredKey=retired.identity().data;
+        const auto first=retired.issue(), second=retired.issue();
+        QVERIFY(first.ok() && second.ok());
+        const auto next=host->accounts.recovery("bob");
+        QCOMPARE(next.size(),24);
+        const auto version=host->accounts.profile(id);
+        QCOMPARE(host->accounts.replace(id,retired.address().device,retiredKey,next,{first.data,second.data}),"invalid_recovery");
+        QCOMPARE(host->accounts.profile(id),version);
+        QCOMPARE(host->accounts.recoveryAccount("bob",password.toUtf8(),next),id);
+        QCOMPARE(host->accounts.enroll(QUuid::createUuid(),retired.address().device,retiredKey,
+                                      "retired","Retired",password.toUtf8()),"registration_unavailable");
+
+        // REC-14
+        auto *wire=host->tap.wires.value("Alice").data();
+        QVERIFY(wire);
+        auto current=host->accounts.profile(id);
+        current.insert("online",true);
+        QTRY_COMPARE(roster.last().first().toJsonArray().first().toObject(),current);
+        const auto seen=roster.size();
+        QVERIFY(Protocol::write(*wire->socket,{"roster",{{"devices",QJsonArray{current}}}}));
+        QVERIFY(Protocol::write(*wire->socket,{"roster",{{"devices",QJsonArray{before}}}}));
+        QTRY_COMPARE(roster.size(),seen+2);
+        QCOMPARE(roster.last().first().toJsonArray().first().toObject(),current);
+        QCOMPARE(alice.trust(peer),"unverified");
+        QSignalSpy delivered(&alice,&Messenger::delivered);
+        const auto sent=alice.send(peer,"recovery barrier fixture");
+        QTRY_COMPARE(delivered.size(),1);
+        QCOMPARE(delivered.first().first().toString(),sent);
+
+        // REC-13
+        for (int generation=3;generation<=4;++generation) {
+            replacement.reset();
+            host.reset();
+            host=std::make_unique<Host>(folder,true);
+            QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",port),QString());
+            QTRY_COMPARE(login.size(),generation);
+            const auto next=host->accounts.recovery("bob");
+            QCOMPARE(next.size(),24);
+            replacement=std::make_unique<Messenger>(folder.filePath(QString::number(generation)));
+            QSignalSpy joined(replacement.get(),&Messenger::online);
+            QSignalSpy received(replacement.get(),&Messenger::received);
+            replacement->recoverAccount("localhost",port,ca,"bob",password,QString::fromLatin1(next.toBase64()));
+            QTRY_COMPARE(joined.size(),1);
+            QCOMPARE(replacement->address(),peer);
+            QCOMPARE(host->accounts.profile(id).value("generation").toInteger(),generation);
+            QTRY_COMPARE(alice.trust(peer),"changed");
+            QVERIFY(alice.replace(peer));
+            QTRY_VERIFY(replacement->accept(owner));
+            const auto message=alice.send(peer,"consecutive recovery fixture");
+            QTRY_COMPARE(received.size(),1);
+            QTRY_COMPARE(delivered.size(),generation-1);
+            QCOMPARE(delivered.last().first().toString(),message);
+        }
+    }
+
+    void recoveryClaims() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath("accounts.sqlite");
+        Device bob(folder.filePath("bob")), alice(folder.filePath("alice")), carol(folder.filePath("carol"));
+        Directory directory(path);
+        QVERIFY(directory.ready());
+        const auto owner=bob.address(), a=alice.address(), c=carol.address();
+        const auto key=bob.identity().data;
+        QVERIFY(directory.bind(owner.account,owner.device,key));
+        QVERIFY(directory.bind(a.account,a.device,alice.identity().data));
+        QVERIFY(directory.bind(c.account,c.device,carol.identity().data));
+        const auto first=bob.issue(), second=bob.issue();
+        QVERIFY(first.ok() && second.ok());
+        auto changed=QJsonDocument::fromJson(first.data).object();
+        changed.remove("kyber");
+        QCOMPARE(directory.upload(owner.account,key,QJsonDocument(changed).toJson()),"invalid_bundle");
+        changed=QJsonDocument::fromJson(first.data).object();
+        auto signature=changed.value("signature").toArray();
+        signature[0]=signature[0].toInt() ^ 1;
+        changed.insert("signature",signature);
+        QCOMPARE(directory.upload(owner.account,key,QJsonDocument(changed).toJson()),"invalid_bundle");
+        QCOMPARE(directory.upload(owner.account,key,first.data),QString());
+        QCOMPARE(directory.upload(owner.account,key,second.data),QString());
+        const auto id=QUuid::createUuid();
+        QCOMPARE(directory.claim(owner.account,a.account,id,alice.identity().data).error,"prekey_device_replaced");
+        QCOMPARE(directory.available(owner.account),2);
+        Connection db(path);
+        QVERIFY(db.db.open());
+
+        // REC-04
+        QVERIFY(db.exec("CREATE TRIGGER reject_claim BEFORE UPDATE OF claimant ON bundles "
+                        "BEGIN SELECT RAISE(ABORT,'fixture'); END"));
+        QCOMPARE(directory.claim(owner.account,a.account,id,key).error,"prekey_storage");
+        QCOMPARE(directory.available(owner.account),2);
+        QVERIFY(db.exec("DROP TRIGGER reject_claim"));
+        QVERIFY(db.exec("BEGIN"));
+        QVERIFY(db.exec("SELECT material FROM bundles"));
+        QCOMPARE(directory.claim(owner.account,a.account,id,key).error,"prekey_busy");
+        QVERIFY(db.exec("ROLLBACK"));
+        QCOMPARE(directory.available(owner.account),2);
+
+        // REC-05
+        Directory::Claim one, two;
+        int done=0;
+        QMetaObject::invokeMethod(this,[&]{one=directory.claim(owner.account,a.account,id,key); ++done;},Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this,[&]{two=directory.claim(owner.account,c.account,id,key); ++done;},Qt::QueuedConnection);
+        QTRY_COMPARE(done,2);
+        QCOMPARE(one.error,QString());
+        QCOMPARE(two.error,QString());
+        QVERIFY(!one.data.isEmpty() && !two.data.isEmpty() && one.data!=two.data);
+        QCOMPARE(directory.claim(owner.account,a.account,id,key).data,one.data);
+        QCOMPARE(directory.claim(owner.account,c.account,id,key).data,two.data);
+        QCOMPARE(directory.claim(owner.account,c.account,QUuid::createUuid(),key).error,"no_prekey");
     }
 
     void ledger() {
@@ -281,5 +558,21 @@ private slots:
         QCOMPARE(bob->historyPage(a,0).value("rows").toList().last().toMap().value("reply").toString(),id);
     }
 };
-QTEST_GUILESS_MAIN(OfflineTest)
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    const auto args=app.arguments();
+    if (args.value(1)=="--recovery-child") {
+        if (args.size()!=5) return 2;
+        std::string input;
+        std::getline(std::cin,input);
+        const auto fields=QJsonDocument::fromJson(QByteArray::fromStdString(input)).object();
+        Messenger device(args[2]);
+        QObject::connect(&device,&Messenger::stopped,&app,[]{ QCoreApplication::exit(1); });
+        device.recoverAccount("localhost",args[3].toUShort(),args[4],"bob",
+                              fields.value("pass").toString(),fields.value("code").toString());
+        return app.exec();
+    }
+    OfflineTest tests;
+    return QTest::qExec(&tests,argc,argv);
+}
 #include "offline.moc"
