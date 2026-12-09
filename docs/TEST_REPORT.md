@@ -464,3 +464,33 @@ ctest --test-dir build/v05-final --output-on-failure --no-tests=error
 ```
 
 增量构建退出 0。CTest 14 项通过、0 项失败、0 项跳过，118.70 秒，退出 0。其中正式账号路径性能专项 19.62 秒，含 96 条正文、解密和已读回执。旧版多人负载数据沿用原始记录。本次源码、测试和构建配置无改动。[十二问总结](v0.5-summary.md)
+
+## v0.5.0 正式发布复验
+
+2026-12-09，工作区干净时将本地 `main` 从 `4b0e233` 快进到获准复验的候选提交 `306a7ff775d0e414cdacf602819f3d4ad7f8f63c`。构建环境为 Windows x64、MSVC 19.51.36256、Ninja、Qt 6.12.1、Rust 1.98.1 和 libsodium 1.0.22。使用已有依赖缓存、新建项目构建目录。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| 仓库及暂存错位修复 | `git fsck --full --no-dangling` 退出 0。`a60e852` 是候选提交的祖先。其 7 个纠正文件与 `9502c9a` 对比，逐行内容和出现次数一致，差异为排列顺序。`a4173e4` 至候选提交的源码、测试、脚本和顶层构建配置无差异 |
+| 敏感数据检查 | 扫描可从本地引用及引用日志到达的 46 个提交快照、344 个唯一文件对象，复核 11 张已跟踪截图及历史性能日志。11 处密码字面量命中经复核为测试夹具。扫描范围内未发现真实凭据、私钥、用户数据库或构建缓存被提交 |
+| 全新 Release 构建 | Ninja 完成 131 步 |
+| 完整 CTest | 13 通过、1 失败、0 跳过。耗时 143.11 秒，退出码 8。`cipherchat.offline` 失败，耗时 37.22 秒 |
+| 同一二进制定向复跑 | `ledger` 和 `restart` 通过，`recovery` 失败，退出码 1，耗时 37.59 秒 |
+| 单独复跑并追踪 Qt 信号 | `recovery` 失败，退出码 1，耗时 26.90 秒，捕获到首条发送结果 `no_prekey` |
+| 正式账号路径性能 CTest | `cipherchat.profile_workload` 通过，测试总耗时 19.99 秒，96 条约 1024 字节消息的流量阶段耗时 10,283 毫秒 |
+| 独立正式账号专项复跑及旧负载复跑 | 完整回归失败后未启动。旧版 TLS 和旧版 Signal 的 100 客户端、10,000 条消息数据见[历史性能报告](v0.5-performance.md)。正式账号路径的大规模压力测试尚待执行 |
+
+在仓库根目录运行以下命令。验收脚本设置 Visual Studio x64 构建环境，构建后调用 CTest。两个诊断命令沿用该构建的 Release 可执行文件。
+
+```powershell
+$env:PROTOC='C:/Program Files/MATLAB/R2025b/bin/win64/protoc.exe'
+$env:CARGO_NET_OFFLINE='true'
+scripts\acceptance.cmd build\v050-release
+$env:Path="$PWD/build/sdk/bin;$env:Path"
+./build/v050-release/offline_test.exe ledger restart recovery -o "$PWD/build/v050-release/offline-diagnostic-1.txt,txt"
+./build/v050-release/offline_test.exe recovery -vs -o "$PWD/build/v050-release/offline-recovery-trace.txt,txt"
+```
+
+失败发生在 [offline.cpp:143](../tests/offline.cpp#L143)。Alice 和新设备完成测试中的身份处理后，测试等待新设备收到第一条消息，实际收到 0 条，预期 1 条。Qt 信号追踪显示 Alice 的首发结果是 `no_prekey`。服务器在预密钥领取返回空结果时发出该错误。客户端发出上线信号前会提交异步上传请求，且此时无需等待服务器确认上传。领取函数也会在数据库事务失败时返回空结果。现有追踪确认了领取失败，尚未区分此次领取时库存为空和目录事务失败。[客户端上线与补充](../src/network/messenger.cpp#L247) · [路由领取](../src/network/secure.cpp#L244) · [目录事务](../src/network/directory.cpp#L73)
+
+未修改业务代码、断言和安全要求。完整首次运行记录保存在本机忽略目录的 `build/v050-release/release-gate-failed.log`，诊断输出另存同目录。含测试状态信号的原始追踪只保留在本机。发布流程在失败处停止。
