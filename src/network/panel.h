@@ -42,6 +42,8 @@ public:
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
+    Q_INVOKABLE void recoverAccount(QString host,int port,QString ca,QString user,QString password,QString code);
+    Q_INVOKABLE void replaceContact(QString account);
     Q_INVOKABLE void changePassword(QString previous,QString password);
     Q_INVOKABLE void search(QString user);
     Q_INVOKABLE void relate(QString account,QString action);

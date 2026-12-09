@@ -107,19 +107,32 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             write(s,"challenge",{{"nonce",QString::fromLatin1(nonce.toBase64())}});
             return;
         }
+        const auto mode=f.value("mode").toString();
         if (msg.type != "proof" || entry.challenge.isEmpty() ||
-            f.size() != (accounts ? 4 : 1)) return error("authentication_required");
+            f.size() != (accounts ? (mode=="recover" ? 5 : 4) : 1)) return error("authentication_required");
         const auto profile = entry.profile;
         const auto key = decode(profile.value("key"));
         if (!CryptoEngine::verify(key,std::exchange(entry.challenge,{}),decode(f.value("signature")))) return error("invalid_proof");
         const auto account = profile.value("account").toString(), name = profile.value("name").toString();
         QByteArray ticket;
         if (accounts) {
-            const auto user = f.value("username").toString(), mode = f.value("mode").toString();
+            const auto user = f.value("username").toString();
             if (mode=="resume") {
                 ticket=decode(f.value("session"));
                 if (!accounts->resume(QUuid(account),profile.value("device").toInt(),key,ticket))
                     return error("invalid_session");
+            } else if (mode=="recover") {
+                if (!admit(user)) return error("login_rate_limited");
+                const auto code=decode(f.value("recovery"));
+                const auto target=accounts->recoveryAccount(user,f.value("password").toString().toUtf8(),code);
+                if (target.isNull()) return error("invalid_recovery");
+                if (devices.contains(token(target))) return error("identity_conflict");
+                if (token(target)!=account) {
+                    write(s,"recover_account",{{"account",token(target)}});
+                    return;
+                }
+                if (!accounts->replace(target,profile.value("device").toInt(),key,code)) return error("recovery_storage");
+                failures.remove(user.toLower());
             } else {
                 if (mode != "register" && mode != "login") return error("authentication_required");
                 if (!admit(user)) return error("login_rate_limited");
@@ -164,6 +177,15 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         const bool revoked=accounts->revoke(owner);
         write(s,"logged_out",{{"revoked",revoked}});
         s.socket->disconnectFromHost();
+        return;
+    }
+    if (spool && msg.type=="pull" && f.size()==1) {
+        const auto from=uuid(f.value("from"));
+        if (from.isNull() || !accounts || !accounts->friends(owner,from)) return error("contact_required");
+        if (!entry.pull.hasExpired()) return error("pull_rate_limited");
+        entry.pull=QDeadlineTimer(1000);
+        entry.offered.removeIf([&](const auto &row){ return row.first==from; });
+        dispatch(s);
         return;
     }
     if (spool && msg.type=="consume" && f.size()==2) {

@@ -1,6 +1,8 @@
 #include "accounts.h"
 
 #include <QRegularExpression>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QSqlQuery>
 #include <sodium.h>
 
@@ -84,6 +86,23 @@ QString Accounts::login(const QUuid &id, int device, const QByteArray &key,
     if (query.value(0).toByteArray() != id.toRfc4122() || query.value(1).toInt() != device ||
         query.value(2).toByteArray() != key) return "account_device_conflict";
     return {};
+}
+
+QUuid Accounts::recoveryAccount(const QString &user,const QByteArray &password,const QByteArray &code) {
+    if (!active || code.size()!=24) return {};
+    QSqlQuery query(db);
+    query.prepare("SELECT a.id,a.password,r.digest FROM accounts a JOIN recovery r ON r.account=a.id "
+                  "WHERE a.username=? AND r.expires>?");
+    query.addBindValue(username(user));
+    query.addBindValue(QDateTime::currentSecsSinceEpoch());
+    if (!query.exec()) return {};
+    const bool exists=query.next();
+    if (!verify(exists ? query.value(1).toByteArray() : dummy,password) || !exists) return {};
+    const auto digest=QCryptographicHash::hash(code,QCryptographicHash::Sha256);
+    const auto expected=query.value(2).toByteArray();
+    if (expected.size()!=digest.size() || sodium_memcmp(expected.constData(),digest.constData(),digest.size())!=0)
+        return {};
+    return QUuid::fromRfc4122(query.value(0).toByteArray());
 }
 
 QString Accounts::change(const QUuid &id, const QByteArray &previous, const QByteArray &password) {

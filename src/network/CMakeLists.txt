@@ -52,7 +52,7 @@ if(CIPHERCHAT_CRYPTO)
     add_custom_target(cipherchat_sodium_runtime
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sodium_dir}/libsodium.dll" "${CMAKE_BINARY_DIR}/libsodium.dll"
         VERBATIM)
-    add_library(cipherchat_accounts STATIC accounts.cpp contacts.cpp sessions.cpp)
+    add_library(cipherchat_accounts STATIC accounts.cpp contacts.cpp sessions.cpp recovery.cpp)
     target_include_directories(cipherchat_accounts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_accounts PUBLIC Qt6::Core Qt6::Sql cipherchat_sodium)
     add_dependencies(cipherchat_accounts cipherchat_sodium_runtime)

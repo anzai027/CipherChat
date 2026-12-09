@@ -35,6 +35,7 @@ Device::Device(const QString &path) : vault(path) {
         verifiedNumbers = record.value("verified").toObject();
         queue = record.value("queue").toObject();
         journal = record.value("journal").toObject();
+        registered = record.value("registered").toBool();
         active = engine.restore(QByteArray::fromBase64(record.value("engine").toString().toLatin1())).ok();
     }
 }
@@ -42,7 +43,7 @@ Device::Device(const QString &path) : vault(path) {
 bool Device::persist() {
     const auto snapshot = engine.save();
     if (!snapshot.ok()) return false;
-    QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device},
+    QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device}, {"registered",registered},
                        {"engine", QString::fromLatin1(snapshot.data.toBase64())}, {"queue", queue}, {"verified", verifiedNumbers}, {"bindings",bindings},{"receipts",receipts},{"order",QJsonArray::fromStringList(order)},{"journal",journal}};
     return vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact)) == Vault::Status::Ok;
 }
@@ -61,6 +62,21 @@ Device::Result Device::select(const CryptoEngine::Endpoint &peer) {
     return active ? engine.select(local, peer) : failed(Error::Internal);
 }
 Device::Result Device::identity() { return active ? engine.identity() : failed(Error::Internal); }
+bool Device::adopt(const QUuid &account) {
+    if (!active || account.isNull() || registered || !queue.isEmpty() || !bindings.isEmpty() || !journal.isEmpty())
+        return false;
+    const auto snapshot=engine.save();
+    if (!snapshot.ok() || QJsonDocument::fromJson(snapshot.data).object().value("version")!=1) return false;
+    local.account=account;
+    if (!persist()) active=false;
+    return active;
+}
+bool Device::registerAccount() {
+    if (!active || registered) return active;
+    registered=true;
+    if (!persist()) active=false;
+    return active;
+}
 Device::Result Device::issue() { return change([&] { return engine.issue(); }); }
 Device::Result Device::trust(const CryptoEngine::Endpoint &peer, const QByteArray &key) {
     if (check(peer,key) == "changed") return failed(Error::Identity);
@@ -70,6 +86,25 @@ Device::Result Device::trust(const CryptoEngine::Endpoint &peer, const QByteArra
         if (r.ok()) bindings.insert(token(peer.account), QJsonObject{{"device",peer.device},{"key",QString::fromLatin1(key.toBase64())}});
         return r;
     });
+}
+bool Device::replace(const CryptoEngine::Endpoint &peer,const QByteArray &key) {
+    if (!active || check(peer,key)!="changed") return false;
+    const auto account=token(peer.account);
+    const auto old=CryptoEngine::Endpoint{peer.account,quint8(bindings.value(account).toObject().value("device").toInt())};
+    return change([&]{
+        auto result=select(old);
+        if (result.ok()) result=engine.reset();
+        if (result.ok()) result=select(peer);
+        if (result.ok()) result=engine.trust(key);
+        if (!result.ok()) { active=false; return result; }
+        for (const auto &id : queue.keys())
+            if (queue.value(id).toObject().value("to").toString().startsWith(account+"/")) queue.remove(id);
+        for (const auto &id : receipts.keys()) if (id.startsWith(account+"/")) { receipts.remove(id); order.removeAll(id); }
+        verifiedNumbers.remove(label(old));
+        verifiedNumbers.remove(label(peer));
+        bindings.insert(account,QJsonObject{{"device",peer.device},{"key",QString::fromLatin1(key.toBase64())}});
+        return result;
+    }).ok();
 }
 Device::Result Device::number(const CryptoEngine::Endpoint &peer) {
     auto r = select(peer);

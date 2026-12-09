@@ -315,6 +315,14 @@ impl State {
                 return Ok(vec![]);
             }
             13 => return Ok(vec![u8::from(self.session.is_some())]),
+            14 => {
+                if self.remote.is_none() || !data.is_empty() {
+                    return Err(Error::Invalid);
+                }
+                self.trusted = None;
+                self.session = None;
+                return Ok(vec![]);
+            }
             12 => {
                 if data.len() != 32 {
                     return Err(Error::Invalid);

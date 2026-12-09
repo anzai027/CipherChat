@@ -18,6 +18,7 @@ private:
         QJsonObject profile;
         QByteArray challenge;
         QSet<QPair<QUuid,QUuid>> offered;
+        QDeadlineTimer pull;
         bool online = false, listed = false, closing = false;
     };
     void publish();

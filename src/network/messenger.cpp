@@ -9,8 +9,10 @@ QByteArray unpack(const QJsonValue &v) {
 }
 }
 
-Messenger::Messenger(const QString &path,bool archive) : device(path) {
-    if (archive) history=std::make_unique<History>(path+".history.sqlite",device.address().account);
+Messenger::Messenger(const QString &path,bool archive)
+    : device(path), historyPath(archive ? path+".history.sqlite" : QString{}) {
+    if (!historyPath.isEmpty() && QFileInfo::exists(historyPath))
+        history=std::make_unique<History>(historyPath,device.address().account);
     connect(&socket,&QSslSocket::encrypted,this,[this] {
         phase = 2;
         if (!write("hello",profile)) stop("hello_failed");
@@ -75,6 +77,14 @@ void Messenger::loginAccount(QString host, quint16 port, QString ca, QString nam
     credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
     login(host,port,ca,name.isEmpty() ? user : name);
     if (!phase) credentials = {};
+}
+void Messenger::recoverAccount(QString host,quint16 port,QString ca,QString user,QString password,QString code) {
+    if (phase) return;
+    reconnect.stop(); attempts=0; ticket.clear(); closing=false;
+    this->host=host; this->port=port; this->ca=ca; loginName=user;
+    credentials={{"username",user},{"password",password},{"mode","recover"},{"recovery",code}};
+    login(host,port,ca,user);
+    if (!phase) credentials={};
 }
 void Messenger::changePassword(QString previous, QString password) {
     if (phase != 4 || !write("password",{{"previous",previous},{"password",password}}))
@@ -180,6 +190,20 @@ bool Messenger::accept(const QString &account) {
     for (const auto &message : held.take(account)) frame(message);
     emit updated(); return true;
 }
+bool Messenger::replace(const QString &account) {
+    if (phase!=4 || !conflicts.contains(account) || !people.contains(account) || !flushHistory()) return false;
+    const auto row=people.value(account);
+    const auto previous=device.pending();
+    if (!device.replace(endpoint(account),unpack(row.value("key")))) return false;
+    for (auto it=previous.begin(); it!=previous.end(); ++it)
+        if (it.value().toObject().value("to").toString().startsWith(account+"/")) pending.remove(it.key());
+    for (const auto &id : drafts.keys()) if (drafts.value(id).peer==account) drafts.remove(id);
+    requests.remove(account);
+    conflicts.remove(account);
+    held.remove(account);
+    if (reliable) write("pull",{{"from",account}});
+    emit updated(); return true;
+}
 void Messenger::stock() {
     auto bundle = device.issue();
     if (!bundle.ok() || !write("upload",{{"bundle",pack(bundle.data)}})) emit notice("prekey_upload_failed");
@@ -205,14 +229,31 @@ void Messenger::frame(const Message &message) {
         if (nonce.size() != 32) return stop("invalid_challenge");
         auto proof = device.sign(SecureRouter::digest(profile,nonce,socket.peerCertificate()));
         phase = 3;
-        auto fields = std::exchange(credentials,{});
+        auto fields = credentials.value("mode")=="recover" ? credentials : std::exchange(credentials,{});
         fields.insert("signature",pack(proof.data));
         if (!proof.ok() || !write("proof",fields)) stop("proof_failed");
+        return;
+    }
+    if (phase==3 && message.type=="recover_account") {
+        const auto id=QUuid(f.value("account").toString());
+        if (credentials.value("mode")!="recover" || history || id.isNull() || id==device.address().account ||
+            !device.adopt(id)) return stop("recovery_requires_fresh_profile");
+        profile.insert("account",address());
+        phase=2;
+        if (!write("hello",profile)) stop("recovery_failed");
         return;
     }
     if (phase == 3 && message.type == "welcome") {
         const int available = f.value("stock").toInt(-1);
         if (available < 0) return stop("invalid_inventory");
+        credentials={};
+        if (f.value("profile").isObject()) {
+            if (f.value("profile").toObject().value("account").toString()!=address() || !device.registerAccount())
+                return stop("device_storage_unavailable");
+            if (!history && !historyPath.isEmpty())
+                history=std::make_unique<History>(historyPath,device.address().account);
+            if (!flushHistory()) return stop("history_storage_unavailable");
+        }
         phase = 4;
         ticket=unpack(f.value("session")); attempts=0;
         reliable=f.value("reliable").toBool();

@@ -8,6 +8,8 @@ bool Accounts::createSessions() {
     QSqlQuery query(db);
     return query.exec(R"sql(CREATE TABLE IF NOT EXISTS sessions(
         account BLOB PRIMARY KEY REFERENCES accounts(id), digest BLOB NOT NULL, expires INTEGER NOT NULL
+    ))sql") && query.exec(R"sql(CREATE TABLE IF NOT EXISTS recovery(
+        account BLOB PRIMARY KEY REFERENCES accounts(id), digest BLOB NOT NULL, expires INTEGER NOT NULL
     ))sql");
 }
 

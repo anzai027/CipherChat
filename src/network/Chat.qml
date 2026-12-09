@@ -20,6 +20,7 @@ ApplicationWindow {
     palette.placeholderText: t.muted
     property string page: "chat"
     property bool signup: false
+    property bool recovering: false
     onPageChanged: chat.reading = page === "chat" && win.active
     onActiveChanged: chat.reading = page === "chat" && win.active
     component Caption: Label { color: t.muted; font.pixelSize: 12; textFormat: Text.PlainText }
@@ -44,7 +45,21 @@ ApplicationWindow {
         function onEndpoint(address, number, certificate, nickname) {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
-        function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
+        function onChanged() {
+            if (chat.state === "offline") body.clear()
+            if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
+        }
+    }
+    Dialog {
+        id:rotation; modal:true; anchors.centerIn:parent; width:Math.min(460,win.width-48)
+        title:"接受联系人新身份"
+        property string account
+        onAboutToShow:account=chat.peer
+        standardButtons:Dialog.Ok | Dialog.Cancel
+        onAccepted:chat.replaceContact(account)
+        Caption { width:parent.width; wrapMode:Text.Wrap
+            text:"先通过独立渠道确认对方确实更换了设备。接受后将取消发送给旧身份的待发密文，需要重新比对安全号码。已有历史仍保留。" }
+    }
     Dialog {
         id:historyDialog; modal:true; anchors.centerIn:parent; width:Math.min(520,win.width-48)
         title:"搜索本地记录"
@@ -202,7 +217,7 @@ ApplicationWindow {
                     anchors.fill:parent; contentWidth:availableWidth; clip:true
                     ColumnLayout {
                         width:Math.min(410,parent.width-48); x:(parent.width-width)/2; y:Math.max(24,(win.height-implicitHeight)/2); spacing:10
-                        Heading { text:win.page === "servers" ? "服务器管理" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
+                        Heading { text:win.page === "servers" ? "服务器管理" : win.recovering ? "更换账号设备" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
                         Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
                         Label { text:"服务器地址与端口" }
                         RowLayout {
@@ -217,6 +232,9 @@ ApplicationWindow {
                         Field { id:user; visible:chat.accounts; Layout.fillWidth:true; placeholderText:"3–24 位英文字母、数字或下划线"; enabled:host.enabled }
                         Label { visible:chat.accounts; text:"密码" }
                         Field { id:password; visible:chat.accounts; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; onAccepted:join.clicked() }
+                        Caption { visible:win.recovering; Layout.fillWidth:true; wrapMode:Text.Wrap
+                            text:"在新的本机资料目录操作。向服务管理员领取一次性恢复码。旧会话、离线队列和信任状态不会转入新设备。" }
+                        Field { id:recovery; visible:win.recovering; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; placeholderText:"一次性恢复码" }
                         Label {
                             text: ({
                                 duplicate_name:"该昵称已被使用，请换一个昵称。", invalid_ca:"无法读取 CA 证书，请检查路径。",
@@ -224,25 +242,30 @@ ApplicationWindow {
                                 registration_unavailable:"用户名或当前设备已绑定，或服务器账号容量已满。",
                                 account_device_conflict:"这个账号绑定了其他设备。请使用原资料目录，身份不会自动替换。",
                                 identity_conflict:"设备在线或身份绑定冲突。", login_rate_limited:"请求过多，请稍后再试。",
+                                invalid_recovery:"密码或恢复码错误，或恢复码已过期。", recovery_storage:"设备更换失败，服务器记录未替换。",
+                                recovery_requires_fresh_profile:"请选择一个从未登录过的本机资料目录。",
                                 password_changed:"密码已修改，设备身份保持不变。", invalid_password:"新密码长度不合要求。"
                             })[chat.notice] || chat.notice
                             visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824"
                         }
                         Action {
                             id:join; palette.buttonText: t.panel; background: Rectangle { radius:9; color:t.accent } Layout.fillWidth:true; Layout.topMargin:8
-                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.signup ? "注册并登录" : "连接并登录"
+                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "连接并登录"
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
                                 prefs.host=host.text; prefs.port=Number(port.text); prefs.ca=ca.text
                                 win.page="login"
                                 if (chat.accounts) {
-                                    chat.loginAccount(host.text,Number(port.text),ca.text,nick.text,user.text,password.text,win.signup)
-                                    password.clear()
+                                    if (win.recovering) chat.recoverAccount(host.text,Number(port.text),ca.text,user.text,password.text,recovery.text)
+                                    else chat.loginAccount(host.text,Number(port.text),ca.text,nick.text,user.text,password.text,win.signup)
+                                    password.clear(); recovery.clear()
                                 } else chat.login(host.text,Number(port.text),ca.text,nick.text)
                             }
                         }
-                        Action { visible:chat.accounts && host.enabled; text:win.signup ? "已有账号，返回登录" : "创建账号"
+                        Action { visible:chat.accounts && host.enabled && !win.recovering; text:win.signup ? "已有账号，返回登录" : "创建账号"
                             onClicked:{ win.signup=!win.signup; win.page="login"; password.clear() } }
+                        Action { visible:chat.accounts && host.enabled && !win.signup; text:win.recovering ? "返回登录" : "原设备已丢失"
+                            onClicked:{ win.recovering=!win.recovering; win.page="login"; password.clear(); recovery.clear() } }
                         Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
                         Caption { text:chat.secure ? "此设备使用独立身份。首次聊天时请确认联系人的安全号码。" : "TLS 测试连接，服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
                     }
@@ -267,6 +290,7 @@ ApplicationWindow {
                     RowLayout {
                         Action { visible:chat.secure && chat.trust==="new"; text:"接受首次身份"; onClicked:chat.accept() }
                         Action { visible:chat.secure && !!chat.number; text:"查看安全号码"; onClicked:safety.open() }
+                        Action { visible:chat.accounts && chat.trust==="changed"; text:"核对并接受新设备"; onClicked:rotation.open() }
                     }
                     Caption { visible:!!chat.notice; text:chat.notice; wrapMode:Text.Wrap }
                 }

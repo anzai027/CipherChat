@@ -13,6 +13,7 @@ public:
     void login(QString host, quint16 port, QString ca, QString name);
     void loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
                       QString password, bool create);
+    void recoverAccount(QString host,quint16 port,QString ca,QString user,QString password,QString code);
     void changePassword(QString previous, QString password);
     void accountAction(QString type, QJsonObject fields);
     void logout();
@@ -23,6 +24,7 @@ public:
     void historySeen(const QString &account);
     void historySettings(const QString &account,bool pinned,bool muted);
     bool accept(const QString &account);
+    bool replace(const QString &account);
     bool verify(const QString &account, const QString &number);
     bool retry(const QString &account, const QString &id);
     QString number(const QString &account);
@@ -52,6 +54,7 @@ private:
     void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
     Device device;
+    const QString historyPath;
     std::unique_ptr<History> history;
     QSslSocket socket;
     QTimer timer;

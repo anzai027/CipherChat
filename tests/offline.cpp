@@ -3,14 +3,15 @@
 #include "secure.h"
 #include "spool.h"
 #include <QTemporaryDir>
+#include <QSqlQuery>
 #include <QtTest>
 #include <memory>
 
 namespace {
 struct Host {
-    explicit Host(const QTemporaryDir &folder)
-        : accounts(folder.filePath("accounts.sqlite")), spool(folder.filePath("spool.sqlite")),
-          router(folder.filePath("directory.sqlite"),&accounts,&spool), server(&router) {}
+    explicit Host(const QTemporaryDir &folder,bool shared=false)
+        : accounts(folder.filePath("accounts.sqlite")), spool(folder.filePath(shared ? "accounts.sqlite" : "spool.sqlite")),
+          router(folder.filePath(shared ? "accounts.sqlite" : "directory.sqlite"),&accounts,&spool), server(&router) {}
     Accounts accounts;
     Spool spool;
     SecureRouter router;
@@ -21,6 +22,80 @@ struct Host {
 class OfflineTest : public QObject {
     Q_OBJECT
 private slots:
+    void recovery() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto cert=folder.filePath("cert"), ca=cert+"/ca.pem";
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        Host host(folder,true);
+        QVERIFY(host.accounts.ready() && host.spool.ready() && host.router.ready());
+        QCOMPARE(host.server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        const auto port=host.server.port();
+        Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true);
+        Messenger replacement(folder.filePath("replacement"),true), stranger(folder.filePath("stranger"));
+        QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online), ready(&replacement,&Messenger::online);
+        QSignalSpy stopped(&bob,&Messenger::stopped), denied(&stranger,&Messenger::stopped);
+        QSignalSpy roster(&alice,&Messenger::roster), result(&alice,&Messenger::result);
+        const QString password="test-recovery-password";
+        alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,true);
+        QTRY_COMPARE(a.size(),1);
+        QTRY_COMPARE(b.size(),1);
+        const auto peer=bob.address(), owner=alice.address();
+        alice.accountAction("contact",{{"to",peer},{"action","request"}});
+        QTRY_COMPARE(host.accounts.relations(QUuid(peer)).value("requests").toArray().size(),1);
+        bob.accountAction("contact",{{"to",owner},{"action","accept"}});
+        QTRY_VERIFY(alice.accept(peer));
+        QTRY_VERIFY(bob.accept(owner));
+        const auto number=alice.number(peer);
+        QVERIFY(alice.verify(peer,number));
+        bob.logout();
+        QTRY_COMPARE(stopped.size(),1);
+        QTRY_VERIFY(!roster.last().first().toJsonArray().first().toObject().value("online").toBool());
+        const auto old=alice.send(peer,"此密文属于旧设备");
+        QTRY_COMPARE(result.size(),1);
+        QCOMPARE(result.first().at(2).toString(),"queued");
+        const auto ticket=host.accounts.recovery("bob");
+        QCOMPARE(ticket.size(),24);
+        const auto original=host.accounts.profile(QUuid(peer));
+        const auto other=QByteArray::fromBase64(host.accounts.profile(QUuid(owner)).value("key").toString().toLatin1());
+        QVERIFY(!host.accounts.replace(QUuid(peer),2,other,ticket));
+        QCOMPARE(host.accounts.profile(QUuid(peer)),original);
+        QCOMPARE(host.spool.fetch(QUuid(peer),QDateTime::currentSecsSinceEpoch()).size(),1);
+        const auto code=QString::fromLatin1(ticket.toBase64());
+        stranger.recoverAccount("localhost",port,ca,"bob","wrong-test-password",code);
+        QTRY_COMPARE(denied.size(),1);
+        QCOMPARE(denied.first().first().toString(),"invalid_recovery");
+        replacement.recoverAccount("localhost",port,ca,"bob",password,code);
+        QTRY_COMPARE(ready.size(),1);
+        QCOMPARE(replacement.address(),peer);
+        QVERIFY(host.accounts.profile(QUuid(peer)).value("key")!=original.value("key"));
+        QVERIFY(host.spool.fetch(QUuid(peer),QDateTime::currentSecsSinceEpoch()).isEmpty());
+        QTRY_COMPARE(alice.trust(peer),"changed");
+        QVERIFY(!alice.accept(peer));
+        const auto blocked=alice.send(peer,"此操作应停发");
+        QTRY_COMPARE(result.size(),2);
+        QCOMPARE(result.last().first().toString(),blocked);
+        QVERIFY(!result.last().at(1).toBool());
+        QVERIFY(alice.pendingMessages().contains(old));
+        QVERIFY(alice.replace(peer));
+        QVERIFY(!alice.pendingMessages().contains(old));
+        QTRY_VERIFY(replacement.accept(owner));
+        QCOMPARE(alice.trust(peer),"unverified");
+        QCOMPARE(alice.number(peer),replacement.number(owner));
+        QVERIFY(alice.number(peer)!=number);
+        QSignalSpy received(&replacement,&Messenger::received);
+        alice.send(peer,"更换后的第一条消息");
+        QTRY_COMPARE(received.size(),1);
+        QTest::qWait(1000);
+        bob.loginAccount("localhost",port,ca,{},"bob",password,false);
+        QTRY_COMPARE(stopped.size(),2);
+        QCOMPARE(stopped.last().first().toString(),"account_device_conflict");
+        stranger.recoverAccount("localhost",port,ca,"bob",password,code);
+        QTRY_COMPARE(denied.size(),2);
+        QCOMPARE(denied.last().first().toString(),"invalid_recovery");
+    }
+
     void ledger() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
@@ -49,6 +124,19 @@ private slots:
         QVERIFY(spool.expire(13+Spool::lifetime));
         QVERIFY(spool.fetch(bob,13+Spool::lifetime).isEmpty());
         QCOMPARE(spool.save(alice,bob,message,cipher,13+Spool::lifetime),QString());
+        const auto locked=QUuid::createUuid();
+        {
+            auto db=QSqlDatabase::addDatabase("QSQLITE","spool-test-lock");
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("BEGIN EXCLUSIVE"));
+            QCOMPARE(spool.save(alice,bob,locked,cipher,14+Spool::lifetime),"spool_storage");
+            QVERIFY(query.exec("ROLLBACK"));
+        }
+        QSqlDatabase::removeDatabase("spool-test-lock");
+        QCOMPARE(spool.fetch(bob,14+Spool::lifetime).size(),1);
+        QCOMPARE(spool.save(alice,bob,locked,cipher,14+Spool::lifetime),QString());
     }
 
     void restart() {

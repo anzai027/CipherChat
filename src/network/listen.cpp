@@ -20,14 +20,21 @@ int main(int argc, char **argv) {
 #ifdef CIPHERCHAT_SIGNAL_TEST
     SecureRouter router(QDir(root).filePath("directory.sqlite"));
 #else
-    Accounts accounts(QDir(root).filePath("accounts.sqlite"));
+    const auto path=QDir(root).filePath("accounts.sqlite");
+    Accounts accounts(path);
     if (!accounts.ready()) { fputs("Cannot open account storage\n",stderr); return 1; }
-    Spool spool(QDir(root).filePath("spool.sqlite"));
+    if (args.size()==3 && args[1]=="--issue-recovery") {
+        const auto code=accounts.recovery(args[2]);
+        if (code.isEmpty()) { fputs("Cannot issue recovery code\n",stderr); return 1; }
+        puts(code.toBase64().constData());
+        return 0;
+    }
+    Spool spool(path);
     if (!spool.ready()) { fputs("Cannot open sealed message queue\n",stderr); return 1; }
     QTimer expiry;
     QObject::connect(&expiry,&QTimer::timeout,&app,[&spool]{spool.expire(QDateTime::currentSecsSinceEpoch());});
     expiry.start(60000);
-    SecureRouter router(QDir(root).filePath("directory.sqlite"),&accounts,&spool);
+    SecureRouter router(path,&accounts,&spool);
 #endif
     if (!router.ready()) { fputs("Cannot open device directory\n",stderr); return 1; }
     ChatServer server(&router);

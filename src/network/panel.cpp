@@ -114,6 +114,32 @@ void Panel::changePassword(QString previous,QString password) {
     if (accountMode && state=="online")
         QMetaObject::invokeMethod(worker,[this,previous,password]{wire->changePassword(previous,password);});
 }
+void Panel::recoverAccount(QString host,int port,QString ca,QString user,QString password,QString code) {
+    if (!accountMode || state!="offline") return;
+    if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || user.trimmed().isEmpty() || code.trimmed().size()!=32) {
+        notice="请填写连接信息、用户名和 32 位恢复码"; emit changed(); return;
+    }
+    notice.clear(); state="connecting"; emit changed();
+    QMetaObject::invokeMethod(worker,[this,host,port,ca,user,password,code]{
+        wire->recoverAccount(host,quint16(port),ca,user.trimmed(),password,code.trimmed());
+    });
+}
+void Panel::replaceContact(QString account) {
+    if (!accountMode || state!="online" || account!=peer || trust!="changed") return;
+    QMetaObject::invokeMethod(worker,[this,account]{
+        const bool ok=wire->replace(account);
+        QMetaObject::invokeMethod(this,[this,account,ok]{
+            if (ok) {
+                used.remove(account);
+                for (auto &row : history) if (row.value("account")==account && row.value("pending").toBool()) {
+                    row["pending"]=false; row["retry"]=false; row["status"]="身份已更换 · 旧密文已取消";
+                }
+                notice="已接受新公钥，请再次核验安全号码";
+            } else notice="无法更换联系人身份";
+            refresh(); inspect();
+        });
+    });
+}
 void Panel::accountAction(QString type,QJsonObject fields) {
     if (accountMode && state=="online")
         QMetaObject::invokeMethod(worker,[this,type,fields]{wire->accountAction(type,fields);});

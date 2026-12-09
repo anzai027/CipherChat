@@ -22,6 +22,7 @@ public:
     Result fingerprint();
     Result session() { return call(13); }
     Result identity();
+    Result reset() { return call(14); }
     Result sign(const QByteArray &digest);
     static bool verify(const QByteArray &key, const QByteArray &digest, const QByteArray &signature);
     Result bundle();

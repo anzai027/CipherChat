@@ -11,6 +11,8 @@ public:
     CryptoEngine::Endpoint address() const { return local; }
     using Result = CryptoEngine::Result;
     Result identity();
+    bool adopt(const QUuid &account);
+    bool registerAccount();
     Result sign(const QByteArray &digest) { return active ? engine.sign(digest) : Result{CryptoEngine::Error::Internal, {}}; }
     Result issue();
     bool session(const CryptoEngine::Endpoint &peer);
@@ -18,6 +20,7 @@ public:
     bool verify(const CryptoEngine::Endpoint &peer, const QByteArray &number);
     QJsonObject pending() const { return active ? queue : QJsonObject{}; }
     Result trust(const CryptoEngine::Endpoint &peer, const QByteArray &key);
+    bool replace(const CryptoEngine::Endpoint &peer,const QByteArray &key);
     QString check(const CryptoEngine::Endpoint &peer, const QByteArray &key) const;
     Result number(const CryptoEngine::Endpoint &peer);
     Result establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle);
@@ -43,5 +46,5 @@ private:
     CryptoEngine::Endpoint local{};
     QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
     QStringList order;
-    bool active = false;
+    bool active = false, registered = false;
 };

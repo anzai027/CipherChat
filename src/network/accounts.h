@@ -26,6 +26,9 @@ public:
     QByteArray session(const QUuid &id);
     bool resume(const QUuid &id,int device,const QByteArray &key,const QByteArray &secret);
     bool revoke(const QUuid &id);
+    QByteArray recovery(const QString &user);
+    QUuid recoveryAccount(const QString &user,const QByteArray &password,const QByteArray &code);
+    bool replace(const QUuid &id,int device,const QByteArray &key,const QByteArray &code);
 
 private:
     bool createRelations();
