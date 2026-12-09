@@ -37,12 +37,36 @@ endif()
 
 if(CIPHERCHAT_CRYPTO)
     find_package(Qt6 REQUIRED COMPONENTS Sql)
+    set(CIPHERCHAT_SODIUM_ROOT "${PROJECT_SOURCE_DIR}/build/libsodium-1.0.22/libsodium"
+        CACHE PATH "Official libsodium 1.0.22 Windows MSVC SDK")
+    set(sodium_dir "${CIPHERCHAT_SODIUM_ROOT}/x64/Release/v143/dynamic")
+    if(NOT EXISTS "${sodium_dir}/libsodium.dll" OR NOT EXISTS "${sodium_dir}/libsodium.lib"
+       OR NOT EXISTS "${CIPHERCHAT_SODIUM_ROOT}/include/sodium.h")
+        message(FATAL_ERROR "Set CIPHERCHAT_SODIUM_ROOT to the verified libsodium 1.0.22 MSVC archive's libsodium directory")
+    endif()
+    add_library(cipherchat_sodium SHARED IMPORTED)
+    set_target_properties(cipherchat_sodium PROPERTIES
+        IMPORTED_LOCATION "${sodium_dir}/libsodium.dll"
+        IMPORTED_IMPLIB "${sodium_dir}/libsodium.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${CIPHERCHAT_SODIUM_ROOT}/include")
+    add_custom_target(cipherchat_sodium_runtime
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sodium_dir}/libsodium.dll" "${CMAKE_BINARY_DIR}/libsodium.dll"
+        VERBATIM)
+    add_library(cipherchat_accounts STATIC accounts.cpp)
+    target_include_directories(cipherchat_accounts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(cipherchat_accounts PUBLIC Qt6::Core Qt6::Sql cipherchat_sodium)
+    add_dependencies(cipherchat_accounts cipherchat_sodium_runtime)
     add_library(cipherchat_directory STATIC directory.cpp)
     target_include_directories(cipherchat_directory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_directory PUBLIC Qt6::Sql)
     add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h)
     target_link_libraries(cipherchat_secure PUBLIC cipherchat_directory cipherchat_network cipherchat_crypto)
     if(BUILD_TESTING)
+        qt_add_executable(accounts_test ../../tests/accounts.cpp)
+        target_link_libraries(accounts_test PRIVATE cipherchat_accounts Qt6::Test)
+        add_test(NAME cipherchat.accounts COMMAND accounts_test)
+        set_tests_properties(cipherchat.accounts PROPERTIES ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
         qt_add_executable(directory_test ../../tests/directory.cpp)
         target_link_libraries(directory_test PRIVATE cipherchat_directory cipherchat_crypto Qt6::Test)
         add_test(NAME cipherchat.directory COMMAND directory_test)

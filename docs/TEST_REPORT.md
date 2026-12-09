@@ -380,3 +380,9 @@ ctest --test-dir build/e2ee-final --output-on-failure --no-tests=error
 - 第一遍 CTest 在受限执行环境运行，5 项通过、4 项未通过，耗时 151.31 秒，退出码 8。network 超时，desktop、sealed、panel 失败。sealed 日志显示在线名单未凑齐预期的两位联系人。
 - 在允许本机回环和原生窗口的环境中，用同一目录和相同命令复跑。9 项通过、0 项失败、0 项跳过，耗时 34.42 秒，退出码 0。网络 18.84 秒、桌面 5.45 秒、密文路径 5.52 秒、身份界面 3.37 秒。两次之间测试断言、证书验证、超时和程序代码保持一致。
 - 本次复核重新汇总了现有 16 组性能记录，未重跑负载。课程报告的文件清单、源码位置和设计依据见[开发总结](v0.4-summary.md)。
+
+## v0.5 账号存储专项
+
+Windows x64，Qt 6.12.1，MSVC Release，官方 libsodium 1.0.22。校验下载包 SHA-256 与上游一致。以现有 CMake 构建目录执行 `cmake --build build/e2ee-final --target accounts_test` 及 `ctest --test-dir build/e2ee-final -R "^cipherchat[.]accounts$" --output-on-failure --no-tests=error`。首次测试目标缺少头文件搜索路径，修正 CMake 后构建退出码 0，专项 1/1 通过（0.87 秒）。
+
+用例检查大小写用户名冲突、错误密码、密码正确但设备错误、旧密码拒绝、关闭数据库后新密码仍可登录及身份公钥保持一致。另检查测试数据库包含 Argon2id 参数，未包含用例密码。
