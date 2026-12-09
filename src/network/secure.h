@@ -18,7 +18,7 @@ private:
         QJsonObject profile;
         QByteArray challenge;
         QSet<QPair<QUuid,QUuid>> offered;
-        bool online = false, listed = false;
+        bool online = false, listed = false, closing = false;
     };
     void publish();
     void dispatch(ClientSession &s);

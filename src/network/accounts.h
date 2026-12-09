@@ -23,9 +23,13 @@ public:
     QJsonObject relations(const QUuid &owner);
     QString relate(const QUuid &owner, const QUuid &peer, const QString &action);
     bool friends(const QUuid &owner, const QUuid &peer);
+    QByteArray session(const QUuid &id);
+    bool resume(const QUuid &id,int device,const QByteArray &key,const QByteArray &secret);
+    bool revoke(const QUuid &id);
 
 private:
     bool createRelations();
+    bool createSessions();
     QSqlDatabase db;
     QByteArray dummy;
     bool active = false;

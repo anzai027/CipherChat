@@ -45,7 +45,7 @@ Accounts::Accounts(const QString &path)
             identity BLOB NOT NULL UNIQUE CHECK(length(identity)=33),
             password BLOB NOT NULL, name TEXT NOT NULL,
             avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT ''
-        ))sql") && createRelations();
+        ))sql") && createRelations() && createSessions();
 }
 
 Accounts::~Accounts() {
@@ -98,11 +98,15 @@ QString Accounts::change(const QUuid &id, const QByteArray &previous, const QByt
     if (!verify(stored, previous)) return "invalid_credentials";
     const auto digest = hash(password);
     if (digest.isEmpty()) return "account_storage";
+    if (!db.transaction()) return "account_storage";
     query.prepare("UPDATE accounts SET password=? WHERE id=? AND password=?");
     query.addBindValue(digest);
     query.addBindValue(id.toRfc4122());
     query.addBindValue(stored);
-    if (!query.exec() || query.numRowsAffected() != 1) return "account_storage";
+    if (!query.exec() || query.numRowsAffected()!=1 || !revoke(id) || !db.commit()) {
+        db.rollback();
+        return "account_storage";
+    }
     return {};
 }
 
