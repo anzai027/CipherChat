@@ -2,9 +2,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
+#include <QSqlError>
 #include <QSqlQuery>
 
 namespace {
+Q_LOGGING_CATEGORY(prekeys, "cipherchat.prekeys", QtWarningMsg)
+
 QByteArray octets(const QJsonValue &value, int size) {
     const auto array = value.toArray();
     if (array.size() != size) return {};
@@ -67,12 +71,19 @@ bool Directory::upload(const QUuid &account, const QByteArray &bundle) {
     query.addBindValue(QJsonDocument(object).toJson(QJsonDocument::Compact));
     query.addBindValue(account.toRfc4122());
     query.addBindValue(key);
-    return query.exec() && query.numRowsAffected() == 1;
+    const bool saved = query.exec() && query.numRowsAffected() == 1;
+    qCInfo(prekeys).nospace() << "stage=upload slot=" << slot
+        << " saved=" << saved << " sqlite=" << query.lastError().nativeErrorCode();
+    return saved;
 }
 
 QByteArray Directory::claim(const QUuid &owner, const QUuid &requester, const QUuid &request) {
-    if (!active || owner.isNull() || requester.isNull() || request.isNull() || owner == requester ||
-        !db.transaction()) return {};
+    if (!active || owner.isNull() || requester.isNull() || request.isNull() || owner == requester)
+        return {};
+    if (!db.transaction()) {
+        qCWarning(prekeys) << "stage=claim_begin sqlite=" << db.lastError().nativeErrorCode();
+        return {};
+    }
     const auto key = owner.toRfc4122(), peer = requester.toRfc4122(), id = request.toRfc4122();
     QSqlQuery query(db);
     query.prepare("UPDATE bundles SET claimant=?,request=? WHERE account=? AND slot=("
@@ -80,13 +91,23 @@ QByteArray Directory::claim(const QUuid &owner, const QUuid &requester, const QU
                   "NOT EXISTS(SELECT 1 FROM bundles WHERE account=? AND claimant=? AND request=?)");
     for (const auto &v : {peer,id,key,key,key,peer,id}) query.addBindValue(v);
     if (query.exec()) {
+        const auto reserved = query.numRowsAffected();
         query.prepare("SELECT material FROM bundles WHERE account=? AND claimant=? AND request=?");
         for (const auto &v : {key,peer,id}) query.addBindValue(v);
         if (query.exec() && query.next()) {
             const auto material = query.value(0).toByteArray();
             query.finish();
-            if (db.commit()) return material;
+            if (db.commit()) {
+                qCInfo(prekeys) << "stage=claim_commit reserved=" << reserved;
+                return material;
+            }
+            qCWarning(prekeys) << "stage=claim_commit sqlite=" << db.lastError().nativeErrorCode();
+        } else {
+            qCInfo(prekeys) << "stage=claim_select reserved=" << reserved
+                           << "sqlite=" << query.lastError().nativeErrorCode();
         }
+    } else {
+        qCWarning(prekeys) << "stage=claim_reserve sqlite=" << query.lastError().nativeErrorCode();
     }
     db.rollback();
     return {};
