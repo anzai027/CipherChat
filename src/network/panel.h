@@ -1,0 +1,51 @@
+#pragma once
+#include "desktop.h"
+#include "messenger.h"
+
+class Panel final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool secure READ secure CONSTANT)
+    Q_PROPERTY(bool reading MEMBER reading NOTIFY changed)
+    Q_PROPERTY(QString state MEMBER state NOTIFY changed)
+    Q_PROPERTY(QString nick MEMBER nick NOTIFY changed)
+    Q_PROPERTY(QString notice MEMBER notice NOTIFY changed)
+    Q_PROPERTY(QString peer MEMBER peer NOTIFY changed)
+    Q_PROPERTY(QString title READ title NOTIFY changed)
+    Q_PROPERTY(QString trust MEMBER trust NOTIFY changed)
+    Q_PROPERTY(QString number MEMBER number NOTIFY changed)
+    Q_PROPERTY(bool encrypted MEMBER encrypted NOTIFY changed)
+    Q_PROPERTY(Rows* people READ contacts CONSTANT)
+    Q_PROPERTY(Rows* messages READ messages CONSTANT)
+public:
+    explicit Panel(const QString &path);
+    ~Panel() override;
+    bool secure() const { return true; }
+    Rows *contacts() { return &roster; }
+    Rows *messages() { return &feed; }
+    QString title() const { return names.value(peer,peer); }
+    Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
+    Q_INVOKABLE void logout();
+    Q_INVOKABLE void select(QString account);
+    Q_INVOKABLE bool send(QString body);
+    Q_INVOKABLE void accept();
+    Q_INVOKABLE void verify(QString digits);
+    Q_INVOKABLE void retry(QString id);
+signals:
+    void endpoint(QString address,int port,QString ca,QString nick);
+    void changed();
+private:
+    void refresh();
+    void inspect();
+    void append(QString account,QVariantMap row);
+    bool room();
+    QThread thread;
+    QObject *worker;
+    Messenger *wire = nullptr;
+    Rows roster,feed;
+    QList<QVariantMap> history;
+    QMap<QString,QString> names;
+    QSet<QString> online;
+    QMap<QString,int> unread;
+    QString nick, peer, notice, number, trust = "new", state = "offline";
+    bool reading = false, encrypted = false;
+};

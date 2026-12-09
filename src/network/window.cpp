@@ -1,4 +1,8 @@
+#ifdef CIPHERCHAT_LEGACY_TEST
 #include "desktop.h"
+#else
+#include "panel.h"
+#endif
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -15,7 +19,14 @@ int main(int argc, char **argv) {
         qCritical("Usage: chat_client host port ca.pem nickname");
         return 1;
     }
+#ifdef CIPHERCHAT_LEGACY_TEST
     Desktop client;
+#else
+    QString root = qEnvironmentVariable("CIPHERCHAT_PROFILE");
+    if (root.isEmpty()) root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (!QDir().mkpath(root)) return 1;
+    Panel client(QDir(root).filePath("device.vault"));
+#endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("chat", &client);
 

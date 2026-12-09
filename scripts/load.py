@@ -168,7 +168,7 @@ async def main():
         subprocess.run([sys.executable, "scripts/certs.py", folder], check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
         for count in args.counts:
-            passed = await asyncio.wait_for(trial(args.directory / "chat_server.exe", folder, count, args.parallel), 60)
+            passed = await asyncio.wait_for(trial(args.directory / "tls_test_server.exe", folder, count, args.parallel), 60)
             if not passed:
                 success = False
     return 0 if success else 2

@@ -43,6 +43,21 @@ ApplicationWindow {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
         function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
+    Dialog {
+        id:safety; objectName:"safetyDialog"; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
+        property string digits: ""
+        property string account: ""
+        onAboutToShow: { digits=chat.number; account=chat.peer }
+        background:Rectangle { color:t.panel; radius:12; border.color:t.line }
+        header:Label { padding:16; color:t.ink; font.bold:true; font.pixelSize:19; text:"核验联系人身份" }
+        footer:Item { implicitHeight:50; Action { anchors.right:parent.right; anchors.rightMargin:14; text:"关闭"; onClicked:safety.close() } }
+        ColumnLayout {
+            width:parent.width
+            Caption { text:"通过见面或电话逐组比对双方显示的号码。"; wrapMode:Text.Wrap }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:20; color:t.ink; text:safety.digits ? safety.digits.match(/.{1,5}/g).join("  ") : "" }
+            Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
+        }
+    }
     RowLayout {
         anchors.fill: parent; spacing: 0
         Rectangle {
@@ -76,7 +91,7 @@ ApplicationWindow {
                     delegate: ItemDelegate {
                         required property var entry
                         width:ListView.view.width; height:60
-                        background: Rectangle { color:chat.peer === entry.name ? t.wash : "transparent"; radius:10 }
+                        background: Rectangle { color:chat.peer === (entry.account || entry.name) ? t.wash : "transparent"; radius:10 }
                         contentItem: RowLayout {
                             Avatar { name:entry.name }
                             ColumnLayout {
@@ -88,7 +103,7 @@ ApplicationWindow {
                                 Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:t.panel; font.bold:true }
                             }
                         }
-                        onClicked:{ if (entry.name !== chat.peer) body.clear(); chat.select(entry.name); body.forceActiveFocus() }
+                        onClicked:{ if ((entry.account || entry.name) !== chat.peer) body.clear(); chat.select(entry.account || entry.name); body.forceActiveFocus() }
                     }
                 }
             }
@@ -122,7 +137,7 @@ ApplicationWindow {
                                 win.page="login"; chat.login(host.text, Number(port.text), ca.text, nick.text)
                             }
                         }
-                        Caption { text:"TLS 保护客户端到服务器的连接。服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
+                        Caption { text:chat.secure ? "此设备使用独立身份。首次聊天时请确认联系人的安全号码。" : "TLS 测试连接，服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
                     }
                 }
             }
@@ -131,9 +146,19 @@ ApplicationWindow {
                 Rectangle {
                     Layout.fillWidth:true; implicitHeight:78; color:t.panel
                     ColumnLayout { anchors.left:parent.left; anchors.leftMargin:24; anchors.verticalCenter:parent.verticalCenter; spacing:2
-                        Heading { text:chat.peer || "聊天" }
+                        Heading { text:(chat.secure ? chat.title : chat.peer) || "聊天" }
                         Caption { text:"TLS 1.3 · 服务器证书已验证" }
                     }
+                }
+                ColumnLayout {
+                    visible:chat.secure && !!chat.peer
+                    Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20
+                    Caption { color:chat.secure && chat.trust==="changed" ? (t.dark ? "#ffaea3" : "#923824") : t.muted; text:!chat.secure ? "" : chat.trust === "changed" ? "警告：联系人身份已变化，发送已停止。" : chat.trust === "new" ? "首次联系，请确认是否信任此设备。" : (chat.encrypted ? "Signal 端到端加密" : "等待建立 Signal 会话") + " · " + (chat.trust === "verified" ? "身份已核验" : "身份未核验") }
+                    RowLayout {
+                        Action { visible:chat.secure && chat.trust==="new"; text:"接受首次身份"; onClicked:chat.accept() }
+                        Action { visible:chat.secure && !!chat.number; text:"查看安全号码"; onClicked:safety.open() }
+                    }
+                    Caption { visible:!!chat.notice; text:chat.notice; wrapMode:Text.Wrap }
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true
@@ -153,6 +178,7 @@ ApplicationWindow {
                                     id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14; y:10; spacing:4
                                     Caption { text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
                                     Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
+                                    Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
                                     Caption { visible:entry.mine; text:entry.status; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
                             }
@@ -172,14 +198,14 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Action { id:send; text:"发送"; opacity:enabled ? 1 : 0.55; enabled:!!body.text.trim() && chat.state === "online"; onClicked:{ chat.send(body.text); body.clear(); body.forceActiveFocus() } }
+                    Action { id:send; text:"发送"; opacity:enabled ? 1 : 0.55; enabled:!!body.text.trim() && chat.state === "online" && (!chat.secure || chat.trust==="verified" || chat.trust==="unverified"); onClicked:{ if (chat.send(body.text) !== false) body.clear(); body.forceActiveFocus() } }
                 }
             }
             Item {
                 ColumnLayout { anchors.left:parent.left; anchors.top:parent.top; anchors.margins:32; spacing:16
                     Heading { text:"设置" }
                     Switch { text:"深色主题"; checked:prefs.night; onToggled:prefs.night=checked }
-                    Caption { text:"连接使用 TLS 1.3，当前版本尚未集成端到端加密。" }
+                    Caption { text:chat.secure ? "TLS 1.3 验证服务器。Signal 会话保护消息正文。服务器仍能看到通信双方。" : "当前为 TLS 基准测试客户端。" }
                 }
             }
         }

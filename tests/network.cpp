@@ -43,7 +43,7 @@ private slots:
             QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),
                 {qEnvironmentVariable("CERT_SCRIPT"), folder.filePath(name)}), 0);
         }
-        server.start(QCoreApplication::applicationDirPath() + "/chat_server",
+        server.start(QCoreApplication::applicationDirPath() + "/tls_test_server",
                      {cert("server.pem"), cert("server.key"), "0"});
         QVERIFY(server.waitForReadyRead());
         auto line = server.readLine().split(' ');
@@ -176,7 +176,7 @@ private slots:
             env.insert("QT_QPA_PLATFORM", "offscreen");
             env.insert("QT_QUICK_BACKEND", "software");
             process->setProcessEnvironment(env);
-            process->start(QCoreApplication::applicationDirPath() + "/chat_client",
+            process->start(QCoreApplication::applicationDirPath() + "/tls_test_client",
                            {"localhost", QString::number(port), cert("ca.pem"), QString("gui%1").arg(++index)});
         }
         QTRY_VERIFY_WITH_TIMEOUT(!lists.isEmpty() && lists.last()[0].toStringList().size() == 4, 10000);
@@ -312,7 +312,7 @@ private slots:
     void occupied() {
         QProcess another;
         another.setProcessChannelMode(QProcess::MergedChannels);
-        auto exe = QCoreApplication::applicationDirPath() + "/chat_server";
+        auto exe = QCoreApplication::applicationDirPath() + "/tls_test_server";
         another.start(exe, {cert("server.pem"), cert("server.key"), QString::number(port)});
         QVERIFY(another.waitForFinished());
         QCOMPARE(another.exitCode(), 1);
@@ -331,7 +331,7 @@ private slots:
 
     void disconnections() {
         QProcess another;
-        auto exe = QCoreApplication::applicationDirPath() + "/chat_server";
+        auto exe = QCoreApplication::applicationDirPath() + "/tls_test_server";
         another.start(exe, {cert("server.pem"), cert("server.key"), "0"});
         QVERIFY(another.waitForReadyRead());
         auto other = another.readLine().split(' ').value(4).toUShort();

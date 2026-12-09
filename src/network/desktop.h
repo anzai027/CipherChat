@@ -19,6 +19,7 @@ private:
 
 class Desktop : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool secure READ secure CONSTANT)
     Q_PROPERTY(bool reading READ isReading WRITE setReading)
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
     Q_PROPERTY(QString notice MEMBER notice NOTIFY changed)
@@ -28,6 +29,7 @@ class Desktop : public QObject {
     Q_PROPERTY(Rows* messages READ timeline CONSTANT)
 public:
     Desktop();
+    bool secure() const { return false; }
     bool isReading() const { return reading; }
     void setReading(bool value);
     Rows *contacts() { return &roster; }
