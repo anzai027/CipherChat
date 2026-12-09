@@ -59,7 +59,13 @@ QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const
     if (!step("code","DELETE FROM recovery WHERE account=? AND digest=? AND expires>?",
               {account,digest,QDateTime::currentSecsSinceEpoch()})) return fail("recovery_storage");
     if (query.numRowsAffected()!=1) return fail("invalid_recovery");
-    if (!step("identity","UPDATE accounts SET identity=?,device=?,generation=generation+1 WHERE id=? AND identity<>?",
+    if (!step("retired_check","SELECT 1 FROM retired_devices WHERE identity=?",{key}))
+        return fail("recovery_storage");
+    if (query.next()) return fail("invalid_recovery");
+    if (query.lastError().isValid()) return fail("recovery_storage");
+    if (!step("retire","INSERT INTO retired_devices(identity,account) SELECT identity,id FROM accounts "
+              "WHERE id=? AND identity<>?",{account,key},true) ||
+        !step("identity","UPDATE accounts SET identity=?,device=?,generation=generation+1 WHERE id=? AND identity<>?",
               {key,device,account,key},true) ||
         !step("old_bundles","DELETE FROM bundles WHERE account=? OR claimant=?",{account,account}) ||
         !step("device","INSERT INTO devices(account,device,identity) VALUES(?,?,?) "

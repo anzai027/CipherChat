@@ -48,7 +48,10 @@ Accounts::Accounts(const QString &path)
             password BLOB NOT NULL, name TEXT NOT NULL,
             avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '',
             generation INTEGER NOT NULL DEFAULT 1
-        ))sql") && createRelations() && createSessions();
+        ))sql") && query.exec("CREATE TABLE IF NOT EXISTS retired_devices("
+                              "identity BLOB PRIMARY KEY NOT NULL CHECK(length(identity)=33),"
+                              "account BLOB NOT NULL REFERENCES accounts(id))") &&
+          createRelations() && createSessions();
     if (active && !query.exec("SELECT generation FROM accounts LIMIT 0"))
         active = query.exec("ALTER TABLE accounts ADD COLUMN generation INTEGER NOT NULL DEFAULT 1");
 }
@@ -70,8 +73,9 @@ QString Accounts::enroll(const QUuid &id, int device, const QByteArray &key, con
     if (digest.isEmpty()) return "account_storage";
     QSqlQuery query(db);
     query.prepare("INSERT OR IGNORE INTO accounts(id,username,device,identity,password,name) "
-                  "SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM accounts)<4096");
-    for (const auto &value : QList<QVariant>{id.toRfc4122(), normalized, device, key, digest, name})
+                  "SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM accounts)<4096 "
+                  "AND NOT EXISTS(SELECT 1 FROM retired_devices WHERE identity=?)");
+    for (const auto &value : QList<QVariant>{id.toRfc4122(), normalized, device, key, digest, name, key})
         query.addBindValue(value);
     if (!query.exec()) return "account_storage";
     return query.numRowsAffected() == 1 ? QString{} : QStringLiteral("registration_unavailable");
