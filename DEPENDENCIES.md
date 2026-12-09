@@ -52,3 +52,6 @@
 
 - Qt 6.12.1 的 Qt SQL / QSQLITE 用于服务端公开目录。前端沿用 Qt Quick，TLS 沿用 Qt Network。设备状态使用 Windows SDK 的 Crypt32.lib 和当前用户范围 DPAPI，不依赖额外密钥服务。该取舍与本阶段的 Windows x64 平台有关，移植时需要替换 Vault 后端。
 - Signal 会话继续使用原已锁定的 Rust FFI 库。登录证明使用同一官方库的签名和验签，显示号码使用 Fingerprint::new。服务器公钥目录和会话状态不使用自写密码算法。
+## v0.5 账号和加密历史依赖
+
+正式 Windows x64 构建使用 libsodium 1.0.22 的官方 MSVC x64 Release v143 动态库。CMake 从 `CIPHERCHAT_SODIUM_ROOT` 查找头文件、导入库和运行时 DLL，默认使用 `build/libsodium-1.0.22/libsodium`。官方发布 ZIP 的 SHA-256 为 `3e03a726fac4bc09cb61d8f29d658ef7a5eca0811de59082130414f7ca2e4279`，本机下载后核对相符。许可证为 ISC。已实测 Argon2id 及 XChaCha20-Poly1305。现有 Windows DPAPI 负责保护历史随机密钥和 Signal 快照，SQLite 使用 Qt 自带的 QSQLITE。未引入 SQLCipher。[发布包](https://github.com/jedisct1/libsodium/releases/tag/1.0.22-RELEASE) · [实现与验证](docs/v0.5-design.md)

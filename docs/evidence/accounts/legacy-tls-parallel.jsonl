@@ -1,0 +1,1 @@
+{"clients": 100, "tcp": 100, "tls": 100, "login": 100, "sent": 10000, "ack": 10000, "received": 10000, "duplicates": 0, "disconnects": 0, "seconds": 0.939, "per_second": 10649.7, "mean_ms": 8.739, "cpu_percent": 5.72, "peak_mib": 36.73, "p50_ms": 8.517, "p95_ms": 11.205, "p99_ms": 14.262}
