@@ -1,4 +1,5 @@
 #include "spool.h"
+#include "timing.h"
 #include <QCryptographicHash>
 #include <QSqlQuery>
 #include <QVariant>
@@ -37,6 +38,7 @@ bool Spool::expire(qint64 now) {
 QString Spool::save(const QUuid &from,const QUuid &to,const QUuid &id,const QByteArray &cipher,qint64 now) {
     if (from.isNull() || to.isNull() || from==to || id.isNull() || cipher.size()<2 || cipher.size()>45000)
         return "invalid_envelope";
+    const timing::Scope measure(timing::Step::Spool);
     if (!active || !db.transaction()) return "spool_storage";
     auto finish=[this](QString error) {
         if (error.isEmpty() && db.commit()) return error;

@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "timing.h"
 #include <cstddef>
 #include <cstdint>
 #include <QJsonArray>
@@ -12,6 +13,20 @@ int cc_create(std::uint8_t role, Engine **engine);
 int cc_call(Engine *engine, std::uint32_t op, const std::uint8_t *input, std::size_t size, Buffer *out);
 void cc_destroy(Engine *engine);
 void cc_release(Buffer *out);
+std::uint64_t cc_timing(std::size_t index,std::uint64_t *nanos);
+}
+
+namespace {
+struct RustTotals {
+    ~RustTotals() {
+        for (std::size_t i=0; i<2; ++i) {
+            std::uint64_t nanos{};
+            const auto calls=cc_timing(i,&nanos);
+            if (calls) std::fprintf(stderr,"cipherchat-timing %s %llu %llu\n",i ? "signal_decrypt" : "signal_encrypt",
+                                    static_cast<unsigned long long>(calls),static_cast<unsigned long long>(nanos));
+        }
+    }
+};
 }
 
 void CryptoEngine::Deleter::operator()(Engine *value) const noexcept { cc_destroy(value); }
@@ -27,7 +42,12 @@ CryptoEngine::Result CryptoEngine::call(unsigned op, const QByteArray &input) {
     Buffer out{};
     auto guard = std::unique_ptr<Buffer, decltype(&cc_release)>(&out, cc_release);
     auto bytes = reinterpret_cast<const std::uint8_t *>(input.constData());
-    auto error = static_cast<Error>(cc_call(engine.get(), op, bytes, input.size(), &out));
+    if (timing::enabled()) { static RustTotals totals; }
+    const auto code=[&] {
+        const timing::Scope measure(timing::Step::Ffi);
+        return cc_call(engine.get(),op,bytes,input.size(),&out);
+    }();
+    const auto error=static_cast<Error>(code);
     if (error != Error::Ok || !out.size) return {error, {}};
     return {error, QByteArray(reinterpret_cast<const char *>(out.data), static_cast<qsizetype>(out.size))};
 }

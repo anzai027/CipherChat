@@ -1,4 +1,5 @@
 #include "device.h"
+#include "timing.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QCryptographicHash>
@@ -41,6 +42,7 @@ Device::Device(const QString &path) : vault(path) {
 }
 
 bool Device::persist() {
+    const timing::Scope measure(timing::Step::Persist);
     const auto snapshot = engine.save();
     if (!snapshot.ok()) return false;
     QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device}, {"registered",registered},
@@ -213,6 +215,7 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             return failed();
         }
         if (confirmation) {
+            const timing::Scope measure(timing::Step::Receipt);
             const auto original = QUuid::fromRfc4122(body.decoded);
             if (!receipt || original.isNull() ||
                 (delivery && queue.value(token(original)).toObject().value("to") != label(peer))) {
@@ -227,6 +230,7 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             return Result{Error::Ok, {}};
         }
         if (receipt) {
+            const timing::Scope measure(timing::Step::Receipt);
             candidate.reply=reply;
             candidate.id = QUuid::createUuid();
             const QJsonObject envelope{{"v",1},{"type","receipt"},{"id",token(candidate.id)},

@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 #include <QSqlQuery>
 #include <QtTest>
+#include <cstdio>
 #include <memory>
 
 namespace {
@@ -22,6 +23,59 @@ struct Host {
 class OfflineTest : public QObject {
     Q_OBJECT
 private slots:
+    void traffic() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto cert=folder.filePath("cert"), ca=cert+"/ca.pem";
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        Host host(folder,true);
+        QCOMPARE(host.server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        const auto port=host.server.port();
+        Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true);
+        QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online);
+        QSignalSpy inA(&alice,&Messenger::received), inB(&bob,&Messenger::received);
+        QSignalSpy doneA(&alice,&Messenger::delivered), doneB(&bob,&Messenger::delivered);
+        QSignalSpy readA(&alice,&Messenger::read), readB(&bob,&Messenger::read);
+        const QString password="traffic-test-password";
+        alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,true);
+        QTRY_COMPARE(a.size(),1);
+        QTRY_COMPARE(b.size(),1);
+        const auto x=alice.address(), y=bob.address();
+        alice.accountAction("contact",{{"to",y},{"action","request"}});
+        QTRY_COMPARE(host.accounts.relations(QUuid(y)).value("requests").toArray().size(),1);
+        bob.accountAction("contact",{{"to",x},{"action","accept"}});
+        QTRY_VERIFY(alice.accept(y));
+        QTRY_VERIFY(bob.accept(x));
+        alice.send(y,"warmup");
+        QTRY_COMPARE(doneA.size(),1);
+        QTRY_COMPARE(inB.size(),1);
+        bob.historySeen(x);
+        QTRY_COMPARE(readA.size(),1);
+        doneA.clear(); inB.clear(); readA.clear();
+        auto body=[](QString prefix,int i) { return prefix+QString("%1").arg(i,3,10,QChar('0'))+QString(1020,QChar('x')); };
+        QElapsedTimer timer; timer.start();
+        for (int wave=0; wave<3; ++wave) {
+            for (int i=wave*16;i<(wave+1)*16;++i) {
+                alice.send(y,body("a",i));
+                bob.send(x,body("b",i));
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(doneA.size(),(wave+1)*16,30000);
+            QTRY_COMPARE_WITH_TIMEOUT(doneB.size(),(wave+1)*16,30000);
+        }
+        QCOMPARE(inA.size(),48); QCOMPARE(inB.size(),48);
+        for (int i=0;i<48;++i) {
+            QCOMPARE(inA.at(i).at(1).toString(),body("b",i));
+            QCOMPARE(inB.at(i).at(1).toString(),body("a",i));
+        }
+        std::fprintf(stderr,"cipherchat-traffic messages=96 body_bytes=1024 elapsed_ms=%lld\n",
+                     static_cast<long long>(timer.elapsed()));
+        alice.historySeen(y); bob.historySeen(x);
+        QTRY_COMPARE_WITH_TIMEOUT(readA.size(),48,30000);
+        QTRY_COMPARE_WITH_TIMEOUT(readB.size(),48,30000);
+        QVERIFY(alice.pendingMessages().isEmpty() && bob.pendingMessages().isEmpty());
+    }
+
     void recovery() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());

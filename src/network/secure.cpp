@@ -1,10 +1,13 @@
 #include "secure.h"
 #include "accounts.h"
 #include "spool.h"
+#include "timing.h"
 #include "engine.h"
 
 namespace {
 bool write(ClientSession &s, QString type, QJsonObject fields = {}) {
+    std::optional<timing::Scope> measure;
+    if (type=="sealed") measure.emplace(timing::Step::Relay);
     if (Protocol::write(*s.socket, {type, fields})) return true;
     QMetaObject::invokeMethod(s.socket,&QSslSocket::abort,Qt::QueuedConnection);
     return false;

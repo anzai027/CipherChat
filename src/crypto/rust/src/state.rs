@@ -410,6 +410,7 @@ impl State {
                 if data.len() > LIMIT / 4 {
                     return Err(Error::Invalid);
                 }
+                let measure = crate::timing::Scope::new(0);
                 let message = message_encrypt(
                     data,
                     &remote,
@@ -420,6 +421,7 @@ impl State {
                     &mut rng,
                 )
                 .await?;
+                drop(measure);
                 let mut bytes = vec![message.message_type() as u8];
                 bytes.extend_from_slice(message.serialize());
                 bytes
@@ -443,7 +445,8 @@ impl State {
                     }
                     _ => return Err(Error::Invalid),
                 };
-                message_decrypt(
+                let measure = crate::timing::Scope::new(1);
+                let plain = message_decrypt(
                     &message,
                     &remote,
                     &local,
@@ -454,7 +457,9 @@ impl State {
                     &mut store.kyber_pre_key_store,
                     &mut rng,
                 )
-                .await?
+                .await?;
+                drop(measure);
+                plain
             }
             _ => return Err(Error::Invalid),
         };

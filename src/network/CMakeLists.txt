@@ -83,10 +83,12 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
         "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     qt_add_executable(offline_test ../../tests/offline.cpp)
     target_link_libraries(offline_test PRIVATE cipherchat_secure Qt6::Test)
-    add_test(NAME cipherchat.offline COMMAND offline_test)
-    set_tests_properties(cipherchat.offline PROPERTIES TIMEOUT 90
+    add_test(NAME cipherchat.offline COMMAND offline_test ledger restart recovery)
+    add_test(NAME cipherchat.profile_workload COMMAND offline_test traffic)
+    set_tests_properties(cipherchat.offline cipherchat.profile_workload PROPERTIES TIMEOUT 180
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    set_property(TEST cipherchat.profile_workload APPEND PROPERTY ENVIRONMENT "CIPHERCHAT_TIMING=1")
     qt_add_executable(auth_test ../../tests/auth.cpp)
     target_link_libraries(auth_test PRIVATE cipherchat_secure Qt6::Test)
     add_test(NAME cipherchat.auth COMMAND auth_test)

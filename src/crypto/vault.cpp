@@ -1,4 +1,5 @@
 #include "vault.h"
+#include "timing.h"
 #include <QFile>
 #include <QSaveFile>
 #include <windows.h>
@@ -50,8 +51,11 @@ Vault::Status Vault::save(const QByteArray &plain) const {
     if (plain.isEmpty() || plain.size() > limit) return Status::Invalid;
     auto input = borrow(plain);
     Buffer output;
-    if (!CryptProtectData(&input, L"CipherChat", nullptr, nullptr, nullptr,
-                          CRYPTPROTECT_UI_FORBIDDEN, &output.blob)) return Status::Io;
+    {
+        const timing::Scope measure(timing::Step::Protect);
+        if (!CryptProtectData(&input, L"CipherChat", nullptr, nullptr, nullptr,
+                              CRYPTPROTECT_UI_FORBIDDEN, &output.blob)) return Status::Io;
+    }
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly) ||

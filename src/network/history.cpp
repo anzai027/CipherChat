@@ -1,4 +1,5 @@
 #include "history.h"
+#include "timing.h"
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -94,6 +95,7 @@ bool History::put(const QString &peer,const QString &id,bool mine,const QString 
         text.isEmpty() || text.toUtf8().size()>8192) return false;
     const auto body=QJsonDocument(QJsonObject{{"body",text},{"reply",reply}}).toJson(QJsonDocument::Compact);
     const auto cipher=encrypt(body,aad(peer,id,mine));
+    const timing::Scope measure(timing::Step::History);
     QSqlQuery query(db);
     query.prepare("INSERT INTO history(peer,message,mine,time,seen,cipher) VALUES(?,?,?,?,?,?) "
                   "ON CONFLICT(peer,message,mine) DO NOTHING");
