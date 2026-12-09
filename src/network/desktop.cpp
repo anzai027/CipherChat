@@ -2,6 +2,7 @@
 #include <QDateTime>
 
 void Rows::replace(const QList<QVariantMap> &items) {
+    if (rows == items) return;
     beginResetModel();
     rows = items;
     endResetModel();
