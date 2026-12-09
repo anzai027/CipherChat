@@ -3,20 +3,29 @@
 #include "network.h"
 
 class Accounts;
+class Spool;
 
 class SecureRouter final : public MessageRouter {
 public:
-    explicit SecureRouter(const QString &path, Accounts *accounts = nullptr) : directory(path), accounts(accounts) {}
+    explicit SecureRouter(const QString &path, Accounts *accounts = nullptr, Spool *spool = nullptr)
+        : directory(path), accounts(accounts), spool(spool) {}
     bool ready() const { return directory.ready(); }
     void route(ClientSession &session, const Message &message) override;
     void remove(ClientSession &session) override;
     static QByteArray digest(const QJsonObject &profile, const QByteArray &nonce, const QSslCertificate &cert);
 private:
-    struct Entry { QJsonObject profile; QByteArray challenge; bool online = false; bool listed = false; };
+    struct Entry {
+        QJsonObject profile;
+        QByteArray challenge;
+        QSet<QPair<QUuid,QUuid>> offered;
+        bool online = false, listed = false;
+    };
     void publish();
+    void dispatch(ClientSession &s);
     bool admit(const QString &user);
     Directory directory;
     Accounts *accounts;
+    Spool *spool;
     QList<QDeadlineTimer> attempts;
     QMap<QString,QList<QDeadlineTimer>> failures;
     QMap<ClientSession *,Entry> entries;

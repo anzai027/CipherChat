@@ -49,7 +49,9 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             for (auto &row : history) if (row.value("id")==id) {
                 if (ok) used.insert(row.value("account").toString());
                 if (row.value("delivered").toBool()) break;
-                row["status"]=ok ? QStringLiteral("服务器已确认转发 · 等待对方解密") : QStringLiteral("发送失败 · ")+why;
+                if (ok) row["status"]=why=="queued" ? QStringLiteral("服务器已保存 · 待送达") :
+                    why=="stored" ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("服务器已确认转发 · 等待对方解密");
+                else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
                 row["pending"]=true; row["retry"]=true;
                 row["draft"]=!ok && (why=="claim_failed" || why=="session_failed" || why=="no_prekey" ||
                                       why=="session_timeout" || why=="trust_or_connection_required");
@@ -154,7 +156,7 @@ bool Panel::send(QString body) {
     if (std::count_if(history.cbegin(),history.cend(),[](const auto &row){return row.value("pending").toBool();})>=128) {
         notice="待处理的发送已达上限"; emit changed(); return false;
     }
-    if (state!="online" || !online.contains(peer) || (trust!="unverified" && trust!="verified") ||
+    if (state!="online" || !(accountMode ? details.contains(peer) : online.contains(peer)) || (trust!="unverified" && trust!="verified") ||
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
     append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"status","等待确认"},{"pending",true}});

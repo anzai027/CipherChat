@@ -30,6 +30,7 @@ signals:
     void notice(QString reason);
     void stopped(QString reason);
     void received(QString from, QString text);
+    void receivedMessage(QString from, QString id, QString text);
     void result(QString id, bool accepted, QString reason);
     void delivered(QString id);
     void updated();
@@ -53,5 +54,8 @@ private:
     QMap<QString,QDeadlineTimer> pending;
     QMap<QString,QString> requests;
     QMap<QString,QList<Message>> held;
+    QMap<QString, QPair<QString,QString>> receipts;
+    QSet<QString> resumed;
+    bool reliable = false;
     int phase = 0;
 };

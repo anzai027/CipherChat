@@ -1,5 +1,6 @@
 #include "secure.h"
 #include "accounts.h"
+#include "spool.h"
 #include "engine.h"
 
 namespace {
@@ -15,6 +16,7 @@ QUuid uuid(const QJsonValue &value) {
 QByteArray decode(const QJsonValue &v) {
     return QByteArray::fromBase64(v.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
 }
+QString token(const QUuid &id) { return id.toString(QUuid::WithoutBraces); }
 }
 
 QByteArray SecureRouter::digest(const QJsonObject &profile, const QByteArray &nonce, const QSslCertificate &cert) {
@@ -51,6 +53,21 @@ void SecureRouter::remove(ClientSession &s) {
     if (entry.online) {
         devices.remove(entry.profile.value("account").toString());
         publish();
+    }
+}
+
+void SecureRouter::dispatch(ClientSession &s) {
+    if (!spool || !accounts) return;
+    auto &entry=entries[&s];
+    const QUuid owner(entry.profile.value("account").toString());
+    if (owner.isNull() || entry.offered.size()>=8) return;
+    for (const auto &row : spool->fetch(owner,QDateTime::currentSecsSinceEpoch())) {
+        if (entry.offered.size()>=8) return;
+        const QPair pair(row.from,row.id);
+        if (entry.offered.contains(pair) || !accounts->friends(owner,row.from)) continue;
+        if (!write(s,"sealed",{{"from",token(row.from)},{"id",token(row.id)},
+                               {"cipher",QString::fromLatin1(row.cipher.toBase64())}})) return;
+        entry.offered.insert(pair);
     }
 }
 
@@ -121,10 +138,22 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         entry.listed = stock > 0;
         QJsonObject welcome{{"stock",stock}};
         if (accounts) welcome.insert("profile",entry.profile);
-        if (write(s,"welcome",welcome) && (entry.listed || accounts)) publish();
+        if (spool) welcome.insert("reliable",true);
+        if (write(s,"welcome",welcome)) {
+            if (entry.listed || accounts) publish();
+            dispatch(s);
+        }
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
+    if (spool && msg.type=="consume" && f.size()==2) {
+        const auto from=uuid(f.value("from")), serial=uuid(f.value("id"));
+        if (!entry.offered.contains({from,serial})) return error("invalid_consume");
+        if (!spool->consume(owner,from,serial)) return error("spool_storage");
+        entry.offered.remove({from,serial});
+        dispatch(s);
+        return;
+    }
     if (accounts && msg.type == "search" && f.size() == 1) {
         write(s,"search_result",{{"match",accounts->search(owner,f.value("username").toString())}});
         return;
@@ -165,7 +194,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     if (to.isNull() || serial.isNull() || to == owner) return error("invalid_envelope");
     if (accounts && !accounts->friends(owner,to)) return error("contact_required");
     const auto target = devices.value(to.toString(QUuid::WithoutBraces));
-    if (!target) return error("offline");
+    if (!target && !spool) return error("offline");
     if (msg.type == "claim" && f.size() == 2) {
         auto bytes = directory.claim(to,owner,serial);
         if (bytes.isEmpty()) return error("no_prekey");
@@ -175,6 +204,13 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     const auto bytes = decode(f.value("cipher"));
     if (msg.type != "sealed" || f.size() != 3 || bytes.size() < 2 || bytes.size() > 45000 ||
         (bytes.front() != 2 && bytes.front() != 3)) return error("invalid_envelope");
+    if (spool) {
+        const auto issue=spool->save(owner,to,serial,bytes,QDateTime::currentSecsSinceEpoch());
+        if (!issue.isEmpty()) return error(issue);
+        write(s,"ack",{{"id",id},{"state",target ? "stored" : "queued"}});
+        if (target) dispatch(*target);
+        return;
+    }
     if (!write(*target,"sealed",{{"from",entry.profile.value("account")},{"id",id},{"cipher",f.value("cipher")}}))
         return error("unavailable");
     write(s,"ack",{{"id",id}});

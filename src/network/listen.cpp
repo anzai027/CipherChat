@@ -3,6 +3,7 @@
 #ifndef CIPHERCHAT_LEGACY_TEST
 #include "secure.h"
 #include "accounts.h"
+#include "spool.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -21,7 +22,12 @@ int main(int argc, char **argv) {
 #else
     Accounts accounts(QDir(root).filePath("accounts.sqlite"));
     if (!accounts.ready()) { fputs("Cannot open account storage\n",stderr); return 1; }
-    SecureRouter router(QDir(root).filePath("directory.sqlite"),&accounts);
+    Spool spool(QDir(root).filePath("spool.sqlite"));
+    if (!spool.ready()) { fputs("Cannot open sealed message queue\n",stderr); return 1; }
+    QTimer expiry;
+    QObject::connect(&expiry,&QTimer::timeout,&app,[&spool]{spool.expire(QDateTime::currentSecsSinceEpoch());});
+    expiry.start(60000);
+    SecureRouter router(QDir(root).filePath("directory.sqlite"),&accounts,&spool);
 #endif
     if (!router.ready()) { fputs("Cannot open device directory\n",stderr); return 1; }
     ChatServer server(&router);

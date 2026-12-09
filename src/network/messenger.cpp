@@ -28,7 +28,7 @@ Messenger::Messenger(const QString &path) : device(path) {
     connect(&timer,&QTimer::timeout,this,[this] {
         if (phase != 4) return stop("connection_timeout");
         for (const auto &id : pending.keys()) if (pending.value(id).hasExpired()) {
-            pending.remove(id); emit result(id,false,"ack_timeout");
+            pending.remove(id); emit result(id,false,reliable ? "delivery_unknown" : "ack_timeout");
         }
         for (const auto &id : drafts.keys()) if (drafts.value(id).deadline.hasExpired()) {
             const auto draft = drafts.take(id);
@@ -79,10 +79,11 @@ void Messenger::stop(const QString &reason) {
     phase = 0;
     timer.stop();
     socket.abort();
-    for (const auto &id : pending.keys()) emit result(id,false,reason);
+    for (const auto &id : pending.keys()) emit result(id,false,reliable ? "delivery_unknown" : reason);
     for (const auto &id : drafts.keys()) emit result(id,false,reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
+    receipts.clear(); resumed.clear(); reliable=false;
     emit stopped(reason);
 }
 CryptoEngine::Endpoint Messenger::endpoint(const QString &account) const {
@@ -145,6 +146,7 @@ void Messenger::frame(const Message &message) {
         const int available = f.value("stock").toInt(-1);
         if (available < 0) return stop("invalid_inventory");
         phase = 4;
+        reliable=f.value("reliable").toBool();
         if (f.value("profile").isObject()) emit signedIn(f.value("profile").toObject());
         timer.start(200);
         for (int i = available; i < 2; ++i) stock();
@@ -174,11 +176,23 @@ void Messenger::frame(const Message &message) {
             contacts.append(row);
         }
         people = next;
-        emit roster(contacts); emit updated(); return;
+        emit roster(contacts); emit updated();
+        if (reliable) {
+            const auto queue=device.pending();
+            for (auto it=queue.constBegin(); it!=queue.constEnd(); ++it) {
+                const auto peer=it.value().toObject().value("to").toString().section('/',0,0);
+                if (!resumed.contains(it.key()) && retry(peer,it.key())) resumed.insert(it.key());
+            }
+        }
+        return;
     }
     if (message.type == "ack") {
+        if (receipts.contains(id)) {
+            const auto receipt=receipts.take(id);
+            if (!write("consume",{{"from",receipt.first},{"id",receipt.second}})) emit notice("receipt_pending");
+        }
         if (pending.remove(id)) {
-            emit result(id,true,{});
+            emit result(id,true,f.value("state").toString());
         }
         return;
     }
@@ -201,18 +215,24 @@ void Messenger::frame(const Message &message) {
             emit notice("identity_conflict"); return;
         }
         if (device.check(endpoint(from),unpack(people.value(from).value("key"))) != "known") {
-            if (held[from].size() >= 4 || held.size() > 32) return stop("unaccepted_message_limit");
+            if (held[from].size() >= (reliable ? 8 : 4) || held.size() > 32) return stop("unaccepted_message_limit");
             held[from].append(message); emit notice("first_contact"); return;
         }
         const auto cipher = unpack(f.value("cipher"));
         Device::Receipt receipt;
         auto result = device.open(endpoint(from),QUuid(id),cipher,&receipt);
-        if (!receipt.cipher.isEmpty() && !write("sealed",{{"to",from},{"id",token(receipt.id)},{"cipher",pack(receipt.cipher)}}))
-            emit notice("receipt_pending");
+        if (!receipt.cipher.isEmpty()) {
+            if (write("sealed",{{"to",from},{"id",token(receipt.id)},{"cipher",pack(receipt.cipher)}})) {
+                if (reliable) receipts.insert(token(receipt.id),{from,id});
+            } else emit notice("receipt_pending");
+        } else if (reliable && (receipt.delivered || result.error == CryptoEngine::Error::Duplicate)) {
+            if (!write("consume",{{"from",from},{"id",id}})) emit notice("receipt_pending");
+        }
         if (receipt.delivered) { emit delivered(token(receipt.original)); return; }
         if (result.error == CryptoEngine::Error::Duplicate && !receipt.cipher.isEmpty()) return;
         if (!result.ok()) { emit notice(result.error == CryptoEngine::Error::Duplicate ? "duplicate" : "decrypt_failed"); return; }
         emit received(from,QString::fromUtf8(result.data));
+        emit receivedMessage(from,id,QString::fromUtf8(result.data));
         if (!cipher.isEmpty() && cipher.front() == 3) {
             if (!replenished.contains(from) && replenished.size() < 512) { replenished.insert(from); stock(); }
         }
