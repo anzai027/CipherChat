@@ -12,6 +12,7 @@ public:
     void loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
                       QString password, bool create);
     void changePassword(QString previous, QString password);
+    void accountAction(QString type, QJsonObject fields);
     void logout();
     QString send(const QString &account, const QString &text, QString id = {});
     bool accept(const QString &account);
@@ -24,6 +25,7 @@ public:
 signals:
     void online();
     void signedIn(QJsonObject profile);
+    void accountEvent(QString type, QJsonObject fields);
     void roster(QJsonArray people);
     void notice(QString reason);
     void stopped(QString reason);

@@ -68,6 +68,9 @@ void Messenger::changePassword(QString previous, QString password) {
     if (phase != 4 || !write("password",{{"previous",previous},{"password",password}}))
         emit notice("account_unavailable");
 }
+void Messenger::accountAction(QString type,QJsonObject fields) {
+    if (phase!=4 || !write(type,fields)) emit notice("account_unavailable");
+}
 QString Messenger::address() const { return token(device.address().account); }
 bool Messenger::write(QString type,QJsonObject fields) { return Protocol::write(socket,{type,fields}); }
 void Messenger::logout() { stop("closed"); }
@@ -149,6 +152,8 @@ void Messenger::frame(const Message &message) {
     }
     if (phase != 4) return stop("invalid_response");
     if (message.type == "account_result") { emit notice(f.value("code").toString()); return; }
+    if (message.type == "profile_result") { emit signedIn(f.value("profile").toObject()); return; }
+    if (message.type == "social" || message.type == "search_result") { emit accountEvent(message.type,f); return; }
     if (message.type == "published") return;
     if (message.type == "roster") {
         const auto list = f.value("devices").toArray();

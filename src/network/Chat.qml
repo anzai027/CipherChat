@@ -36,14 +36,49 @@ ApplicationWindow {
     }
     component Avatar: Rectangle {
         property string name
+        property string glyph
         width: 38; height: 38; radius: 13; color: t.wash
-        Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.name.slice(0,1).toUpperCase() }
+        Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.glyph || parent.name.slice(0,1).toUpperCase() }
     }
     Connections { target: chat
         function onEndpoint(address, number, certificate, nickname) {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
         function onChanged() { if (chat.state === "offline") body.clear(); if (chat.state === "online" && win.page === "login") win.page = "chat" } }
+    Dialog {
+        id:details; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
+        title:"联系人资料"
+        property var person: ({})
+        onAboutToShow: person=chat.contact
+        background:Rectangle { color:t.panel; radius:12; border.color:t.line }
+        ColumnLayout {
+            width:parent.width
+            Avatar { name:details.person.name || ""; glyph:details.person.avatar || "" }
+            Heading { text:details.person.name || "" }
+            Caption { text:details.person.username ? "@"+details.person.username : "" }
+            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:details.person.bio || "" }
+            Caption { text:chat.trust==="verified" ? "身份已核验" : chat.trust==="changed" ? "密钥已变化" : "身份未核验" }
+            RowLayout {
+                Action { text:"移除好友"; onClicked:{ chat.relate(details.person.account,"remove"); details.close() } }
+                Action { text:"加入黑名单"; onClicked:{ chat.relate(details.person.account,"block"); details.close() } }
+                Action { text:"关闭"; onClicked:details.close() }
+            }
+        }
+    }
+    Dialog {
+        id:profileDialog; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
+        title:"个人资料"
+        onAboutToShow:{ display.text=chat.profile.name || ""; glyph.text=chat.profile.avatar || ""; bio.text=chat.profile.bio || "" }
+        background:Rectangle { color:t.panel; radius:12; border.color:t.line }
+        ColumnLayout {
+            width:parent.width
+            Caption { text:chat.accounts && chat.profile.username ? "@"+chat.profile.username : "" }
+            Field { id:display; Layout.fillWidth:true; placeholderText:"显示昵称"; maximumLength:24 }
+            Field { id:glyph; Layout.fillWidth:true; placeholderText:"头像符号，例如 🌿"; maximumLength:6 }
+            Field { id:bio; Layout.fillWidth:true; placeholderText:"个人简介"; maximumLength:192 }
+            Action { text:"保存"; onClicked:{ chat.edit(display.text,glyph.text,bio.text); profileDialog.close() } }
+        }
+    }
     Dialog {
         id: passwordDialog; modal:true; anchors.centerIn:parent; width:Math.min(420,win.width-48)
         title:"修改密码"
@@ -81,7 +116,8 @@ ApplicationWindow {
                 anchors.fill: parent; anchors.margins: 8; spacing: 10
                 Label { Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 12; Layout.bottomMargin: 28; text:"Cc"; font.pixelSize: 28; font.bold:true; color:"#bdedcc" }
                 Repeater {
-                    model: [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
+                    model: chat.accounts ? [{key:"chat", label:"会话"}, {key:"contacts", label:"好友"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}] :
+                                           [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
                     delegate: Button {
                         required property var modelData
                         Layout.fillWidth:true; implicitHeight:44
@@ -108,7 +144,7 @@ ApplicationWindow {
                         width:ListView.view.width; height:60
                         background: Rectangle { color:chat.peer === (entry.account || entry.name) ? t.wash : "transparent"; radius:10 }
                         contentItem: RowLayout {
-                            Avatar { name:entry.name }
+                            Avatar { name:entry.name; glyph:entry.avatar || "" }
                             ColumnLayout {
                                 spacing:2
                                 Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
@@ -125,7 +161,7 @@ ApplicationWindow {
         }
         StackLayout {
             Layout.fillHeight:true; Layout.fillWidth:true
-            currentIndex: win.page === "settings" ? 2 : win.page === "servers" || chat.state !== "online" ? 0 : 1
+            currentIndex: win.page === "settings" ? 2 : win.page === "servers" || chat.state !== "online" ? 0 : win.page==="contacts" ? 3 : 1
             Item {
                 ScrollView {
                     anchors.fill:parent; contentWidth:availableWidth; clip:true
@@ -185,6 +221,8 @@ ApplicationWindow {
                         Heading { text:(chat.secure ? chat.title : chat.peer) || "聊天" }
                         Caption { text:"TLS 1.3 · 服务器证书已验证" }
                     }
+                    Action { anchors.right:parent.right; anchors.rightMargin:24; anchors.verticalCenter:parent.verticalCenter
+                        visible:chat.accounts && !!chat.contact.account; text:"联系人资料"; onClicked:details.open() }
                 }
                 ColumnLayout {
                     visible:chat.secure && !!chat.peer
@@ -241,8 +279,54 @@ ApplicationWindow {
             Item {
                 ColumnLayout { anchors.left:parent.left; anchors.top:parent.top; anchors.margins:32; spacing:16
                     Heading { text:"设置" }
+                    Action { visible:chat.accounts && chat.state==="online"; text:"个人资料"; onClicked:profileDialog.open() }
+                    Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
                     Switch { text:"深色主题"; checked:prefs.night; onToggled:prefs.night=checked }
                     Caption { text:chat.secure ? "TLS 1.3 验证服务器。Signal 会话保护消息正文。服务器仍能看到通信双方。" : "当前为 TLS 基准测试客户端。" }
+                }
+            }
+            ScrollView {
+                contentWidth:availableWidth; clip:true
+                ColumnLayout {
+                    x:24; y:24; width:Math.min(560,parent.width-48); spacing:12
+                    Heading { text:"好友管理" }
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Field { id:query; Layout.fillWidth:true; placeholderText:"输入完整用户名"; onAccepted:chat.search(text) }
+                        Action { text:"查找"; onClicked:chat.search(query.text) }
+                    }
+                    RowLayout {
+                        visible:chat.accounts && !!chat.match.account; Layout.fillWidth:true
+                        Avatar { name:chat.accounts ? chat.match.name || "" : ""; glyph:chat.accounts ? chat.match.avatar || "" : "" }
+                        Caption { Layout.fillWidth:true; text:chat.accounts && chat.match.account ? chat.match.name+"  @"+chat.match.username : "" }
+                        Action { text:"发送申请"; onClicked:chat.relate(chat.match.account,"request") }
+                    }
+                    Caption {
+                        text:chat.notice==="contact_updated" ? "好友关系已更新。" :
+                             chat.notice==="contact_unavailable" ? "该操作不可用，请检查申请或黑名单。" : chat.notice
+                        Layout.fillWidth:true; wrapMode:Text.Wrap
+                    }
+                    Heading { text:"好友申请" }
+                    Repeater {
+                        model:chat.accounts ? chat.requests : []
+                        delegate:RowLayout {
+                            required property var modelData
+                            Layout.fillWidth:true
+                            Caption { Layout.fillWidth:true; text:modelData.name+"  @"+modelData.username+(modelData.incoming ? "" : " · 等待同意") }
+                            Action { visible:modelData.incoming; text:"接受"; onClicked:chat.relate(modelData.account,"accept") }
+                            Action { visible:modelData.incoming; text:"拒绝"; onClicked:chat.relate(modelData.account,"reject") }
+                        }
+                    }
+                    Heading { text:"黑名单" }
+                    Repeater {
+                        model:chat.accounts ? chat.blocks : []
+                        delegate:RowLayout {
+                            required property var modelData
+                            Layout.fillWidth:true
+                            Caption { Layout.fillWidth:true; text:modelData.name+"  @"+modelData.username }
+                            Action { text:"解除"; onClicked:chat.relate(modelData.account,"unblock") }
+                        }
+                    }
                 }
             }
         }

@@ -9,17 +9,25 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         wire->setParent(worker);
         connect(wire,&Messenger::online,this,[this]{state="online"; emit changed();});
         connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
-            nick=profile.value("name").toString(); emit changed();
+            this->profile=profile.toVariantMap(); nick=profile.value("name").toString(); emit changed();
+        });
+        connect(wire,&Messenger::accountEvent,this,[this](const QString &type,const QJsonObject &fields){
+            if (type=="search_result") match=fields.value("match").toObject().toVariantMap();
+            else { requests=fields.value("requests").toArray().toVariantList(); blocks=fields.value("blocks").toArray().toVariantList(); }
+            emit changed();
         });
         connect(wire,&Messenger::stopped,this,[this](QString why){
-            state="offline"; notice=why=="closed"?QString{}:why; online.clear(); used.clear(); encrypted=false; refresh();
+            state="offline"; notice=why=="closed"?QString{}:why; online.clear(); details.clear();
+            match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
         connect(wire,&Messenger::roster,this,[this](QJsonArray list){
-            online.clear();
+            online.clear(); details.clear();
             for (const auto &v : list) {
                 auto f=v.toObject(); auto id=f.value("account").toString();
-                names.insert(id,f.value("name").toString()); online.insert(id);
+                names.insert(id,f.value("name").toString());
+                details.insert(id,f.toVariantMap());
+                if (f.value("online").toBool(true)) online.insert(id);
             }
             refresh(); inspect();
         });
@@ -86,6 +94,16 @@ void Panel::changePassword(QString previous,QString password) {
     if (accountMode && state=="online")
         QMetaObject::invokeMethod(worker,[this,previous,password]{wire->changePassword(previous,password);});
 }
+void Panel::accountAction(QString type,QJsonObject fields) {
+    if (accountMode && state=="online")
+        QMetaObject::invokeMethod(worker,[this,type,fields]{wire->accountAction(type,fields);});
+}
+void Panel::search(QString user) {
+    match.clear(); emit changed();
+    accountAction("search",{{"username",user.trimmed()}});
+}
+void Panel::relate(QString account,QString action) { accountAction("contact",{{"to",account},{"action",action}}); }
+void Panel::edit(QString name,QString avatar,QString bio) { accountAction("profile",{{"name",name.trimmed()},{"avatar",avatar},{"bio",bio}}); }
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {
     peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); refresh(); inspect();
@@ -143,7 +161,7 @@ bool Panel::send(QString body) {
     QMetaObject::invokeMethod(worker,[this,account=peer,id,body]{wire->send(account,body,id);}); return true;
 }
 void Panel::refresh() {
-    QSet<QString> retained=online;
+    QSet<QString> retained(details.keyBegin(),details.keyEnd());
     QList<QVariantMap> visible, people;
     for (const auto &row : std::as_const(history)) {
         const auto account=row.value("account").toString(); retained.insert(account);
@@ -152,7 +170,8 @@ void Panel::refresh() {
     for (auto it=names.begin(); it!=names.end();) {
         if (!retained.contains(it.key())) { unread.remove(it.key()); it=names.erase(it); } else ++it;
     }
-    for (const auto &id : retained) people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},{"unread",unread.value(id)}});
+    for (const auto &id : retained) people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},
+                                                  {"avatar",details.value(id).value("avatar")},{"unread",unread.value(id)}});
     std::sort(people.begin(),people.end(),[](const auto &a,const auto &b){return a.value("name").toString()<b.value("name").toString();});
     roster.replace(people); feed.replace(visible); emit changed();
 }

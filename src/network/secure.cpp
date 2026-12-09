@@ -5,7 +5,7 @@
 namespace {
 bool write(ClientSession &s, QString type, QJsonObject fields = {}) {
     if (Protocol::write(*s.socket, {type, fields})) return true;
-    s.socket->abort();
+    QMetaObject::invokeMethod(s.socket,&QSslSocket::abort,Qt::QueuedConnection);
     return false;
 }
 QUuid uuid(const QJsonValue &value) {
@@ -24,6 +24,24 @@ QByteArray SecureRouter::digest(const QJsonObject &profile, const QByteArray &no
 }
 
 void SecureRouter::publish() {
+    if (accounts) {
+        for (auto *s : devices.values()) {
+            const auto owner=QUuid(entries.value(s).profile.value("account").toString());
+            const auto list=accounts->relations(owner);
+            QJsonArray roster;
+            for (const auto &value : list.value("friends").toArray()) {
+                const auto id=value.toObject().value("account").toString();
+                auto row=accounts->profile(QUuid(id));
+                if (row.isEmpty()) continue;
+                auto *online=devices.value(id);
+                row.insert("online",online && entries.value(online).listed);
+                roster.append(row);
+            }
+            if (write(*s,"roster",{{"devices",roster}}))
+                write(*s,"social",{{"requests",list.value("requests")},{"blocks",list.value("blocks")}});
+        }
+        return;
+    }
     QJsonArray roster;
     for (const auto &e : std::as_const(entries)) if (e.listed) roster.append(e.profile);
     for (auto *s : devices.values()) write(*s,"roster",{{"devices",roster}});
@@ -103,10 +121,28 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         entry.listed = stock > 0;
         QJsonObject welcome{{"stock",stock}};
         if (accounts) welcome.insert("profile",entry.profile);
-        if (write(s,"welcome",welcome) && entry.listed) publish();
+        if (write(s,"welcome",welcome) && (entry.listed || accounts)) publish();
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
+    if (accounts && msg.type == "search" && f.size() == 1) {
+        write(s,"search_result",{{"match",accounts->search(owner,f.value("username").toString())}});
+        return;
+    }
+    if (accounts && msg.type == "contact" && f.size() == 2) {
+        const auto issue=accounts->relate(owner,uuid(f.value("to")),f.value("action").toString());
+        if (!issue.isEmpty()) return error(issue);
+        if (write(s,"account_result",{{"code","contact_updated"}})) publish();
+        return;
+    }
+    if (accounts && msg.type == "profile" && f.size() == 3) {
+        const auto issue=accounts->update(owner,f.value("name").toString(),f.value("avatar").toString(),f.value("bio").toString());
+        if (!issue.isEmpty()) return error(issue);
+        entry.profile=accounts->profile(owner);
+        s.name=entry.profile.value("name").toString();
+        if (write(s,"profile_result",{{"profile",entry.profile}})) publish();
+        return;
+    }
     if (accounts && msg.type == "password" && f.size() == 2) {
         const auto user = entry.profile.value("username").toString();
         if (!admit(user)) return error("login_rate_limited");
@@ -127,6 +163,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     }
     const auto to = uuid(f.value("to")), serial = uuid(f.value("id"));
     if (to.isNull() || serial.isNull() || to == owner) return error("invalid_envelope");
+    if (accounts && !accounts->friends(owner,to)) return error("contact_required");
     const auto target = devices.value(to.toString(QUuid::WithoutBraces));
     if (!target) return error("offline");
     if (msg.type == "claim" && f.size() == 2) {

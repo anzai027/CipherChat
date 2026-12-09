@@ -5,6 +5,11 @@
 class Panel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
+    Q_PROPERTY(QVariantMap profile MEMBER profile NOTIFY changed)
+    Q_PROPERTY(QVariantMap match MEMBER match NOTIFY changed)
+    Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
+    Q_PROPERTY(QVariantList requests MEMBER requests NOTIFY changed)
+    Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
     Q_PROPERTY(bool secure READ secure CONSTANT)
     Q_PROPERTY(bool reading MEMBER reading NOTIFY changed)
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
@@ -25,10 +30,14 @@ public:
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return names.value(peer,peer); }
+    QVariantMap contact() const { return details.value(peer); }
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
     Q_INVOKABLE void changePassword(QString previous,QString password);
+    Q_INVOKABLE void search(QString user);
+    Q_INVOKABLE void relate(QString account,QString action);
+    Q_INVOKABLE void edit(QString name,QString avatar,QString bio);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE bool send(QString body);
@@ -42,6 +51,7 @@ private:
     void refresh();
     void inspect();
     void append(QString account,QVariantMap row);
+    void accountAction(QString type,QJsonObject fields);
     bool room();
     QThread thread;
     QObject *worker;
@@ -49,8 +59,11 @@ private:
     Rows roster,feed;
     QList<QVariantMap> history;
     QMap<QString,QString> names;
+    QMap<QString,QVariantMap> details;
     QSet<QString> online, used;
     QMap<QString,int> unread;
+    QVariantMap profile, match;
+    QVariantList requests, blocks;
     QString nick, peer, notice, number, trust = "new", state = "offline";
     bool reading = false, encrypted = false, accountMode;
 };

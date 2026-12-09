@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QSqlDatabase>
 #include <QUuid>
 
@@ -17,8 +18,14 @@ public:
                   const QString &user, const QByteArray &password);
     QString change(const QUuid &id, const QByteArray &previous, const QByteArray &password);
     QJsonObject profile(const QUuid &id);
+    QString update(const QUuid &id, const QString &name, const QString &avatar, const QString &bio);
+    QJsonObject search(const QUuid &owner, const QString &user);
+    QJsonObject relations(const QUuid &owner);
+    QString relate(const QUuid &owner, const QUuid &peer, const QString &action);
+    bool friends(const QUuid &owner, const QUuid &peer);
 
 private:
+    bool createRelations();
     QSqlDatabase db;
     QByteArray dummy;
     bool active = false;

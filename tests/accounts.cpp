@@ -6,6 +6,46 @@
 class AccountsTest : public QObject {
     Q_OBJECT
 private slots:
+    void contacts() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath("accounts.sqlite");
+        const auto alice=QUuid::createUuid(), bob=QUuid::createUuid(), carol=QUuid::createUuid();
+        {
+            Accounts accounts(path);
+            QVERIFY(accounts.ready());
+            QCOMPARE(accounts.enroll(alice,1,QByteArray(33,'a'),"alice","Alice","alice-test-password"),QString());
+            QCOMPARE(accounts.enroll(bob,2,QByteArray(33,'b'),"bob","Bob","bob-test-password"),QString());
+            QCOMPARE(accounts.enroll(carol,3,QByteArray(33,'c'),"carol","Carol","carol-test-password"),QString());
+            QCOMPARE(accounts.update(bob,"Bob","🌿","本机测试"),QString());
+            const auto found=accounts.search(alice,"BOB");
+            QCOMPARE(found.value("account").toString(),bob.toString(QUuid::WithoutBraces));
+            QCOMPARE(found.value("bio").toString(),"本机测试");
+            QVERIFY(!found.contains("key"));
+            QCOMPARE(accounts.relate(alice,bob,"request"),QString());
+            QCOMPARE(accounts.relate(alice,bob,"accept"),"contact_unavailable");
+            QCOMPARE(accounts.relate(carol,bob,"accept"),"contact_unavailable");
+            QCOMPARE(accounts.relate(bob,alice,"reject"),QString());
+            QVERIFY(accounts.relations(alice).value("requests").toArray().isEmpty());
+            QCOMPARE(accounts.relate(alice,bob,"request"),QString());
+            QVERIFY(accounts.relations(bob).value("requests").toArray().first().toObject().value("incoming").toBool());
+            QCOMPARE(accounts.relate(bob,alice,"accept"),QString());
+            QVERIFY(accounts.friends(alice,bob));
+        }
+        Accounts restored(path);
+        QVERIFY(restored.friends(bob,alice));
+        QCOMPARE(restored.relate(bob,alice,"remove"),QString());
+        QVERIFY(!restored.friends(bob,alice));
+        QCOMPARE(restored.relate(alice,bob,"request"),QString());
+        QCOMPARE(restored.relate(bob,alice,"accept"),QString());
+        QCOMPARE(restored.relate(bob,alice,"block"),QString());
+        QVERIFY(!restored.friends(bob,alice));
+        QVERIFY(restored.search(alice,"bob").isEmpty());
+        QCOMPARE(restored.relate(alice,bob,"request"),"contact_unavailable");
+        QCOMPARE(restored.relate(alice,bob,"unblock"),"contact_unavailable");
+        QCOMPARE(restored.relate(bob,alice,"unblock"),QString());
+        QVERIFY(!restored.search(alice,"bob").isEmpty());
+    }
     void lifecycle() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());

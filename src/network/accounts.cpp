@@ -45,7 +45,7 @@ Accounts::Accounts(const QString &path)
             identity BLOB NOT NULL UNIQUE CHECK(length(identity)=33),
             password BLOB NOT NULL, name TEXT NOT NULL,
             avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT ''
-        ))sql");
+        ))sql") && createRelations();
 }
 
 Accounts::~Accounts() {
@@ -115,4 +115,19 @@ QJsonObject Accounts::profile(const QUuid &id) {
             {"name",query.value(1).toString()},{"avatar",query.value(2).toString()},
             {"bio",query.value(3).toString()},{"device",query.value(4).toInt()},
             {"key",QString::fromLatin1(query.value(5).toByteArray().toBase64())}};
+}
+
+QString Accounts::update(const QUuid &id, const QString &name, const QString &avatar, const QString &bio) {
+    if (!active) return "account_storage";
+    static const QRegularExpression nick(QStringLiteral("^[\\p{L}\\p{N}_-]{1,24}\\z"));
+    static const QRegularExpression control(QStringLiteral("[\\p{Cc}]"));
+    if (!nick.match(name).hasMatch() || avatar.toUtf8().size()>12 || bio.toUtf8().size()>192 ||
+        avatar.contains(control) || bio.contains(control)) return "invalid_profile";
+    QSqlQuery query(db);
+    query.prepare("UPDATE accounts SET name=?,avatar=?,bio=? WHERE id=?");
+    query.addBindValue(name);
+    query.addBindValue(avatar.isNull() ? QStringLiteral("") : avatar);
+    query.addBindValue(bio.isNull() ? QStringLiteral("") : bio);
+    query.addBindValue(id.toRfc4122());
+    return query.exec() && query.numRowsAffected()==1 ? QString{} : QStringLiteral("account_storage");
 }
