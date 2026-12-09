@@ -165,7 +165,11 @@ void Messenger::frame(const Message &message) {
         if (requests.value(from) != id || !drafts.contains(id) || conflicts.contains(from)) return stop("unexpected_bundle");
         requests.remove(from);
         const bool ok = device.establish(endpoint(from),unpack(f.value("material"))).ok();
-        for (const auto &key : drafts.keys()) if (drafts.value(key).peer == from) {
+        auto keys = drafts.keys();
+        std::sort(keys.begin(),keys.end(),[this](const QString &a,const QString &b){
+            return drafts.value(a).position < drafts.value(b).position;
+        });
+        for (const auto &key : keys) if (drafts.value(key).peer == from) {
             const auto draft = drafts.take(key);
             if (ok) transmit(from,key,draft.body); else emit result(key,false,"session_failed");
         }
@@ -203,7 +207,7 @@ QString Messenger::send(const QString &account,const QString &text,QString id) {
     }
     if (session(account)) transmit(account,id,text);
     else {
-        drafts.insert(id,{account,text,QDeadlineTimer(5000)});
+        drafts.insert(id,{account,text,QDeadlineTimer(5000),++sequence});
         if (!requests.contains(account)) {
             requests.insert(account,id);
             if (!write("claim",{{"to",account},{"id",id}})) {

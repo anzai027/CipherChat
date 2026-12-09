@@ -41,7 +41,8 @@ private:
     QJsonObject profile;
     QMap<QString,QJsonObject> people;
     QSet<QString> conflicts, replenished;
-    struct Draft { QString peer, body; QDeadlineTimer deadline; };
+    struct Draft { QString peer, body; QDeadlineTimer deadline; quint64 position; };
+    quint64 sequence = 0;
     QMap<QString,Draft> drafts;
     QMap<QString,QDeadlineTimer> pending;
     QMap<QString,QString> requests;

@@ -45,16 +45,18 @@ private slots:
         QVERIFY(a.verify(b.address(),b.number(a.address())));
         QCOMPARE(a.trust(b.address()),"verified");
         a.send(b.address(),QString::fromUtf8("第一条经过 TLS 的 Signal 密文"));
-        QTRY_COMPARE(received.size(),1);
+        for (int i=0;i<8;++i) a.send(b.address(),QString("burst/%1").arg(i));
+        QTRY_COMPARE(received.size(),9);
+        for (int i=0;i<8;++i) QCOMPARE(received.at(i+1)[1].toString(),QString("burst/%1").arg(i));
         QCOMPARE(received.first()[1].toString(),QString::fromUtf8("第一条经过 TLS 的 Signal 密文"));
-        QTRY_COMPARE(ack.size(),1);
+        QTRY_COMPARE(ack.size(),9);
         QVERIFY(ack.first()[1].toBool());
         QVERIFY(a.session(b.address()) && b.session(a.address()));
         for (int i=0; i<4; ++i) b.send(a.address(),QString::number(i));
         QTRY_COMPARE(reply.size(),4);
         QCOMPARE(isolated.size(),0);
-        QTRY_COMPARE(delivered.size(),1);
-        QTRY_COMPARE(observer.frames.size(),10);
+        QTRY_COMPARE(delivered.size(),9);
+        QTRY_COMPARE(observer.frames.size(),26);
         for (const auto &fields : observer.frames) {
             QCOMPARE(fields.size(),3);
             QVERIFY(fields.contains("to") && fields.contains("id") && fields.contains("cipher"));
@@ -63,7 +65,7 @@ private slots:
         a.logout(); login(a,"Alice");
         QTRY_VERIFY(a.trust(b.address()) == "verified");
         a.send(b.address(),"after reconnect");
-        QTRY_COMPARE(received.size(),2);
+        QTRY_COMPARE(received.size(),10);
     }
 };
 QTEST_GUILESS_MAIN(Sealed)
