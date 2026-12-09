@@ -87,6 +87,12 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
+    qt_add_executable(message_bench ../../tests/benchmark.cpp)
+    set_target_properties(message_bench PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(message_bench PRIVATE cipherchat_secure)
+endif()
+
+if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     qt_add_executable(panel_test ../../tests/panel.cpp)
     set_target_properties(panel_test PROPERTIES WIN32_EXECUTABLE FALSE)
     qt_add_resources(panel_test panelviews PREFIX "/" FILES Chat.qml Theme.qml)
