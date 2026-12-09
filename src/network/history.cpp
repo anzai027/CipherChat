@@ -49,6 +49,7 @@ History::History(const QString &path,const QUuid &owner)
         ))sql") || !query.exec("CREATE INDEX IF NOT EXISTS history_peer ON history(peer,seq)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS settings(peer TEXT PRIMARY KEY, pinned INTEGER, muted INTEGER)") ||
         !query.exec("SELECT value FROM marker WHERE id=1")) return;
+        !query.exec("CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY CHECK(id=1), cipher BLOB NOT NULL)") ||
     const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
     if (query.next()) {
         active=decrypt(query.value(0).toByteArray(),context)=="history-key-check";
@@ -143,6 +144,21 @@ bool History::seen(const QString &peer) {
 }
 bool History::status(const QString &peer,const QString &id,int progress) {
     QSqlQuery query(db);
+QStringList History::unseen(const QString &peer) {
+    if (!active || !uuid(peer)) return {};
+    QSqlQuery query(db);
+    query.prepare("SELECT message FROM history WHERE peer=? AND mine=0 AND seen=0 ORDER BY seq DESC LIMIT 60");
+    query.addBindValue(peer);
+    QStringList ids;
+    if (query.exec()) while (query.next()) ids.prepend(query.value(0).toString());
+    return ids;
+}
+bool History::seen(const QString &peer,const QString &id) {
+    QSqlQuery query(db);
+    query.prepare("UPDATE history SET seen=1 WHERE peer=? AND message=? AND mine=0");
+    query.addBindValue(peer); query.addBindValue(id);
+    return active && uuid(peer) && uuid(id) && query.exec();
+}
     query.prepare("UPDATE history SET progress=MAX(progress,?) WHERE peer=? AND message=? AND mine=1");
     query.addBindValue(progress); query.addBindValue(peer); query.addBindValue(id);
     return active && uuid(peer) && uuid(id) && query.exec();
@@ -169,4 +185,28 @@ QVariantMap History::summary() {
                         {"pinned",query.value(3).toBool()},{"muted",query.value(4).toBool()}});
     }
     return rows;
+}
+
+bool History::cache(const QJsonArray &contacts) {
+    if (!active || contacts.size()>64) return false;
+    QJsonArray rows;
+    for (const auto &item : contacts) {
+        const auto row=item.toObject();
+        rows.append(QJsonObject{{"account",row.value("account")},{"name",row.value("name")},
+                                {"avatar",row.value("avatar")},{"username",row.value("username")}});
+    }
+    const auto bytes=QJsonDocument(rows).toJson(QJsonDocument::Compact);
+    if (rows==this->contacts()) return true;
+    if (bytes.size()>32768) return false;
+    const auto cipher=encrypt(bytes,QByteArray("cipherchat/history/contacts/1/")+owner.toRfc4122());
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO contacts(id,cipher) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher");
+    query.addBindValue(cipher);
+    return !cipher.isEmpty() && query.exec();
+}
+QJsonArray History::contacts() {
+    QSqlQuery query(db);
+    if (!active || !query.exec("SELECT cipher FROM contacts WHERE id=1") || !query.next()) return {};
+    return QJsonDocument::fromJson(decrypt(query.value(0).toByteArray(),
+            QByteArray("cipherchat/history/contacts/1/")+owner.toRfc4122())).array();
 }

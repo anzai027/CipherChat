@@ -185,8 +185,8 @@ ApplicationWindow {
                                 Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
                                 Caption { text:(entry.online ? "在线" : "离线")+(entry.pinned ? " · 置顶" : "")+(entry.muted ? " · 静音" : "") }
                             }
-                            Rectangle { visible:entry.unread > 0; implicitWidth:Math.max(22,badge.implicitWidth+10); implicitHeight:22; radius:11; color:t.accent
-                                Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:t.panel; font.bold:true }
+                            Rectangle { visible:entry.unread > 0; implicitWidth:Math.max(22,badge.implicitWidth+10); implicitHeight:22; radius:11; color:entry.muted ? t.wash : t.accent
+                                Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:entry.muted ? t.muted : t.panel; font.bold:true }
                             }
                         }
                         onClicked:{ if ((entry.account || entry.name) !== chat.peer) body.clear(); chat.select(entry.account || entry.name); body.forceActiveFocus() }
@@ -289,8 +289,11 @@ ApplicationWindow {
                                     Caption { text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
                                     Caption { visible:chat.accounts && !!entry.reply; text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                     Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
-                                    Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
-                                    Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
+                                    RowLayout {
+                                        visible:(chat.accounts && !!entry.id) || (chat.secure && !!entry.retry)
+                                        Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
+                                        Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
+                                    }
                                     Caption { visible:entry.mine; text:entry.status; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
                             }

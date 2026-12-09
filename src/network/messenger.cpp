@@ -24,10 +24,18 @@ Messenger::Messenger(const QString &path,bool archive) : device(path) {
             frame(message);
         }
     });
-    connect(&socket,&QSslSocket::disconnected,this,[this]{ stop("disconnected"); });
-    connect(&socket,&QSslSocket::errorOccurred,this,[this]{ stop(socket.errorString()); });
+    connect(&socket,&QSslSocket::disconnected,this,[this]{ stop("disconnected",true); });
+    connect(&socket,&QSslSocket::errorOccurred,this,[this](QAbstractSocket::SocketError error){
+        stop(socket.errorString(),error!=QAbstractSocket::SslHandshakeFailedError && error!=QAbstractSocket::SslInternalError);
+    });
+    reconnect.setSingleShot(true);
+    connect(&reconnect,&QTimer::timeout,this,[this] {
+        credentials={{"mode","resume"},{"username",loginName},{"session",pack(ticket)}};
+        login(host,port,ca,loginName);
+        if (!phase) { credentials={}; ticket.clear(); }
+    });
     connect(&timer,&QTimer::timeout,this,[this] {
-        if (phase != 4) return stop("connection_timeout");
+        if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
         for (const auto &id : pending.keys()) if (pending.value(id).hasExpired()) {
             pending.remove(id); emit result(id,false,reliable ? "delivery_unknown" : "ack_timeout");
         }
@@ -64,6 +72,8 @@ void Messenger::loginAccount(QString host, quint16 port, QString ca, QString nam
     if (phase) return;
     credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
     login(host,port,ca,name.isEmpty() ? user : name);
+    reconnect.stop(); attempts=0; ticket.clear(); closing=false;
+    this->host=host; this->port=port; this->ca=ca; loginName=user;
     if (!phase) credentials = {};
 }
 void Messenger::changePassword(QString previous, QString password) {
@@ -79,10 +89,17 @@ bool Messenger::flushHistory() {
     const auto rows=device.archived();
     for (auto it=rows.begin(); it!=rows.end(); ++it) {
         const auto row=it.value().toObject();
-        if (!history->put(row.value("peer").toString(),row.value("id").toString(),row.value("mine").toBool(),
-                          row.value("body").toString(),row.value("reply").toString()) || !device.forget(it.key())) return false;
+        const auto peer=row.value("peer").toString(), id=row.value("id").toString();
+        const bool saved=row.contains("progress") ? history->status(peer,id,row.value("progress").toInt()) :
+            history->put(peer,id,row.value("mine").toBool(),row.value("body").toString(),row.value("reply").toString());
+        if (!saved || !device.forget(it.key())) return false;
     }
     if (!rows.isEmpty()) emit historyChanged(history->summary());
+QJsonObject Messenger::pendingMessages() const {
+    auto rows=device.pending();
+    for (const auto &id : rows.keys()) if (device.isRead(id)) rows.remove(id);
+    return rows;
+}
     return true;
 }
 QVariantMap Messenger::historyPage(const QString &account,qint64 before,const QString &search) {
@@ -93,8 +110,12 @@ bool Messenger::historyClear(const QString &account) {
     emit historyChanged(history->summary()); return true;
 }
 void Messenger::historySeen(const QString &account) {
-    if (!history) return;
-    if (!history->seen(account)) { emit notice("history_storage_unavailable"); return; }
+    if (!history || !reliable || phase!=4 || !session(account)) return;
+    for (const auto &original : history->unseen(account)) {
+        const auto id=device.markRead(endpoint(account),QUuid(original));
+        if (id.isNull() || !history->seen(account,original)) { emit notice("read_pending"); break; }
+        if (!retry(account,token(id))) { emit notice("read_pending"); break; }
+    }
     emit historyChanged(history->summary());
 }
 void Messenger::historySettings(const QString &account,bool pinned,bool muted) {
@@ -104,19 +125,35 @@ void Messenger::historySettings(const QString &account,bool pinned,bool muted) {
 }
 QString Messenger::address() const { return token(device.address().account); }
 bool Messenger::write(QString type,QJsonObject fields) { return Protocol::write(socket,{type,fields}); }
-void Messenger::logout() { stop("closed"); }
-void Messenger::stop(const QString &reason) {
+void Messenger::logout() {
+    reconnect.stop();
+    const bool request=phase==4 && !ticket.isEmpty();
+    ticket.clear();
+    if (request && write("logout",{})) {
+        closing=true; phase=5; timer.start(5000);
+    } else if (phase) stop("closed");
+    else emit stopped("closed");
+}
+void Messenger::stop(const QString &reason,bool transient) {
     if (!phase) return;
     phase = 0;
     timer.stop();
     socket.abort();
     for (const auto &id : pending.keys()) emit result(id,false,reliable ? "delivery_unknown" : reason);
-    for (const auto &id : drafts.keys()) emit result(id,false,reason);
+    for (const auto &id : drafts.keys()) emit result(id,false,reliable ? "draft_not_sent" : reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
     receipts.clear(); resumed.clear(); reliable=false;
-    emit stopped(reason);
+    closing=false;
+    if (again) {
+        reconnect.start(500<<std::min(attempts++,4));
+        emit stopped("reconnecting");
+    } else {
+        ticket.clear();
+        emit stopped(reason);
+    }
 }
+    const bool again=transient && !closing && !ticket.isEmpty() && attempts<6;
 CryptoEngine::Endpoint Messenger::endpoint(const QString &account) const {
     return {QUuid(account),quint8(people.value(account).value("device").toInt())};
 }
@@ -185,7 +222,10 @@ void Messenger::frame(const Message &message) {
         emit online(); return;
     }
     if (phase != 4) return stop("invalid_response");
-    if (message.type == "account_result") { emit notice(f.value("code").toString()); return; }
+    if (message.type == "account_result") {
+        if (f.contains("session")) ticket=unpack(f.value("session"));
+        emit notice(f.value("code").toString()); return;
+    }
     if (message.type == "profile_result") { emit signedIn(f.value("profile").toObject()); return; }
     if (message.type == "social" || message.type == "search_result") { emit accountEvent(message.type,f); return; }
     if (message.type == "published") return;
@@ -218,6 +258,7 @@ void Messenger::frame(const Message &message) {
         }
         return;
     }
+        ticket=unpack(f.value("session")); attempts=0;
     if (message.type == "ack") {
         if (receipts.contains(id)) {
             const auto receipt=receipts.take(id);
@@ -225,6 +266,10 @@ void Messenger::frame(const Message &message) {
         }
         if (pending.remove(id)) {
             if (history) {
+    if (phase==5) {
+        if (message.type=="logged_out") stop(f.value("revoked").toBool() ? "closed" : "logout_unconfirmed");
+        return;
+    }
                 const auto peer=device.pending().value(id).toObject().value("to").toString().section('/',0,0);
                 if (!peer.isEmpty() && !history->status(peer,id,1)) emit notice("history_storage_unavailable");
             }
@@ -249,6 +294,7 @@ void Messenger::frame(const Message &message) {
     if (message.type == "sealed") {
         if (!people.contains(from) || conflicts.contains(from) || QUuid(id).isNull()) {
             emit notice("identity_conflict"); return;
+        if (history && !history->cache(contacts)) emit notice("history_storage_unavailable");
         }
         if (device.check(endpoint(from),unpack(people.value(from).value("key"))) != "known") {
             if (held[from].size() >= (reliable ? 8 : 4) || held.size() > 32) return stop("unaccepted_message_limit");
@@ -263,11 +309,14 @@ void Messenger::frame(const Message &message) {
             if (write("sealed",{{"to",from},{"id",token(receipt.id)},{"cipher",pack(receipt.cipher)}})) {
                 if (reliable) receipts.insert(token(receipt.id),{from,id});
             } else emit notice("receipt_pending");
-        } else if (reliable && (receipt.delivered || result.error == CryptoEngine::Error::Duplicate)) {
+        } else if (reliable && (receipt.delivered || receipt.read || result.error == CryptoEngine::Error::Duplicate)) {
             if (!write("consume",{{"from",from},{"id",id}})) emit notice("receipt_pending");
+            if (device.isRead(id)) {
+                if (!device.retireRead(id)) emit notice("history_storage_unavailable");
+                return;
+            }
         }
         if (receipt.delivered) {
-            if (history && !history->status(from,token(receipt.original),2)) emit notice("history_storage_unavailable");
             emit delivered(token(receipt.original)); return;
         }
         if (result.error == CryptoEngine::Error::Duplicate && !receipt.cipher.isEmpty()) return;
@@ -303,7 +352,8 @@ void Messenger::transmit(const QString &account,const QString &id,const QString 
     if (!flushHistory()) { emit result(id,false,"history_storage_unavailable"); return; }
     auto cipher = device.seal(endpoint(account),QUuid(id),body.toUtf8(),history!=nullptr,reply);
     if (!flushHistory()) { emit result(id,false,"history_storage_unavailable"); return; }
-    if (!cipher.ok() || !retry(account,id)) emit result(id,false,"encrypt_or_write_failed");
+    if (!cipher.ok()) emit result(id,false,"encrypt_failed");
+    else if (!retry(account,id)) emit result(id,false,reliable ? "delivery_unknown" : "encrypt_or_write_failed");
 }
 bool Messenger::retry(const QString &account,const QString &id) {
     if (phase != 4 || !people.contains(account) || conflicts.contains(account) || !flushHistory()) return false;
@@ -311,3 +361,4 @@ bool Messenger::retry(const QString &account,const QString &id) {
     if (bytes.isEmpty() || !write("sealed",{{"to",account},{"id",id},{"cipher",pack(bytes)}})) return false;
     pending.insert(id,QDeadlineTimer(5000)); return true;
 }
+        if (receipt.read) { emit read(token(receipt.original)); return; }

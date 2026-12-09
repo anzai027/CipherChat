@@ -1,5 +1,7 @@
 #include "panel.h"
+#include "accounts.h"
 #include "secure.h"
+#include "spool.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -20,14 +22,70 @@ public:
 
 class PanelTest : public QObject {
     Q_OBJECT
-    void shot(QQuickWindow *view,const QString &name) {
-        const auto dir=qEnvironmentVariable("E2EE_EVIDENCE");
+    void shot(QQuickWindow *view,const QString &name,const char *variable="E2EE_EVIDENCE") {
+        const auto dir=qEnvironmentVariable(variable);
         if (dir.isEmpty()) return;
         QTest::qWait(200);
         const auto image=view->grabWindow();
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void accounts() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCoreApplication::setOrganizationName("CipherChatAccountTest");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+        const auto cert=temp.filePath("certs");
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        Accounts records(temp.filePath("accounts"));
+        Spool spool(temp.filePath("spool"));
+        SecureRouter router(temp.filePath("directory"),&records,&spool);
+        ChatServer server(&router);
+        QVERIFY(records.ready() && spool.ready() && router.ready());
+        QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        Panel alice(temp.filePath("alice"),true), bob(temp.filePath("bob"),true);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("chat",&alice);
+        engine.load(QUrl("qrc:/Chat.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        QVERIFY(view && view->isVisible());
+        view->setProperty("signup",true);
+        view->setProperty("page","login");
+        shot(view,"registration","V05_EVIDENCE");
+        const auto password=QStringLiteral("panel-demo-test-secret");
+        alice.loginAccount("localhost",server.port(),cert+"/ca.pem","林同学","lin",password,true);
+        bob.loginAccount("localhost",server.port(),cert+"/ca.pem","陈同学","chen",password,true);
+        QTRY_COMPARE(alice.property("state").toString(),"online");
+        QTRY_COMPARE(bob.property("state").toString(),"online");
+        const auto a=alice.property("profile").toMap().value("account").toString();
+        const auto b=bob.property("profile").toMap().value("account").toString();
+        bob.relate(a,"request");
+        QTRY_COMPARE(alice.property("requests").toList().size(),1);
+        view->setProperty("page","contacts");
+        alice.search("chen");
+        QTRY_COMPARE(alice.property("match").toMap().value("account").toString(),b);
+        shot(view,"contacts","V05_EVIDENCE");
+        alice.relate(b,"accept");
+        QTRY_COMPARE(alice.contacts()->rowCount(),1);
+        QTRY_COMPARE(bob.contacts()->rowCount(),1);
+        alice.select(b); bob.select(a);
+        QTRY_COMPARE(alice.property("trust").toString(),"new");
+        alice.accept(); bob.accept();
+        QTRY_COMPARE(alice.property("trust").toString(),"unverified");
+        QTRY_COMPARE(bob.property("trust").toString(),"unverified");
+        bob.logout();
+        const auto entry=[&]{auto *rows=alice.contacts(); return rows->data(rows->index(0),Qt::UserRole).toMap();};
+        QTRY_VERIFY(!entry().value("online").toBool());
+        view->setProperty("page","chat");
+        QVERIFY(alice.send("你好！这条消息已经在服务器安全排队。"));
+        const auto status=[&]{auto *rows=alice.messages(); return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("status").toString();};
+        QTRY_COMPARE(status(),"服务器已保存 · 待送达");
+        shot(view,"offline","V05_EVIDENCE");
+        alice.logout();
+        QTRY_COMPARE(alice.property("state").toString(),"offline");
+    }
     void identity() {
         QTemporaryDir temp;
         QCoreApplication::setOrganizationName("CipherChatTest");

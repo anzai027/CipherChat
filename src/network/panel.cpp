@@ -17,7 +17,9 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             emit changed();
         });
         connect(wire,&Messenger::stopped,this,[this](QString why){
-            state="offline"; notice=why=="closed"?QString{}:why; online.clear(); details.clear();
+            state=why=="reconnecting" ? "connecting" : "offline";
+            notice=why=="closed" ? QString{} : why=="reconnecting" ? QStringLiteral("网络中断，正在重连") : why;
+            online.clear(); details.clear();
             match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
@@ -42,10 +44,19 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         connect(wire,&Messenger::delivered,this,[this](QString id){
             for (auto &row : history) if (row.value("id")==id) {
                 used.insert(row.value("account").toString());
-                row["status"]="对方设备已解密"; row["pending"]=false; row["retry"]=false; row["delivered"]=true;
+                if (!row.value("read").toBool()) row["status"]="对方设备已解密";
+                row["pending"]=false; row["retry"]=false; row["delivered"]=true;
                 break;
             }
             refresh(); inspect();
+        });
+        connect(wire,&Messenger::read,this,[this](QString id){
+            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
+                row["status"]="对方已读"; row["read"]=true; row["delivered"]=true;
+                row["pending"]=false; row["retry"]=false;
+                break;
+            }
+            refresh();
         });
         connect(wire,&Messenger::result,this,[this](QString id,bool ok,QString why){
             for (auto &row : history) if (row.value("id")==id) {
@@ -54,15 +65,20 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                 if (ok) row["status"]=why=="queued" ? QStringLiteral("服务器已保存 · 待送达") :
                     why=="stored" ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("服务器已确认转发 · 等待对方解密");
                 else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
-                row["pending"]=true; row["retry"]=true;
+                row["pending"]=true; row["retry"]=!ok;
                 row["draft"]=!ok && (why=="claim_failed" || why=="session_failed" || why=="no_prekey" ||
-                                      why=="session_timeout" || why=="trust_or_connection_required");
+                                      why=="session_timeout" || why=="trust_or_connection_required" || why=="draft_not_sent");
                 break;
             }
             refresh(); inspect();
         });
         const auto queue = wire->pendingMessages();
-        QMetaObject::invokeMethod(this,[this,queue]{
+        const auto cached=wire->cachedContacts();
+        QMetaObject::invokeMethod(this,[this,queue,cached]{
+            for (const auto &item : cached) {
+                const auto row=item.toObject();
+                names.insert(row.value("account").toString(),row.value("name").toString());
+            }
             for (auto it=queue.begin(); it!=queue.end(); ++it) {
                 const auto account=it.value().toObject().value("to").toString().section('/',0,0);
                 append(account,{{"mine",true},{"sender","本机"},{"id",it.key()},{"body","已保存的密文"},
@@ -149,6 +165,10 @@ void Panel::load(qint64 before) {
                     return item.value("account")==id && item.value("id")==row.value("id") && item.value("mine")==mine;
                 });
                 if (found!=history.end()) {
+void Panel::setReading(bool value) {
+    reading=value;
+    if (reading) seen();
+}
                     if (found->value("body")=="已保存的密文") (*found)["body"]=row.value("body");
                     continue;
                 }
@@ -168,7 +188,7 @@ void Panel::load(qint64 before) {
                 history.erase(std::prev(it.base()));
             }
             history=older+history;
-            if (before==0) seen();
+            if (before==0 && reading) seen();
             refresh();
         });
     });
@@ -281,4 +301,6 @@ void Panel::refresh() {
         return a.value("name").toString()<b.value("name").toString();
     });
     roster.replace(people); feed.replace(visible); emit changed();
+    notice.clear();
 }
+    for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());

@@ -60,11 +60,11 @@ private slots:
         QVERIFY(host->accounts.ready() && host->spool.ready() && host->router.ready());
         QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",0),QString());
         auto port=host->server.port();
-        Messenger alice(folder.filePath("alice")), carol(folder.filePath("carol"));
-        auto bob=std::make_unique<Messenger>(folder.filePath("bob"));
+        Messenger alice(folder.filePath("alice"),true), carol(folder.filePath("carol"));
+        auto bob=std::make_unique<Messenger>(folder.filePath("bob"),true);
         QSignalSpy loginA(&alice,&Messenger::online), loginB(bob.get(),&Messenger::online), loginC(&carol,&Messenger::online);
         QSignalSpy listA(&alice,&Messenger::roster), denied(&carol,&Messenger::notice);
-        QSignalSpy result(&alice,&Messenger::result), delivered(&alice,&Messenger::delivered);
+        QSignalSpy result(&alice,&Messenger::result), delivered(&alice,&Messenger::delivered), read(&alice,&Messenger::read);
         const QString password="offline-test-password", text="先离线，再恢复。offline-private-sample";
         alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
         bob->loginAccount("localhost",port,ca,"Bob","bob",password,true);
@@ -102,16 +102,14 @@ private slots:
         carol.accountAction("consume",{{"from",a},{"id",id}});
         QTRY_COMPARE(denied.size(),1);
         QCOMPARE(denied.first().first().toString(),"invalid_consume");
-        alice.logout(); carol.logout();
+        carol.logout();
         QTRY_VERIFY(host->spool.fetch(QUuid(carol.address()),QDateTime::currentSecsSinceEpoch()).isEmpty());
         host.reset();
         host=std::make_unique<Host>(folder);
-        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",0),QString());
-        port=host->server.port();
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",port),QString());
         QCOMPARE(host->spool.fetch(QUuid(b),QDateTime::currentSecsSinceEpoch()).first().cipher,queued.first().cipher);
-        bob=std::make_unique<Messenger>(folder.filePath("bob"));
+        bob=std::make_unique<Messenger>(folder.filePath("bob"),true);
         QSignalSpy received(bob.get(),&Messenger::received);
-        alice.loginAccount("localhost",port,ca,{},"alice",password,false);
         bob->loginAccount("localhost",port,ca,{},"bob",password,false);
         QTRY_COMPARE(received.size(),1);
         QCOMPARE(received.first().at(0).toString(),a);
@@ -124,3 +122,17 @@ private slots:
 };
 QTEST_GUILESS_MAIN(OfflineTest)
 #include "offline.moc"
+        QTRY_COMPARE(loginA.size(),2);
+        QCOMPARE(alice.historyPage(b,0).value("rows").toList().first().toMap().value("body").toString(),text);
+        QCOMPARE(bob->historyPage(a,0).value("rows").toList().first().toMap().value("body").toString(),text);
+        QVERIFY(read.isEmpty());
+        bob->historySeen(a);
+        QTRY_COMPARE(read.size(),1);
+        QCOMPARE(read.first().first().toString(),id);
+        QCOMPARE(alice.historyPage(b,0).value("rows").toList().first().toMap().value("progress").toInt(),3);
+        bob->historySeen(a);
+        QTRY_VERIFY(host->spool.fetch(QUuid(a),QDateTime::currentSecsSinceEpoch()).isEmpty());
+        QCOMPARE(read.size(),1);
+        alice.send(b,"引用前一条",{},id);
+        QTRY_COMPARE(received.size(),2);
+        QCOMPARE(bob->historyPage(a,0).value("rows").toList().last().toMap().value("reply").toString(),id);

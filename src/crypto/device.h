@@ -23,7 +23,7 @@ public:
     Result establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle);
     Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
                 bool archive = false, const QString &reply = {});
-    struct Receipt { QUuid id; QByteArray cipher; bool delivered = false; QUuid original; QString reply; };
+    struct Receipt { QUuid id; QByteArray cipher; bool delivered = false, read = false; QUuid original; QString reply; };
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
                 Receipt *receipt = nullptr, bool archive = false);
     QJsonObject archived() const { return active ? journal : QJsonObject{}; }
@@ -31,12 +31,16 @@ public:
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
 private:
     Result change(const std::function<Result()> &operation);
+    QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
+    bool isRead(const QString &id) const { return queue.value(id).toObject().contains("read"); }
+    bool retireRead(const QString &id);
     bool persist();
     Result select(const CryptoEngine::Endpoint &peer);
     void record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine,const QByteArray &body,const QString &reply);
     Vault vault;
     CryptoEngine engine{CryptoEngine::Role::Alice};
     CryptoEngine::Endpoint local{};
+    void recordProgress(const CryptoEngine::Endpoint &peer,const QUuid &id,int progress);
     QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
     QStringList order;
     bool active = false;

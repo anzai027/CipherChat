@@ -15,7 +15,7 @@ class Panel final : public QObject {
     Q_PROPERTY(bool older READ older NOTIFY changed)
     Q_PROPERTY(bool moreMatches READ moreMatches NOTIFY changed)
     Q_PROPERTY(bool secure READ secure CONSTANT)
-    Q_PROPERTY(bool reading MEMBER reading NOTIFY changed)
+    Q_PROPERTY(bool reading READ isReading WRITE setReading NOTIFY changed)
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
     Q_PROPERTY(QString nick MEMBER nick NOTIFY changed)
     Q_PROPERTY(QString notice MEMBER notice NOTIFY changed)
@@ -37,6 +37,8 @@ public:
     QVariantMap contact() const;
     bool older() const { return cursor>0; }
     bool moreMatches() const { return searchCursor>0; }
+    bool isReading() const { return reading; }
+    void setReading(bool value);
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);

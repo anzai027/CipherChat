@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vault.h"
+#include <QJsonArray>
 #include <QSqlDatabase>
 #include <QUuid>
 #include <QVariantMap>
@@ -15,9 +16,13 @@ public:
     QVariantMap page(const QString &peer,qint64 before,const QString &search={});
     bool clear(const QString &peer);
     bool seen(const QString &peer);
+    QStringList unseen(const QString &peer);
+    bool seen(const QString &peer,const QString &id);
     bool status(const QString &peer,const QString &id,int progress);
     bool settings(const QString &peer,bool pinned,bool muted);
     QVariantMap summary();
+    bool cache(const QJsonArray &contacts);
+    QJsonArray contacts();
 private:
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;
     QByteArray decrypt(const QByteArray &cipher,const QByteArray &context) const;

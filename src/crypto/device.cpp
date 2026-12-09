@@ -125,6 +125,37 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
     Receipt candidate;
     auto opened = change([&] {
         auto result = select(peer);
+void Device::recordProgress(const CryptoEngine::Endpoint &peer,const QUuid &id,int progress) {
+    const auto account=token(peer.account), message=token(id);
+    journal.insert(account+"/"+message+"/status",QJsonObject{{"peer",account},{"id",message},{"progress",progress}});
+}
+
+QUuid Device::markRead(const CryptoEngine::Endpoint &peer,const QUuid &original) {
+    if (!active || original.isNull()) return {};
+    const auto target=label(peer), message=token(original);
+    for (auto it=queue.constBegin(); it!=queue.constEnd(); ++it) {
+        const auto row=it.value().toObject();
+        if (row.value("to")==target && row.value("read")==message) return QUuid(it.key());
+    }
+    if (queue.size()>=128) return {};
+    const auto id=QUuid::createUuid();
+    const auto result=change([&]{
+        auto encrypted=select(peer);
+        if (!encrypted.ok()) return encrypted;
+        QJsonObject content{{"v",1},{"type","read"},{"id",token(id)},{"from",label(local)},{"to",target},
+                            {"body",QString::fromLatin1(original.toRfc4122().toBase64())}};
+        encrypted=engine.encrypt(QJsonDocument(content).toJson(QJsonDocument::Compact));
+        if (encrypted.ok()) queue.insert(token(id),QJsonObject{{"to",target},{"read",message},
+                                                {"cipher",QString::fromLatin1(encrypted.data.toBase64())}});
+        return encrypted;
+    });
+    return result.ok() ? id : QUuid{};
+}
+
+bool Device::retireRead(const QString &id) {
+    if (!isRead(id)) return false;
+    return change([&]{queue.remove(id); return Result{Error::Ok,{}};}).ok();
+}
         if (!result.ok()) return result;
         const auto before = engine.save();
         if (!before.ok()) return before;
@@ -133,7 +164,9 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         const auto content = QJsonDocument::fromJson(result.data).object();
         const auto body = QByteArray::fromBase64Encoding(content.value("body").toString().toLatin1(),
                                                         QByteArray::AbortOnBase64DecodingErrors);
-        const bool confirmation = content.value("type") == "receipt";
+        const bool delivery = content.value("type")=="receipt";
+        const bool read = content.value("type")=="read";
+        const bool confirmation=delivery || read;
         const bool quoted=content.contains("reply");
         const auto reply=content.value("reply").toString();
         if (content.size() != (quoted ? 7 : 6) ||
@@ -146,12 +179,14 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         }
         if (confirmation) {
             const auto original = QUuid::fromRfc4122(body.decoded);
-            if (!receipt || original.isNull() || queue.value(token(original)).toObject().value("to") != label(peer)) {
+            if (!receipt || original.isNull() ||
+                (delivery && queue.value(token(original)).toObject().value("to") != label(peer))) {
                 if (!engine.restore(before.data).ok()) active = false;
                 return failed();
             }
-            queue.remove(token(original));
-            candidate.delivered = true;
+            if (delivery) queue.remove(token(original));
+            candidate.delivered=delivery;
+            candidate.read=read;
             candidate.original = original;
             return Result{Error::Ok, {}};
         }
@@ -191,6 +226,7 @@ bool Device::session(const CryptoEngine::Endpoint &peer) {
 bool Device::verified(const CryptoEngine::Endpoint &peer) {
     const auto result = number(peer);
     return result.ok() && verifiedNumbers.value(label(peer)).toString().toLatin1() == result.data;
+            if (archive) recordProgress(peer,original,read ? 3 : 2);
 }
 bool Device::verify(const CryptoEngine::Endpoint &peer, const QByteArray &expected) {
     const auto result = number(peer);

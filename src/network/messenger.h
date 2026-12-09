@@ -9,7 +9,7 @@ class Messenger final : public QObject {
 public:
     explicit Messenger(const QString &path, bool archive = false);
     ~Messenger() override { socket.disconnect(this); timer.stop(); socket.abort(); }
-    QJsonObject pendingMessages() const { return device.pending(); }
+    QJsonObject pendingMessages() const;
     void login(QString host, quint16 port, QString ca, QString name);
     void loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
                       QString password, bool create);
@@ -19,6 +19,7 @@ public:
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
     bool historyClear(const QString &account);
+    QJsonArray cachedContacts() { return history ? history->contacts() : QJsonArray{}; }
     void historySeen(const QString &account);
     void historySettings(const QString &account,bool pinned,bool muted);
     bool accept(const QString &account);
@@ -42,8 +43,9 @@ signals:
     void delivered(QString id);
     void updated();
 private:
+    void read(QString id);
     void frame(const Message &message);
-    void stop(const QString &reason);
+    void stop(const QString &reason,bool transient=false);
     void stock();
     bool write(QString type, QJsonObject fields);
     bool flushHistory();
@@ -56,6 +58,7 @@ private:
     Protocol protocol;
     QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
+    QTimer reconnect;
     QSet<QString> conflicts, replenished;
     struct Draft { QString peer, body, reply; QDeadlineTimer deadline; quint64 position; };
     quint64 sequence = 0;
@@ -68,3 +71,8 @@ private:
     bool reliable = false;
     int phase = 0;
 };
+    QString host, ca, loginName;
+    QByteArray ticket;
+    quint16 port=0;
+    int attempts=0;
+    bool closing=false;

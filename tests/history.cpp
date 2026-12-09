@@ -21,6 +21,7 @@ private slots:
             QVERIFY(history.put(peer,id,false,text));
             QVERIFY(history.put(peer,id,false,text));
             QVERIFY(history.settings(peer,true,true));
+            QVERIFY(history.cache(QJsonArray{QJsonObject{{"account",peer},{"name","测试联系人"},{"key","unused"}}}));
             QCOMPARE(history.summary().value(peer).toMap().value("unread").toInt(),1);
             for (int i=0;i<140;++i)
                 QVERIFY(history.put(peer,QUuid::createUuid().toString(QUuid::WithoutBraces),true,QString::number(i)));
@@ -28,6 +29,8 @@ private slots:
         {
             History history(path,owner);
             QVERIFY(history.ready());
+            QCOMPARE(history.contacts().first().toObject().value("name").toString(),"测试联系人");
+            QVERIFY(!history.contacts().first().toObject().contains("key"));
             auto page=history.page(peer,0);
             QCOMPARE(page.value("rows").toList().size(),60);
             QVERIFY(page.value("next").toLongLong()>0);
