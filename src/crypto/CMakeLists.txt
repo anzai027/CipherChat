@@ -13,6 +13,10 @@ add_custom_target(cipherchat_bridge
     COMMAND ${cargo_cmd} build ${options}
     BYPRODUCTS "${profile}/cipherchat_crypto.dll.lib" "${profile}/cipherchat_crypto.dll"
     VERBATIM)
+add_custom_target(cipherchat_runtime
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${profile}/cipherchat_crypto.dll" "${CMAKE_BINARY_DIR}/cipherchat_crypto.dll"
+    DEPENDS cipherchat_bridge
+    VERBATIM)
 add_library(cipherchat_crypto STATIC engine.cpp vault.cpp device.cpp)
 target_link_libraries(cipherchat_crypto PUBLIC Qt6::Core PRIVATE Crypt32 "${profile}/cipherchat_crypto.dll.lib")
 target_include_directories(cipherchat_crypto PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
