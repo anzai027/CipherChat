@@ -160,14 +160,19 @@ Commit messages must accurately describe actual changes.
 
 ### 6. Milestone Acceptance and Release Tags
 
-When a milestone is implemented and all required tests pass:
+1. Complete the changes on the development branch or a release candidate branch.
+2. Commit the candidate and record its full commit hash.
+3. Run the full Release build and release regression suite against that commit in an isolated, clean working directory and a new build directory.
+4. Scan for sensitive information, update the release documentation, and obtain explicit owner acceptance. Include reproducible commands and actual results.
+5. Confirm that all required tests passed on the final candidate commit. If documentation or any other file changed, commit it and validate the new candidate before proceeding.
+6. Check the `main` ancestry and confirm that the version and tag are available.
+7. Use `git merge --ff-only` to update `main` to the already validated candidate.
+8. Verify that `main` and the candidate resolve to the same full commit hash.
+9. Run the release smoke tests on `main`.
+10. Create an annotated tag pointing to the accepted commit.
+11. Push the approved refs after explicit authorization.
 
-1. Provide a milestone completion report.
-2. Provide reproducible build and run instructions.
-3. Wait for explicit project owner acceptance.
-4. After approval, merge the development branch into `main`.
-5. Run the final build and regression tests on `main`.
-6. Create an annotated Git tag for the accepted milestone.
+Stop release operations if a required check fails. Never merge a candidate into `main` before final verification. If a merge commit is required, create and validate it on a separate release branch before updating `main`.
 
 Use semantic versioning where appropriate.
 
