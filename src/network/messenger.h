@@ -50,6 +50,7 @@ private:
     void stop(const QString &reason,bool transient=false);
     void stock();
     bool write(QString type, QJsonObject fields);
+    bool writePeer(QString type,const QString &account,QJsonObject fields);
     bool flushHistory();
     void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
@@ -77,5 +78,7 @@ private:
     int attempts=0;
     bool closing=false;
     bool reliable = false;
+    bool accountSession = false;
+    bool recoveryStock = false;
     int phase = 0;
 };

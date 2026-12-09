@@ -111,8 +111,10 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             return;
         }
         const auto mode=f.value("mode").toString();
+        const bool materials=f.contains("bundles");
         if (msg.type != "proof" || entry.challenge.isEmpty() ||
-            f.size() != (accounts ? (mode=="recover" ? 5 : 4) : 1)) return error("authentication_required");
+            f.size() != (accounts ? (mode=="recover" ? (materials ? 6 : 5) : 4) : 1))
+            return error("authentication_required");
         const auto profile = entry.profile;
         const auto key = decode(profile.value("key"));
         if (!CryptoEngine::verify(key,std::exchange(entry.challenge,{}),decode(f.value("signature")))) return error("invalid_proof");
@@ -130,11 +132,16 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
                 const auto target=accounts->recoveryAccount(user,f.value("password").toString().toUtf8(),code);
                 if (target.isNull()) return error("invalid_recovery");
                 if (devices.contains(token(target))) return error("identity_conflict");
-                if (token(target)!=account) {
+                if (!materials) {
                     write(s,"recover_account",{{"account",token(target)}});
                     return;
                 }
-                if (!accounts->replace(target,profile.value("device").toInt(),key,code)) return error("recovery_storage");
+                if (token(target)!=account || !f.value("bundles").isArray()) return error("invalid_recovery");
+                const auto list=f.value("bundles").toArray();
+                if (list.size()!=2) return error("invalid_bundle");
+                const auto issue=accounts->replace(target,profile.value("device").toInt(),key,code,
+                                                   {decode(list[0]),decode(list[1])});
+                if (!issue.isEmpty()) return error(issue);
                 failures.remove(user.toLower());
             } else {
                 if (mode != "register" && mode != "login") return error("authentication_required");
@@ -228,7 +235,8 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         return;
     }
     if (msg.type == "upload" && f.size() == 1) {
-        if (!directory.upload(owner,decode(f.value("bundle")))) return error("invalid_bundle");
+        const auto issue=directory.upload(owner,decode(entry.profile.value("key")),decode(f.value("bundle")));
+        if (!issue.isEmpty()) return error(issue);
         if (!entry.listed) {
             entry.listed = true;
             publish();
@@ -239,17 +247,33 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     const auto to = uuid(f.value("to")), serial = uuid(f.value("id"));
     if (to.isNull() || serial.isNull() || to == owner) return error("invalid_envelope");
     if (accounts && !accounts->friends(owner,to)) return error("contact_required");
-    const auto target = devices.value(to.toString(QUuid::WithoutBraces));
+    const auto target = devices.value(token(to));
     if (!target && !spool) return error("offline");
-    if (msg.type == "claim" && f.size() == 2) {
-        auto bytes = directory.claim(to,owner,serial);
-        if (bytes.isEmpty()) return error("no_prekey");
-        write(s,"bundle",{{"id",id},{"from",f.value("to")},{"material",QString::fromLatin1(bytes.toBase64())}});
+    const int version = accounts ? 1 : 0;
+    const bool claim = msg.type == "claim" && f.size() == 2+version;
+    const auto bytes = decode(f.value("cipher"));
+    const bool sealed = msg.type == "sealed" && f.size() == 3+version && bytes.size() >= 2 && bytes.size() <= 45000 &&
+                        (bytes.front() == 2 || bytes.front() == 3);
+    if (!claim && !sealed) return error("invalid_envelope");
+    QByteArray expected;
+    const auto generation=f.value("generation").toInteger();
+    if (accounts) {
+        const auto profile=accounts->profile(to);
+        if (profile.isEmpty()) return error("prekey_storage");
+        if (generation < 1 || generation != profile.value("generation").toInteger())
+            return error("identity_version_mismatch");
+        expected=decode(profile.value("key"));
+        if (expected.size()!=33) return error("prekey_storage");
+        if (claim && target && !entries.value(target).listed) return error("prekey_not_ready");
+    }
+    if (claim) {
+        auto bundle = directory.claim(to,owner,serial,expected);
+        if (!bundle.error.isEmpty()) return error(bundle.error);
+        QJsonObject fields{{"id",id},{"from",f.value("to")},{"material",QString::fromLatin1(bundle.data.toBase64())}};
+        if (accounts) fields.insert("generation",generation);
+        write(s,"bundle",fields);
         return;
     }
-    const auto bytes = decode(f.value("cipher"));
-    if (msg.type != "sealed" || f.size() != 3 || bytes.size() < 2 || bytes.size() > 45000 ||
-        (bytes.front() != 2 && bytes.front() != 3)) return error("invalid_envelope");
     if (spool) {
         const auto issue=spool->save(owner,to,serial,bytes,QDateTime::currentSecsSinceEpoch());
         if (!issue.isEmpty()) return error(issue);

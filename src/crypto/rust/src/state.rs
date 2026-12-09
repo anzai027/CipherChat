@@ -56,6 +56,29 @@ struct Bundle {
     proof: Vec<u8>,
 }
 
+pub fn validate_bundle(data: &[u8], expected: &[u8]) -> Result<()> {
+    let bundle: Bundle = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
+    if bundle.slot < 2 || !(1..16384).contains(&bundle.registration)
+        || bundle.identity != expected || bundle.single.len() != 33
+        || bundle.signed.len() != 33 || bundle.kyber.len() != 1569
+        || bundle.signature.len() != 64 || bundle.proof.len() != 64
+    {
+        return Err(Error::Invalid);
+    }
+    let identity = IdentityKey::decode(expected)?;
+    let single = PublicKey::deserialize(&bundle.single).map_err(|_| Error::Invalid)?;
+    let signed = PublicKey::deserialize(&bundle.signed).map_err(|_| Error::Invalid)?;
+    let kyber = kem::PublicKey::deserialize(&bundle.kyber)?;
+    if single.serialize().as_ref() != bundle.single || signed.serialize().as_ref() != bundle.signed
+        || kyber.serialize().as_ref() != bundle.kyber
+        || !identity.public_key().verify_signature(&bundle.signed, &bundle.signature)
+        || !identity.public_key().verify_signature(&bundle.kyber, &bundle.proof)
+    {
+        return Err(Error::Identity);
+    }
+    Ok(())
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Endpoint {
     account: String,

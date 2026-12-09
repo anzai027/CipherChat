@@ -67,6 +67,9 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                 else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
                 row["pending"]=true; row["retry"]=!ok;
                 row["draft"]=!ok && (why=="claim_failed" || why=="session_failed" || why=="no_prekey" ||
+                                      why=="prekey_not_ready" || why=="prekey_busy" || why=="prekey_storage" ||
+                                      why=="prekey_device_replaced" || why=="prekey_invalid_material" ||
+                                      why=="identity_version_mismatch" ||
                                       why=="session_timeout" || why=="trust_or_connection_required" || why=="draft_not_sent");
                 break;
             }

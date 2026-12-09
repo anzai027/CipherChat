@@ -10,8 +10,11 @@ public:
     bool ready() const { return active; }
     bool bind(const QUuid &account, int device, const QByteArray &identity);
     int available(const QUuid &account);
-    bool upload(const QUuid &account, const QByteArray &bundle);
-    QByteArray claim(const QUuid &owner, const QUuid &requester, const QUuid &request);
+    static qint64 slot(const QByteArray &key, const QByteArray &bundle);
+    QString upload(const QUuid &account, const QByteArray &key, const QByteArray &bundle);
+    struct Claim { QByteArray data; QString error; };
+    Claim claim(const QUuid &owner, const QUuid &requester, const QUuid &request,
+                const QByteArray &expected = {});
 private:
     QSqlDatabase db;
     bool active = false;

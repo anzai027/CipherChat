@@ -25,6 +25,7 @@ public:
     Result reset() { return call(14); }
     Result sign(const QByteArray &digest);
     static bool verify(const QByteArray &key, const QByteArray &digest, const QByteArray &signature);
+    static bool validBundle(const QByteArray &key, const QByteArray &bundle);
     Result bundle();
     Result issue();
     Result trust(const QByteArray &key);

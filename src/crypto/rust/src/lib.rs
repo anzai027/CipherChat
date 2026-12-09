@@ -126,6 +126,16 @@ pub unsafe extern "C" fn cc_verify(key: *const u8, digest: *const u8, signature:
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cc_validate_bundle(key: *const u8, data: *const u8, size: usize) -> i32 {
+    if key.is_null() || data.is_null() || size == 0 || size > 16384 {
+        return Error::Invalid as i32;
+    }
+    guard(|| state::validate_bundle(
+        unsafe { slice::from_raw_parts(data, size) }, unsafe { slice::from_raw_parts(key, 33) },
+    ))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cc_release(out: *mut Buffer) {
     if let Some(out) = unsafe { out.as_mut() } {
         if !out.data.is_null() {

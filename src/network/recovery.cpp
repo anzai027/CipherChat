@@ -1,6 +1,9 @@
 #include "accounts.h"
+#include "directory.h"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QLoggingCategory>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <sodium.h>
 
@@ -21,27 +24,57 @@ QByteArray Accounts::recovery(const QString &user) {
     return {};
 }
 
-bool Accounts::replace(const QUuid &id,int device,const QByteArray &key,const QByteArray &code) {
-    if (!active || id.isNull() || device<1 || device>127 || key.size()!=33 || code.size()!=24 || !db.transaction())
-        return false;
-    const auto account=id.toRfc4122();
+namespace {
+Q_LOGGING_CATEGORY(recoveryLog, "cipherchat.recovery", QtWarningMsg)
+}
+
+QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const QByteArray &code,
+                          const QList<QByteArray> &bundles) {
+    if (id.isNull() || device<1 || device>127 || key.size()!=33 || code.size()!=24)
+        return "invalid_recovery";
+    if (bundles.size()!=2) return "invalid_bundle";
+    const auto first=Directory::slot(key,bundles[0]), second=Directory::slot(key,bundles[1]);
+    if (!first || !second || first==second) return "invalid_bundle";
     QSqlQuery query(db);
-    auto step=[&](const QString &sql,const QList<QVariant> &args) {
-        if (!query.prepare(sql)) return false;
-        for (const auto &arg : args) query.addBindValue(arg);
-        return query.exec();
+    if (!active || !query.exec("BEGIN")) {
+        qCWarning(recoveryLog) << "stage=begin sqlite=" << query.lastError().nativeErrorCode().toInt();
+        return "recovery_storage";
+    }
+    const auto account=id.toRfc4122();
+    auto step=[&](const char *stage,const QString &sql,const QList<QVariant> &args,bool row=false) {
+        if (query.prepare(sql)) {
+            for (const auto &arg : args) query.addBindValue(arg);
+            if (query.exec() && (!row || query.numRowsAffected()==1)) return true;
+        }
+        qCWarning(recoveryLog) << "stage=" << stage << "sqlite=" << query.lastError().nativeErrorCode().toInt();
+        return false;
+    };
+    auto fail=[&](QString reason) {
+        query.finish();
+        if (!query.exec("ROLLBACK"))
+            qCWarning(recoveryLog) << "stage=rollback sqlite=" << query.lastError().nativeErrorCode().toInt();
+        return reason;
     };
     const auto digest=QCryptographicHash::hash(code,QCryptographicHash::Sha256);
-    if (!step("DELETE FROM recovery WHERE account=? AND digest=? AND expires>?",
-              {account,digest,QDateTime::currentSecsSinceEpoch()}) || query.numRowsAffected()!=1 ||
-        !step("UPDATE accounts SET identity=?,device=? WHERE id=? AND identity<>?",
-              {key,device,account,key}) || query.numRowsAffected()!=1 ||
-        !step("DELETE FROM bundles WHERE account=? OR claimant=?",{account,account}) ||
-        !step("UPDATE devices SET identity=?,device=? WHERE account=?",{key,device,account}) ||
-        !step("DELETE FROM envelopes WHERE sender=? OR recipient=?",{account,account}) ||
-        !revoke(id) || !db.commit()) {
-        db.rollback();
-        return false;
+    if (!step("code","DELETE FROM recovery WHERE account=? AND digest=? AND expires>?",
+              {account,digest,QDateTime::currentSecsSinceEpoch()})) return fail("recovery_storage");
+    if (query.numRowsAffected()!=1) return fail("invalid_recovery");
+    if (!step("identity","UPDATE accounts SET identity=?,device=?,generation=generation+1 WHERE id=? AND identity<>?",
+              {key,device,account,key},true) ||
+        !step("old_bundles","DELETE FROM bundles WHERE account=? OR claimant=?",{account,account}) ||
+        !step("device","INSERT INTO devices(account,device,identity) VALUES(?,?,?) "
+              "ON CONFLICT(account) DO UPDATE SET device=excluded.device,identity=excluded.identity",
+              {account,device,key},true) ||
+        !step("old_ciphertext","DELETE FROM envelopes WHERE sender=? OR recipient=?",{account,account}) ||
+        !revoke(id)) return fail("recovery_storage");
+    for (int i=0;i<bundles.size();++i) {
+        if (!step("initial_bundle","INSERT INTO bundles(account,slot,material) VALUES(?,?,?)",
+                  {account,i==0 ? first : second,bundles[i]},true)) return fail("recovery_storage");
     }
-    return true;
+    if (!query.exec("COMMIT")) {
+        qCWarning(recoveryLog) << "stage=commit sqlite=" << query.lastError().nativeErrorCode().toInt();
+        return fail("recovery_storage");
+    }
+    qCInfo(recoveryLog) << "stage=commit stock=2";
+    return {};
 }

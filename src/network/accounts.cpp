@@ -46,8 +46,11 @@ Accounts::Accounts(const QString &path)
             device INTEGER NOT NULL CHECK(device BETWEEN 1 AND 127),
             identity BLOB NOT NULL UNIQUE CHECK(length(identity)=33),
             password BLOB NOT NULL, name TEXT NOT NULL,
-            avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT ''
+            avatar TEXT NOT NULL DEFAULT '', bio TEXT NOT NULL DEFAULT '',
+            generation INTEGER NOT NULL DEFAULT 1
         ))sql") && createRelations() && createSessions();
+    if (active && !query.exec("SELECT generation FROM accounts LIMIT 0"))
+        active = query.exec("ALTER TABLE accounts ADD COLUMN generation INTEGER NOT NULL DEFAULT 1");
 }
 
 Accounts::~Accounts() {
@@ -131,13 +134,13 @@ QString Accounts::change(const QUuid &id, const QByteArray &previous, const QByt
 
 QJsonObject Accounts::profile(const QUuid &id) {
     QSqlQuery query(db);
-    query.prepare("SELECT username,name,avatar,bio,device,identity FROM accounts WHERE id=?");
+    query.prepare("SELECT username,name,avatar,bio,device,identity,generation FROM accounts WHERE id=?");
     query.addBindValue(id.toRfc4122());
     if (!active || !query.exec() || !query.next()) return {};
     return {{"account",id.toString(QUuid::WithoutBraces)},{"username",query.value(0).toString()},
             {"name",query.value(1).toString()},{"avatar",query.value(2).toString()},
             {"bio",query.value(3).toString()},{"device",query.value(4).toInt()},
-            {"key",QString::fromLatin1(query.value(5).toByteArray().toBase64())}};
+            {"key",QString::fromLatin1(query.value(5).toByteArray().toBase64())},{"generation",query.value(6).toLongLong()}};
 }
 
 QString Accounts::update(const QUuid &id, const QString &name, const QString &avatar, const QString &bio) {

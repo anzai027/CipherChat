@@ -28,7 +28,8 @@ public:
     bool revoke(const QUuid &id);
     QByteArray recovery(const QString &user);
     QUuid recoveryAccount(const QString &user,const QByteArray &password,const QByteArray &code);
-    bool replace(const QUuid &id,int device,const QByteArray &key,const QByteArray &code);
+    QString replace(const QUuid &id,int device,const QByteArray &key,const QByteArray &code,
+                    const QList<QByteArray> &bundles);
 
 private:
     bool createRelations();

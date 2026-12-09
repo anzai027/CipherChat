@@ -113,7 +113,12 @@ private slots:
         QCOMPARE(ticket.size(),24);
         const auto original=host.accounts.profile(QUuid(peer));
         const auto other=QByteArray::fromBase64(host.accounts.profile(QUuid(owner)).value("key").toString().toLatin1());
-        QVERIFY(!host.accounts.replace(QUuid(peer),2,other,ticket));
+        QVERIFY(QFile::copy(folder.filePath("alice"),folder.filePath("copy")));
+        Device copy(folder.filePath("copy"));
+        QCOMPARE(copy.identity().data,other);
+        const auto first=copy.issue(), second=copy.issue();
+        QVERIFY(first.ok() && second.ok());
+        QCOMPARE(host.accounts.replace(QUuid(peer),2,other,ticket,{first.data,second.data}),"recovery_storage");
         QCOMPARE(host.accounts.profile(QUuid(peer)),original);
         QCOMPARE(host.spool.fetch(QUuid(peer),QDateTime::currentSecsSinceEpoch()).size(),1);
         const auto code=QString::fromLatin1(ticket.toBase64());

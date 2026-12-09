@@ -82,6 +82,7 @@ void Messenger::recoverAccount(QString host,quint16 port,QString ca,QString user
     if (phase) return;
     reconnect.stop(); attempts=0; ticket.clear(); closing=false;
     this->host=host; this->port=port; this->ca=ca; loginName=user;
+    recoveryStock=false;
     credentials={{"username",user},{"password",password},{"mode","recover"},{"recovery",code}};
     login(host,port,ca,user);
     if (!phase) credentials={};
@@ -135,6 +136,11 @@ void Messenger::historySettings(const QString &account,bool pinned,bool muted) {
 }
 QString Messenger::address() const { return token(device.address().account); }
 bool Messenger::write(QString type,QJsonObject fields) { return Protocol::write(socket,{type,fields}); }
+bool Messenger::writePeer(QString type,const QString &account,QJsonObject fields) {
+    fields.insert("to",account);
+    if (accountSession) fields.insert("generation",people.value(account).value("generation"));
+    return write(type,fields);
+}
 void Messenger::logout() {
     reconnect.stop();
     const bool request=phase==4 && !ticket.isEmpty();
@@ -154,7 +160,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     for (const auto &id : drafts.keys()) emit result(id,false,reliable ? "draft_not_sent" : reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
-    receipts.clear(); resumed.clear(); reliable=false;
+    receipts.clear(); resumed.clear(); reliable=false; accountSession=false; recoveryStock=false;
     closing=false;
     if (again) {
         reconnect.start(500<<std::min(attempts++,4));
@@ -230,14 +236,24 @@ void Messenger::frame(const Message &message) {
         auto proof = device.sign(SecureRouter::digest(profile,nonce,socket.peerCertificate()));
         phase = 3;
         auto fields = credentials.value("mode")=="recover" ? credentials : std::exchange(credentials,{});
+        if (fields.value("mode")=="recover" && recoveryStock) {
+            QJsonArray materials;
+            for (int i=0;i<2;++i) {
+                const auto bundle=device.issue();
+                if (!bundle.ok()) return stop("prekey_storage");
+                materials.append(pack(bundle.data));
+            }
+            fields.insert("bundles",materials);
+        }
         fields.insert("signature",pack(proof.data));
         if (!proof.ok() || !write("proof",fields)) stop("proof_failed");
         return;
     }
     if (phase==3 && message.type=="recover_account") {
         const auto id=QUuid(f.value("account").toString());
-        if (credentials.value("mode")!="recover" || history || id.isNull() || id==device.address().account ||
+        if (credentials.value("mode")!="recover" || recoveryStock || history || id.isNull() ||
             !device.adopt(id)) return stop("recovery_requires_fresh_profile");
+        recoveryStock=true;
         profile.insert("account",address());
         phase=2;
         if (!write("hello",profile)) stop("recovery_failed");
@@ -247,7 +263,10 @@ void Messenger::frame(const Message &message) {
         const int available = f.value("stock").toInt(-1);
         if (available < 0) return stop("invalid_inventory");
         credentials={};
-        if (f.value("profile").isObject()) {
+        accountSession=f.value("profile").isObject();
+        if (recoveryStock && (available<2 || !accountSession)) return stop("prekey_not_ready");
+        recoveryStock=false;
+        if (accountSession) {
             if (f.value("profile").toObject().value("account").toString()!=address() || !device.registerAccount())
                 return stop("device_storage_unavailable");
             if (!history && !historyPath.isEmpty())
@@ -288,6 +307,20 @@ void Messenger::frame(const Message &message) {
             if (ep.account.isNull() || row.value("device").toInt() < 1 || row.value("device").toInt() > 127 ||
                 token(ep.account) != account || next.contains(account) || unpack(row.value("key")).size() != 33)
                 return stop("invalid_roster");
+            if (accountSession) {
+                const auto generation=row.value("generation").toInteger();
+                const auto before=people.value(account);
+                const auto previous=before.value("generation").toInteger();
+                if (generation < 1) return stop("invalid_roster");
+                if (generation < previous) {
+                    next.insert(account,before);
+                    contacts.append(before);
+                    continue;
+                }
+                if (generation == previous && (before.value("key")!=row.value("key") ||
+                                               before.value("device")!=row.value("device")))
+                    return stop("identity_version_mismatch");
+            }
             next.insert(account,row);
             if ((people.contains(account) && (people.value(account).value("key") != row.value("key") || people.value(account).value("device") != row.value("device"))) || device.check(ep,unpack(row.value("key"))) == "changed")
                 conflicts.insert(account);
@@ -326,7 +359,8 @@ void Messenger::frame(const Message &message) {
     if (message.type == "bundle") {
         if (requests.value(from) != id || !drafts.contains(id) || conflicts.contains(from)) return stop("unexpected_bundle");
         requests.remove(from);
-        const bool ok = device.establish(endpoint(from),unpack(f.value("material"))).ok();
+        const bool current = !accountSession || f.value("generation")==people.value(from).value("generation");
+        const bool ok = current && device.establish(endpoint(from),unpack(f.value("material"))).ok();
         auto keys = drafts.keys();
         std::sort(keys.begin(),keys.end(),[this](const QString &a,const QString &b){
             return drafts.value(a).position < drafts.value(b).position;
@@ -351,7 +385,7 @@ void Messenger::frame(const Message &message) {
         auto result = device.open(endpoint(from),QUuid(id),cipher,&receipt,history!=nullptr);
         if (!flushHistory()) { emit notice("history_storage_unavailable"); return; }
         if (!receipt.cipher.isEmpty()) {
-            if (write("sealed",{{"to",from},{"id",token(receipt.id)},{"cipher",pack(receipt.cipher)}})) {
+            if (writePeer("sealed",from,{{"id",token(receipt.id)},{"cipher",pack(receipt.cipher)}})) {
                 if (reliable) receipts.insert(token(receipt.id),{from,id});
             } else emit notice("receipt_pending");
         } else if (reliable && (receipt.delivered || receipt.read || result.error == CryptoEngine::Error::Duplicate)) {
@@ -383,7 +417,7 @@ QString Messenger::send(const QString &account,const QString &text,QString id,co
         drafts.insert(id,{account,text,reply,QDeadlineTimer(5000),++sequence});
         if (!requests.contains(account)) {
             requests.insert(account,id);
-            if (!write("claim",{{"to",account},{"id",id}})) {
+            if (!writePeer("claim",account,{{"id",id}})) {
                 requests.remove(account); drafts.remove(id); emit result(id,false,"claim_failed");
             }
         }
@@ -400,6 +434,6 @@ void Messenger::transmit(const QString &account,const QString &id,const QString 
 bool Messenger::retry(const QString &account,const QString &id) {
     if (phase != 4 || !people.contains(account) || conflicts.contains(account) || !flushHistory()) return false;
     const auto bytes = device.retry(endpoint(account),QUuid(id));
-    if (bytes.isEmpty() || !write("sealed",{{"to",account},{"id",id},{"cipher",pack(bytes)}})) return false;
+    if (bytes.isEmpty() || !writePeer("sealed",account,{{"id",id},{"cipher",pack(bytes)}})) return false;
     pending.insert(id,QDeadlineTimer(5000)); return true;
 }
