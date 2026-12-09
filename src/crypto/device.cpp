@@ -162,13 +162,6 @@ QByteArray Device::retry(const CryptoEngine::Endpoint &peer, const QUuid &id) co
     return QByteArray::fromBase64(item.value("cipher").toString().toLatin1());
 }
 
-bool Device::acknowledge(const QUuid &id) {
-    if (!active || !queue.contains(token(id))) return false;
-    queue.remove(token(id));
-    if (!persist()) active = false;
-    return active;
-}
-
 bool Device::session(const CryptoEngine::Endpoint &peer) {
     return select(peer).ok() && engine.session().data == QByteArray(1, char(1));
 }

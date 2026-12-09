@@ -25,7 +25,6 @@ public:
     struct Receipt { QUuid id; QByteArray cipher; bool delivered = false; QUuid original; };
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher, Receipt *receipt = nullptr);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
-    bool acknowledge(const QUuid &id);
 private:
     Result change(const std::function<Result()> &operation);
     bool persist();

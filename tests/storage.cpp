@@ -39,11 +39,14 @@ private slots:
         QVERIFY(sender.retry(carol.address(), id).isEmpty());
         QVERIFY(!bob.open(alice, QUuid::createUuid(), bytes).ok());
         QVERIFY(!carol.open(alice, id, bytes).ok());
-        QCOMPARE(bob.open(alice, id, bytes).data, "private content");
+        Device::Receipt receipt;
+        QCOMPARE(bob.open(alice, id, bytes, &receipt).data, "private content");
         QCOMPARE(bob.open(alice, id, bytes).error, CryptoEngine::Error::Duplicate);
         auto reply = QUuid::createUuid();
         QCOMPARE(sender.open(bob.address(), reply, bob.seal(alice, reply, "ok").data).data, "ok");
-        QVERIFY(sender.acknowledge(id));
+        Device::Receipt confirmed;
+        QVERIFY(sender.open(bob.address(),receipt.id,receipt.cipher,&confirmed).ok());
+        QVERIFY(confirmed.delivered && confirmed.original==id);
         QVERIFY(sender.retry(bob.address(), id).isEmpty());
         QVERIFY(QFile::rename(path, path + ".previous"));
         QVERIFY(QDir().mkdir(path));
@@ -83,6 +86,9 @@ private slots:
             CryptoEngine engine(CryptoEngine::Role::Alice);
             id = engine.identity().data;
             QVERIFY(!id.isEmpty());
+            CryptoEngine bob(CryptoEngine::Role::Bob);
+            QVERIFY(engine.trust(bob.identity().data).ok());
+            QVERIFY(engine.establish(bob.bundle().data).ok());
             auto snapshot = engine.save();
             QVERIFY(snapshot.ok());
             Vault vault(path);
@@ -95,7 +101,7 @@ private slots:
             const auto protectedBytes=disk.readAll();
             QVERIFY(!protectedBytes.contains(snapshot.data));
             const auto record=QJsonDocument::fromJson(snapshot.data).object();
-            for (const auto &field : {"identity","single","signed","kyber"}) {
+            for (const auto &field : {"identity","single","signed","kyber","session"}) {
                 const auto array=record.value(field).toArray();
                 QVERIFY(!array.isEmpty());
                 QByteArray raw;
