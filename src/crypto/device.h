@@ -13,11 +13,17 @@ public:
     Result identity();
     Result sign(const QByteArray &digest) { return active ? engine.sign(digest) : Result{CryptoEngine::Error::Internal, {}}; }
     Result issue();
+    bool session(const CryptoEngine::Endpoint &peer);
+    bool verified(const CryptoEngine::Endpoint &peer);
+    bool verify(const CryptoEngine::Endpoint &peer, const QByteArray &number);
+    QJsonObject pending() const { return active ? queue : QJsonObject{}; }
     Result trust(const CryptoEngine::Endpoint &peer, const QByteArray &key);
+    QString check(const CryptoEngine::Endpoint &peer, const QByteArray &key) const;
     Result number(const CryptoEngine::Endpoint &peer);
     Result establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle);
     Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body);
-    Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher);
+    struct Receipt { QUuid id; QByteArray cipher; bool delivered = false; QUuid original; };
+    Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher, Receipt *receipt = nullptr);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
     bool acknowledge(const QUuid &id);
 private:
@@ -27,6 +33,7 @@ private:
     Vault vault;
     CryptoEngine engine{CryptoEngine::Role::Alice};
     CryptoEngine::Endpoint local{};
-    QJsonObject queue;
+    QJsonObject queue, verifiedNumbers, bindings, receipts;
+    QStringList order;
     bool active = false;
 };

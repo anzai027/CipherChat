@@ -314,6 +314,7 @@ impl State {
                 self.trusted = Some(key.serialize().into());
                 return Ok(vec![]);
             }
+            13 => return Ok(vec![u8::from(self.session.is_some())]),
             12 => {
                 if data.len() != 32 {
                     return Err(Error::Invalid);

@@ -3,6 +3,10 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <cstdlib>
 
 class Storage : public QObject {
     Q_OBJECT
@@ -47,6 +51,29 @@ private slots:
         QVERIFY(!blocked.ok() && blocked.data.isEmpty());
         QVERIFY(!sender.ready());
     }
+    void crash() {
+        QTemporaryDir folder;
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(),{"--interrupt",folder.path()});
+        QVERIFY(child.waitForFinished(30000));
+        QCOMPARE(child.exitCode(),73);
+        Device sender(folder.filePath("sender")), recipient(folder.filePath("recipient"));
+        QVERIFY(sender.ready() && recipient.ready());
+        const auto queue=sender.pending();
+        QCOMPARE(queue.size(),1);
+        const QUuid id(queue.keys().first());
+        const auto cipher=sender.retry(recipient.address(),id);
+        Device::Receipt receipt;
+        QCOMPARE(recipient.open(sender.address(),id,cipher,&receipt).data,"interrupted");
+        QVERIFY(!receipt.cipher.isEmpty());
+        Device::Receipt again;
+        QCOMPARE(recipient.open(sender.address(),id,cipher,&again).error,CryptoEngine::Error::Duplicate);
+        QCOMPARE(again.cipher,receipt.cipher);
+        Device::Receipt delivered;
+        QVERIFY(sender.open(recipient.address(),again.id,again.cipher,&delivered).ok());
+        QVERIFY(delivered.delivered && delivered.original==id);
+        QVERIFY(sender.pending().isEmpty());
+    }
     void restart() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -65,7 +92,17 @@ private slots:
             QCOMPARE(other.save(snapshot.data), Vault::Status::Locked);
             QFile disk(path);
             QVERIFY(disk.open(QIODevice::ReadOnly));
-            QVERIFY(!disk.readAll().contains(snapshot.data));
+            const auto protectedBytes=disk.readAll();
+            QVERIFY(!protectedBytes.contains(snapshot.data));
+            const auto record=QJsonDocument::fromJson(snapshot.data).object();
+            for (const auto &field : {"identity","single","signed","kyber"}) {
+                const auto array=record.value(field).toArray();
+                QVERIFY(!array.isEmpty());
+                QByteArray raw;
+                for (const auto &v : array) raw.append(char(v.toInt()));
+                QVERIFY(!protectedBytes.contains(raw));
+                QVERIFY(!protectedBytes.contains(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+            }
         }
         Vault vault(path);
         QCOMPARE(vault.load(state), Vault::Status::Ok);
@@ -80,5 +117,18 @@ private slots:
         QVERIFY(state.isEmpty());
     }
 };
-QTEST_GUILESS_MAIN(Storage)
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    auto args=app.arguments();
+    if (args.size()==3 && args[1]=="--interrupt") {
+        QDir path(args[2]);
+        Device a(path.filePath("sender")), b(path.filePath("recipient"));
+        if (!a.trust(b.address(),b.identity().data).ok() || !b.trust(a.address(),a.identity().data).ok() ||
+            !a.establish(b.address(),b.issue().data).ok() ||
+            !a.seal(b.address(),QUuid::createUuid(),"interrupted").ok()) return 1;
+        std::_Exit(73);
+    }
+    Storage test;
+    return QTest::qExec(&test,argc,argv);
+}
 #include "storage.moc"
