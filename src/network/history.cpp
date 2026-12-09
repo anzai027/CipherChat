@@ -48,8 +48,8 @@ History::History(const QString &path,const QUuid &owner)
             cipher BLOB NOT NULL, UNIQUE(peer,message,mine)
         ))sql") || !query.exec("CREATE INDEX IF NOT EXISTS history_peer ON history(peer,seq)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS settings(peer TEXT PRIMARY KEY, pinned INTEGER, muted INTEGER)") ||
-        !query.exec("SELECT value FROM marker WHERE id=1")) return;
         !query.exec("CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY CHECK(id=1), cipher BLOB NOT NULL)") ||
+        !query.exec("SELECT value FROM marker WHERE id=1")) return;
     const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
     if (query.next()) {
         active=decrypt(query.value(0).toByteArray(),context)=="history-key-check";
@@ -142,8 +142,6 @@ bool History::seen(const QString &peer) {
     query.addBindValue(peer);
     return active && uuid(peer) && query.exec();
 }
-bool History::status(const QString &peer,const QString &id,int progress) {
-    QSqlQuery query(db);
 QStringList History::unseen(const QString &peer) {
     if (!active || !uuid(peer)) return {};
     QSqlQuery query(db);
@@ -159,6 +157,8 @@ bool History::seen(const QString &peer,const QString &id) {
     query.addBindValue(peer); query.addBindValue(id);
     return active && uuid(peer) && uuid(id) && query.exec();
 }
+bool History::status(const QString &peer,const QString &id,int progress) {
+    QSqlQuery query(db);
     query.prepare("UPDATE history SET progress=MAX(progress,?) WHERE peer=? AND message=? AND mine=1");
     query.addBindValue(progress); query.addBindValue(peer); query.addBindValue(id);
     return active && uuid(peer) && uuid(id) && query.exec();

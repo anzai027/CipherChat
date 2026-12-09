@@ -139,6 +139,10 @@ void Panel::settings(bool pinned,bool muted) {
 void Panel::seen() {
     if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer]{wire->historySeen(id);});
 }
+void Panel::setReading(bool value) {
+    reading=value;
+    if (reading) seen();
+}
 void Panel::quoteMessage(QString id,QString text) {
     if (!accountMode) return;
     quoted=id; quote=text.left(70); emit changed();
@@ -165,10 +169,6 @@ void Panel::load(qint64 before) {
                     return item.value("account")==id && item.value("id")==row.value("id") && item.value("mine")==mine;
                 });
                 if (found!=history.end()) {
-void Panel::setReading(bool value) {
-    reading=value;
-    if (reading) seen();
-}
                     if (found->value("body")=="已保存的密文") (*found)["body"]=row.value("body");
                     continue;
                 }
@@ -275,12 +275,14 @@ bool Panel::send(QString body) {
     if (state!="online" || !(accountMode ? details.contains(peer) : online.contains(peer)) || (trust!="unverified" && trust!="verified") ||
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    notice.clear();
     append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",quoted},{"status","等待确认"},{"pending",true}});
     QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply=quoted]{wire->send(account,body,id,reply);});
     quote.clear(); quoted.clear(); emit changed(); return true;
 }
 void Panel::refresh() {
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
+    for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());
     QList<QVariantMap> visible, people;
     for (const auto &row : std::as_const(history)) {
         const auto account=row.value("account").toString(); retained.insert(account);
@@ -301,6 +303,4 @@ void Panel::refresh() {
         return a.value("name").toString()<b.value("name").toString();
     });
     roster.replace(people); feed.replace(visible); emit changed();
-    notice.clear();
 }
-    for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());

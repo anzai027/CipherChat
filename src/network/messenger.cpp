@@ -70,10 +70,10 @@ void Messenger::login(QString host, quint16 port, QString ca, QString name) {
 void Messenger::loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
                              QString password, bool create) {
     if (phase) return;
-    credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
-    login(host,port,ca,name.isEmpty() ? user : name);
     reconnect.stop(); attempts=0; ticket.clear(); closing=false;
     this->host=host; this->port=port; this->ca=ca; loginName=user;
+    credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
+    login(host,port,ca,name.isEmpty() ? user : name);
     if (!phase) credentials = {};
 }
 void Messenger::changePassword(QString previous, QString password) {
@@ -82,6 +82,11 @@ void Messenger::changePassword(QString previous, QString password) {
 }
 void Messenger::accountAction(QString type,QJsonObject fields) {
     if (phase!=4 || !write(type,fields)) emit notice("account_unavailable");
+}
+QJsonObject Messenger::pendingMessages() const {
+    auto rows=device.pending();
+    for (const auto &id : rows.keys()) if (device.isRead(id)) rows.remove(id);
+    return rows;
 }
 bool Messenger::flushHistory() {
     if (!history) return true;
@@ -95,11 +100,6 @@ bool Messenger::flushHistory() {
         if (!saved || !device.forget(it.key())) return false;
     }
     if (!rows.isEmpty()) emit historyChanged(history->summary());
-QJsonObject Messenger::pendingMessages() const {
-    auto rows=device.pending();
-    for (const auto &id : rows.keys()) if (device.isRead(id)) rows.remove(id);
-    return rows;
-}
     return true;
 }
 QVariantMap Messenger::historyPage(const QString &account,qint64 before,const QString &search) {
@@ -136,6 +136,7 @@ void Messenger::logout() {
 }
 void Messenger::stop(const QString &reason,bool transient) {
     if (!phase) return;
+    const bool again=transient && !closing && !ticket.isEmpty() && attempts<6;
     phase = 0;
     timer.stop();
     socket.abort();
@@ -153,7 +154,6 @@ void Messenger::stop(const QString &reason,bool transient) {
         emit stopped(reason);
     }
 }
-    const bool again=transient && !closing && !ticket.isEmpty() && attempts<6;
 CryptoEngine::Endpoint Messenger::endpoint(const QString &account) const {
     return {QUuid(account),quint8(people.value(account).value("device").toInt())};
 }
@@ -214,12 +214,17 @@ void Messenger::frame(const Message &message) {
         const int available = f.value("stock").toInt(-1);
         if (available < 0) return stop("invalid_inventory");
         phase = 4;
+        ticket=unpack(f.value("session")); attempts=0;
         reliable=f.value("reliable").toBool();
         if (f.value("profile").isObject()) emit signedIn(f.value("profile").toObject());
         if (history) emit historyChanged(history->summary());
         timer.start(200);
         for (int i = available; i < 2; ++i) stock();
         emit online(); return;
+    }
+    if (phase==5) {
+        if (message.type=="logged_out") stop(f.value("revoked").toBool() ? "closed" : "logout_unconfirmed");
+        return;
     }
     if (phase != 4) return stop("invalid_response");
     if (message.type == "account_result") {
@@ -248,6 +253,7 @@ void Messenger::frame(const Message &message) {
             contacts.append(row);
         }
         people = next;
+        if (history && !history->cache(contacts)) emit notice("history_storage_unavailable");
         emit roster(contacts); emit updated();
         if (reliable) {
             const auto queue=device.pending();
@@ -258,18 +264,17 @@ void Messenger::frame(const Message &message) {
         }
         return;
     }
-        ticket=unpack(f.value("session")); attempts=0;
     if (message.type == "ack") {
         if (receipts.contains(id)) {
             const auto receipt=receipts.take(id);
             if (!write("consume",{{"from",receipt.first},{"id",receipt.second}})) emit notice("receipt_pending");
         }
         if (pending.remove(id)) {
+            if (device.isRead(id)) {
+                if (!device.retireRead(id)) emit notice("history_storage_unavailable");
+                return;
+            }
             if (history) {
-    if (phase==5) {
-        if (message.type=="logged_out") stop(f.value("revoked").toBool() ? "closed" : "logout_unconfirmed");
-        return;
-    }
                 const auto peer=device.pending().value(id).toObject().value("to").toString().section('/',0,0);
                 if (!peer.isEmpty() && !history->status(peer,id,1)) emit notice("history_storage_unavailable");
             }
@@ -294,7 +299,6 @@ void Messenger::frame(const Message &message) {
     if (message.type == "sealed") {
         if (!people.contains(from) || conflicts.contains(from) || QUuid(id).isNull()) {
             emit notice("identity_conflict"); return;
-        if (history && !history->cache(contacts)) emit notice("history_storage_unavailable");
         }
         if (device.check(endpoint(from),unpack(people.value(from).value("key"))) != "known") {
             if (held[from].size() >= (reliable ? 8 : 4) || held.size() > 32) return stop("unaccepted_message_limit");
@@ -311,14 +315,11 @@ void Messenger::frame(const Message &message) {
             } else emit notice("receipt_pending");
         } else if (reliable && (receipt.delivered || receipt.read || result.error == CryptoEngine::Error::Duplicate)) {
             if (!write("consume",{{"from",from},{"id",id}})) emit notice("receipt_pending");
-            if (device.isRead(id)) {
-                if (!device.retireRead(id)) emit notice("history_storage_unavailable");
-                return;
-            }
         }
         if (receipt.delivered) {
             emit delivered(token(receipt.original)); return;
         }
+        if (receipt.read) { emit read(token(receipt.original)); return; }
         if (result.error == CryptoEngine::Error::Duplicate && !receipt.cipher.isEmpty()) return;
         if (!result.ok()) { emit notice(result.error == CryptoEngine::Error::Duplicate ? "duplicate" : "decrypt_failed"); return; }
         emit received(from,QString::fromUtf8(result.data));
@@ -361,4 +362,3 @@ bool Messenger::retry(const QString &account,const QString &id) {
     if (bytes.isEmpty() || !write("sealed",{{"to",account},{"id",id},{"cipher",pack(bytes)}})) return false;
     pending.insert(id,QDeadlineTimer(5000)); return true;
 }
-        if (receipt.read) { emit read(token(receipt.original)); return; }

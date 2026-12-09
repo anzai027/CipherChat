@@ -28,19 +28,19 @@ public:
                 Receipt *receipt = nullptr, bool archive = false);
     QJsonObject archived() const { return active ? journal : QJsonObject{}; }
     bool forget(const QString &entry);
-    QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
-private:
-    Result change(const std::function<Result()> &operation);
     QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
     bool isRead(const QString &id) const { return queue.value(id).toObject().contains("read"); }
     bool retireRead(const QString &id);
+    QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
+private:
+    Result change(const std::function<Result()> &operation);
     bool persist();
     Result select(const CryptoEngine::Endpoint &peer);
     void record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine,const QByteArray &body,const QString &reply);
+    void recordProgress(const CryptoEngine::Endpoint &peer,const QUuid &id,int progress);
     Vault vault;
     CryptoEngine engine{CryptoEngine::Role::Alice};
     CryptoEngine::Endpoint local{};
-    void recordProgress(const CryptoEngine::Endpoint &peer,const QUuid &id,int progress);
     QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
     QStringList order;
     bool active = false;

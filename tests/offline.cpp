@@ -111,6 +111,7 @@ private slots:
         bob=std::make_unique<Messenger>(folder.filePath("bob"),true);
         QSignalSpy received(bob.get(),&Messenger::received);
         bob->loginAccount("localhost",port,ca,{},"bob",password,false);
+        QTRY_COMPARE(loginA.size(),2);
         QTRY_COMPARE(received.size(),1);
         QCOMPARE(received.first().at(0).toString(),a);
         QCOMPARE(received.first().at(1).toString(),text);
@@ -118,11 +119,6 @@ private slots:
         QCOMPARE(delivered.first().first().toString(),id);
         QVERIFY(!alice.pendingMessages().contains(id));
         QTRY_VERIFY(host->spool.fetch(QUuid(b),QDateTime::currentSecsSinceEpoch()).isEmpty());
-    }
-};
-QTEST_GUILESS_MAIN(OfflineTest)
-#include "offline.moc"
-        QTRY_COMPARE(loginA.size(),2);
         QCOMPARE(alice.historyPage(b,0).value("rows").toList().first().toMap().value("body").toString(),text);
         QCOMPARE(bob->historyPage(a,0).value("rows").toList().first().toMap().value("body").toString(),text);
         QVERIFY(read.isEmpty());
@@ -136,3 +132,7 @@ QTEST_GUILESS_MAIN(OfflineTest)
         alice.send(b,"引用前一条",{},id);
         QTRY_COMPARE(received.size(),2);
         QCOMPARE(bob->historyPage(a,0).value("rows").toList().last().toMap().value("reply").toString(),id);
+    }
+};
+QTEST_GUILESS_MAIN(OfflineTest)
+#include "offline.moc"

@@ -18,8 +18,8 @@ public:
     void logout();
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
-    bool historyClear(const QString &account);
     QJsonArray cachedContacts() { return history ? history->contacts() : QJsonArray{}; }
+    bool historyClear(const QString &account);
     void historySeen(const QString &account);
     void historySettings(const QString &account,bool pinned,bool muted);
     bool accept(const QString &account);
@@ -41,9 +41,9 @@ signals:
     void historyChanged(QVariantMap summary);
     void result(QString id, bool accepted, QString reason);
     void delivered(QString id);
+    void read(QString id);
     void updated();
 private:
-    void read(QString id);
     void frame(const Message &message);
     void stop(const QString &reason,bool transient=false);
     void stock();
@@ -55,10 +55,10 @@ private:
     std::unique_ptr<History> history;
     QSslSocket socket;
     QTimer timer;
+    QTimer reconnect;
     Protocol protocol;
     QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
-    QTimer reconnect;
     QSet<QString> conflicts, replenished;
     struct Draft { QString peer, body, reply; QDeadlineTimer deadline; quint64 position; };
     quint64 sequence = 0;
@@ -68,11 +68,11 @@ private:
     QMap<QString,QList<Message>> held;
     QMap<QString, QPair<QString,QString>> receipts;
     QSet<QString> resumed;
-    bool reliable = false;
-    int phase = 0;
-};
     QString host, ca, loginName;
     QByteArray ticket;
     quint16 port=0;
     int attempts=0;
     bool closing=false;
+    bool reliable = false;
+    int phase = 0;
+};
