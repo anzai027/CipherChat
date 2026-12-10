@@ -556,3 +556,9 @@ IPv4 对照两轮共 16 组全部退出 0。两种模式分别收到 32,400 条�
 | 旧版 Signal | 2 | 109.038 | 91.7 | 513.482 / 1199.986 / 1751.717 |
 
 旧链路使用隔离夹具。正式账号专项使用账号鉴权、好友授权及 SQLite 密文队列，单独记录。补跑与开发复验存在时间重叠，以上数据用于回归核对。原始测量保存在本机 `build/recovery-evidence/fixed-legacy-*.jsonl`。
+
+## v0.5.0 发布确认
+
+负责人指定的修复候选 `1fd3a6022996f92d111937322278f6c86a1bbf07` 已有隔离构建及全量回归记录，CTest 15/15、149.01 秒、退出码 0。REC-01 至 REC-15 分布在原 `recovery` 用例和新增设备恢复入口的两个 Qt Test 用例中。50 次定向回归逐次检查新设备首条消息及认证回执。[逐次记录](evidence/recovery/recovery-50.csv) · [恢复专项覆盖](v0.5.0-device-recovery-fix.md#测试覆盖)
+
+发布文档提交产生新的最终候选后，在独立工作树与全新 `build/publish-v050` 目录用上文相同的 Windows x64 Release 参数复验。先运行全部 15 项 CTest，并用 `ctest --test-dir build/publish-v050 -j 1 -R '^cipherchat\.(accounts|auth|profile_workload)$' --output-on-failure --no-tests=error` 单独运行正式账号路径。`main` 快进后，使用相同 Release 二进制复核启动、认证和离线收发。旧版 TLS 和旧版 Signal 负载沿用修复专项的实测记录，正式账号百人压力测试在 v0.5.1 单独进行。
