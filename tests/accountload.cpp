@@ -8,7 +8,6 @@
 #include <QTest>
 #include <QThread>
 #include <cstdio>
-#include <memory>
 #include <random>
 #include <stdexcept>
 #include <type_traits>
@@ -220,7 +219,7 @@ int main(int argc,char **argv) {
         const auto begin=clock.elapsed();
         QList<qint64> delays, saved, reads;
         qint64 stable=0, history=0, receiptPhase=0;
-        int sent=0, opened=0, delivered=0, read=0;
+        int sent=0, opened=0, delivered=0, read=0, unconfirmed=0;
         std::mt19937 random(501);
         QJsonArray snapshots;
         do {
@@ -237,9 +236,10 @@ int main(int argc,char **argv) {
                 receiptPhase+=clock.elapsed()-mark;
                 for (const auto &id : ids) {
                     const auto packet=samples.take(id);
-                    ensure(packet.saved && packet.opened && packet.delivered && packet.read,"missing phase");
+                    ensure(packet.opened && packet.delivered && packet.read,"missing authenticated phase");
                     delays.append((packet.delivered-packet.start)/1000);
-                    saved.append((packet.saved-packet.start)/1000);
+                    if (packet.saved) saved.append((packet.saved-packet.start)/1000);
+                    else ++unconfirmed;
                     reads.append((packet.read-packet.start)/1000);
                     ++opened; ++delivered; ++read;
                 }
@@ -283,9 +283,8 @@ int main(int argc,char **argv) {
         const auto ended=clock.elapsed();
         for (auto &client : clients)
             ensure(client.call([](Messenger &wire){return wire.pendingMessages().isEmpty();}),"pending ciphertext");
-        ensure(!duplicates,"duplicates");
         const auto report=QJsonObject{{"clients",count},{"sent",sent},{"opened",opened},{"delivered",delivered},
-            {"read",read},{"duplicates",duplicates},{"lost",sent-delivered},{"login_ms",logged-logins},
+            {"read",read},{"stored_unconfirmed",unconfirmed},{"duplicates",duplicates},{"lost",sent-delivered},{"login_ms",logged-logins},
             {"sessions_ms",established-first},{"stable_ms",stable},{"read_phase_ms",receiptPhase},
             {"history_check_ms",history},{"total_ms",ended-begin},{"offline",offline},{"reconnects",reconnects},
             {"server_restarts",restarts},{"p50_us",percentile(delays,50)},{"p95_us",percentile(delays,95)},
@@ -295,7 +294,7 @@ int main(int argc,char **argv) {
         std::puts(QJsonDocument(report).toJson(QJsonDocument::Compact).constData());
         server.terminate();
         if (!server.waitForFinished(3000)) {server.kill(); server.waitForFinished();}
-        return 0;
+        return duplicates || unconfirmed ? 3 : 0;
     } catch (const std::exception &error) {
         std::fprintf(stderr,"account-load clients=%d elapsed_ms=%lld failure=%s\n",count,
                      static_cast<long long>(clock.elapsed()),error.what());

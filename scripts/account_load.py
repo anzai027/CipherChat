@@ -48,12 +48,11 @@ def main():
                         log.write_text(result.stdout + result.stderr, encoding="utf-8")
                         row = {"build": name, "clients": count, "round": run,
                                "exit_code": result.returncode, "log": log.name}
-                        if not result.returncode:
-                            metrics = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-                            if len(metrics) == 1:
-                                row.update(metrics[0])
-                            else:
-                                row["error"] = "missing metrics"
+                        metrics = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+                        if len(metrics) == 1:
+                            row.update(metrics[0])
+                        elif not result.returncode:
+                            row["error"] = "missing metrics"
                         failed |= bool(result.returncode or "error" in row)
                         print(json.dumps(row), file=results, flush=True)
     return int(failed)
