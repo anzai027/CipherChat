@@ -6,20 +6,45 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <cstdio>
 #include <memory>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 #include <windows.h>
 #include <psapi.h>
 
 namespace {
 struct Client {
-    std::unique_ptr<Messenger> wire;
+    QThread thread;
+    Messenger *wire=nullptr;
     QString user, account, path;
     QJsonArray roster;
     int online=0, stopped=0;
+
+    ~Client() { thread.quit(); thread.wait(); }
+    void start() {
+        auto *worker=new QObject;
+        worker->moveToThread(&thread);
+        QObject::connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
+        thread.start();
+        QMetaObject::invokeMethod(worker,[this,worker]{
+            wire=new Messenger(path,true);
+            wire->setParent(worker);
+            account=wire->address();
+        },Qt::BlockingQueuedConnection);
+    }
+    void post(auto run) {
+        QMetaObject::invokeMethod(wire,[device=wire,run]{run(*device);},Qt::QueuedConnection);
+    }
+    auto call(auto run) {
+        using Type=decltype(run(*wire));
+        Type result{};
+        QMetaObject::invokeMethod(wire,[&]{result=run(*wire);},Qt::BlockingQueuedConnection);
+        return result;
+    }
 };
 struct Sample {
     QString from, to, body;
@@ -102,7 +127,9 @@ int main(int argc,char **argv) {
     };
     auto login=[&](Client &client,bool create) {
         const auto before=client.online;
-        client.wire->loginAccount("127.0.0.1",port,ca,client.user,client.user,password,create);
+        client.post([=,user=client.user](Messenger &wire){
+            wire.loginAccount("127.0.0.1",port,ca,user,user,password,create);
+        });
         await([&]{return client.online==before+1;},"account login");
         QTest::qWait(175);
     };
@@ -111,7 +138,7 @@ int main(int argc,char **argv) {
         const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
         const auto text=QString("%1:%2:").arg(index).arg(serial).leftJustified(1024,'x');
         samples.insert(id,{a.account,b.account,text,clock.nsecsElapsed()});
-        a.wire->send(b.account,text,id);
+        a.post([to=b.account,text,id](Messenger &wire){wire.send(to,text,id);});
         return id;
     };
     auto receive=[&](const QString &id, qint64 Sample::*field) {
@@ -124,23 +151,22 @@ int main(int argc,char **argv) {
             auto &client=clients[i];
             client.user="fixture"+QString::number(i);
             client.path=folder.filePath(client.user);
-            client.wire=std::make_unique<Messenger>(client.path,true);
-            client.account=client.wire->address();
-            QObject::connect(client.wire.get(),&Messenger::online,[&client]{++client.online;});
-            QObject::connect(client.wire.get(),&Messenger::stopped,[&client,&failure](const QString &reason) {
+            client.start();
+            QObject::connect(client.wire,&Messenger::online,&app,[&client]{++client.online;});
+            QObject::connect(client.wire,&Messenger::stopped,&app,[&client,&failure](const QString &reason) {
                 ++client.stopped;
                 if (reason!="closed" && reason!="reconnecting") failure=reason;
             });
-            QObject::connect(client.wire.get(),&Messenger::roster,[&client](const QJsonArray &rows){client.roster=rows;});
-            QObject::connect(client.wire.get(),&Messenger::notice,[&](const QString &reason) {
+            QObject::connect(client.wire,&Messenger::roster,&app,[&client](const QJsonArray &rows){client.roster=rows;});
+            QObject::connect(client.wire,&Messenger::notice,&app,[&](const QString &reason) {
                 if (reason!="duplicate" && reason!="contact_updated") failure=reason;
             });
-            QObject::connect(client.wire.get(),&Messenger::result,[&](const QString &id,bool ok,const QString &reason) {
+            QObject::connect(client.wire,&Messenger::result,&app,[&](const QString &id,bool ok,const QString &reason) {
                 if (!samples.contains(id)) return;
                 if (ok) samples[id].saved=clock.nsecsElapsed();
                 else if (reason!="delivery_unknown") failure=reason;
             });
-            QObject::connect(client.wire.get(),&Messenger::receivedMessage,
+            QObject::connect(client.wire,&Messenger::receivedMessage,&app,
                              [&,i](const QString &from,const QString &id,const QString &text,const QString &) {
                 auto it=samples.find(id);
                 if (it==samples.end() || it->from!=from || it->to!=clients[i].account || it->body!=text) failure="unexpected plaintext";
@@ -153,39 +179,40 @@ int main(int argc,char **argv) {
                 else if ((*it).*field) ++duplicates;
                 else (*it).*field=clock.nsecsElapsed();
             };
-            QObject::connect(client.wire.get(),&Messenger::delivered,[receipt](const QString &id){receipt(id,&Sample::delivered);});
-            QObject::connect(client.wire.get(),&Messenger::read,[receipt](const QString &id){receipt(id,&Sample::read);});
+            QObject::connect(client.wire,&Messenger::delivered,&app,[receipt](const QString &id){receipt(id,&Sample::delivered);});
+            QObject::connect(client.wire,&Messenger::read,&app,[receipt](const QString &id){receipt(id,&Sample::read);});
             login(client,true);
         }
-        for (auto &client : clients) client.wire->logout();
+        for (auto &client : clients) client.post([](Messenger &wire){wire.logout();});
         await([&]{return std::ranges::all_of(clients,[](const auto &c){return c.stopped==1;});},"registered logout");
         const auto logins=clock.elapsed();
         for (auto &client : clients) login(client,false);
         const auto logged=clock.elapsed();
         for (int i=0;i<(count==2 ? 1 : count);++i) {
             auto &a=clients[i], &b=clients[(i+1)%count];
-            a.wire->accountAction("contact",{{"to",b.account},{"action","request"}});
             bool invited=false;
-            const auto gate=QObject::connect(b.wire.get(),&Messenger::accountEvent,[&](const QString &,const QJsonObject &data){
+            const auto gate=QObject::connect(b.wire,&Messenger::accountEvent,&app,[&](const QString &,const QJsonObject &data){
                 for (const auto &row : data.value("requests").toArray())
                     if (row.toObject().value("account")==a.account) invited=true;
             });
+            a.post([peer=b.account](Messenger &wire){wire.accountAction("contact",{{"to",peer},{"action","request"}});});
             await([&]{return invited;},"friend invitation");
             QObject::disconnect(gate);
-            b.wire->accountAction("contact",{{"to",a.account},{"action","accept"}});
+            b.post([peer=a.account](Messenger &wire){wire.accountAction("contact",{{"to",peer},{"action","accept"}});});
             const auto listed=[](const Client &client,const QString &peer) {
                 return std::ranges::any_of(client.roster,[&](const auto &row){
                     return row.toObject().value("account")==peer;
                 });
             };
             await([&]{return listed(a,b.account) && listed(b,a.account);},"friend authorization");
-            ensure(a.wire->accept(b.account) && b.wire->accept(a.account),"friend identity");
+            ensure(a.call([&](Messenger &wire){return wire.accept(b.account);}) &&
+                   b.call([&](Messenger &wire){return wire.accept(a.account);}),"friend identity");
         }
         const auto first=clock.elapsed();
         for (int i=0;i<count;++i) {
             const auto id=submit(i,(i+1)%count,-1);
             await([&]{return receive(id,&Sample::delivered);},"first session");
-            clients[(i+1)%count].wire->historySeen(clients[i].account);
+            clients[(i+1)%count].post([peer=clients[i].account](Messenger &wire){wire.historySeen(peer);});
             await([&]{return receive(id,&Sample::read);},"first read receipt");
         }
         const auto established=clock.elapsed();
@@ -204,7 +231,8 @@ int main(int argc,char **argv) {
                 await([&]{return std::ranges::all_of(ids,[&](const auto &id){return receive(id,&Sample::delivered);});},"delivery receipts");
                 stable+=clock.elapsed()-tick;
                 const auto mark=clock.elapsed();
-                for (int i=0;i<count;++i) clients[(i+1)%count].wire->historySeen(clients[i].account);
+                for (int i=0;i<count;++i)
+                    clients[(i+1)%count].post([peer=clients[i].account](Messenger &wire){wire.historySeen(peer);});
                 await([&]{return std::ranges::all_of(ids,[&](const auto &id){return receive(id,&Sample::read);});},"read receipts");
                 receiptPhase+=clock.elapsed()-mark;
                 for (const auto &id : ids) {
@@ -220,7 +248,7 @@ int main(int argc,char **argv) {
             const auto verify=clock.elapsed();
             for (int i=0;i<count;++i) {
                 for (const auto &peer : {clients[(i+1)%count].account,clients[(i+count-1)%count].account}) {
-                    auto page=clients[i].wire->historyPage(peer,0);
+                    auto page=clients[i].call([&](Messenger &wire){return wire.historyPage(peer,0);});
                     ensure(!page.contains("error") && !page.value("rows").toList().isEmpty(),"protected history");
                 }
             }
@@ -229,14 +257,14 @@ int main(int argc,char **argv) {
                 const int peer=int(random()%count), from=(peer+count-1)%count;
                 auto &client=clients[peer];
                 const auto before=client.stopped;
-                client.wire->logout();
+                client.post([](Messenger &wire){wire.logout();});
                 await([&]{return client.stopped==before+1;},"offline logout");
                 const auto id=submit(from,peer,-2-offline);
                 await([&]{return receive(id,&Sample::saved);},"offline saved");
                 ensure(!receive(id,&Sample::opened),"offline delivered early");
                 login(client,false); ++reconnects;
                 await([&]{return receive(id,&Sample::delivered);},"offline recovery");
-                client.wire->historySeen(clients[from].account);
+                client.post([peer=clients[from].account](Messenger &wire){wire.historySeen(peer);});
                 await([&]{return receive(id,&Sample::read);},"offline read");
                 samples.remove(id); ++offline;
                 if (offline%8==0) {
@@ -253,7 +281,8 @@ int main(int argc,char **argv) {
             }
         } while (duration && clock.elapsed()-begin<qint64(duration)*1000);
         const auto ended=clock.elapsed();
-        for (const auto &client : clients) ensure(client.wire->pendingMessages().isEmpty(),"pending ciphertext");
+        for (auto &client : clients)
+            ensure(client.call([](Messenger &wire){return wire.pendingMessages().isEmpty();}),"pending ciphertext");
         ensure(!duplicates,"duplicates");
         const auto report=QJsonObject{{"clients",count},{"sent",sent},{"opened",opened},{"delivered",delivered},
             {"read",read},{"duplicates",duplicates},{"lost",sent-delivered},{"login_ms",logged-logins},
