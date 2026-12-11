@@ -595,9 +595,10 @@ cmake --build build/final-v051
 ctest --test-dir build/final-v051 -j 1 --output-on-failure --no-tests=error
 ```
 
-在 Visual Studio x64 开发环境运行这些命令，`CIPHERCHAT_DEPS` 指向已有 Qt 和 libsodium 下载缓存的 `build` 目录。每轮恢复用新进程运行 `offline_test.exe recovery`，指定和 CTest 相同的证书生成脚本与 Python，并设置 `QT_LOGGING_RULES=cipherchat.recovery.info=true`。恢复 50 轮、完整正式账号五档矩阵及最终候选长测分别记账。
+在 Visual Studio x64 开发环境运行这些命令，`CIPHERCHAT_DEPS` 指向已有 Qt 和 libsodium 下载缓存的 `build` 目录。每轮恢复用新进程运行 `offline_test.exe recovery`，指定和 CTest 相同的证书生成脚本与 Python，并设置 `QT_LOGGING_RULES=cipherchat.recovery.info=true`。隔离候选 50 轮全部通过，退出码 0，每轮都核对首条消息、认证回执与预密钥事务成功。单轮 14.600 至 19.226 秒，平均 16.582 秒。完整正式账号五档矩阵及最终候选长测分别记账。[候选逐轮退出码](evidence/v051/recovery-candidate-50.csv)
 
 ### 保留的压力与长测记录
 
 - 迟到确认修复前的隔离恢复序列完成 50 轮，49 通过、1 失败，退出码 1。原失败发生在第 5 轮 Bob 初次上线断言，新设备换绑阶段未执行，未观察到原来的 `no_prekey` 故障。[逐轮退出码](evidence/v051/recovery-before-ack-fix.csv)
 - 迟到确认修复前的开发产物完成双账号稳定性测试，实际 30 分 8.54 秒。3,440 条常规消息均收到正文、认证解密和已读回执，零重复、零丢失。另有 214 次随机选定客户端的退出、重新登录及离线消息恢复，服务器进程强制终止并恢复 26 次。随机退出使用正式退出流程，网络强制断开由服务器重启覆盖。[原始稳定性数据](evidence/v051/soak-development.json)
+- 迟到确认修复前的隔离产物另跑一轮，每客户端独立工作线程，实际 30 分 1.606 秒。4,672 条常规消息全部收到正文、认证解密和已读回执，零重复、零丢失。另通过 291 次离线恢复和 36 次服务器重启，退出码 0。[隔离产物长测](evidence/v051/soak-isolated-before-late-ack.jsonl)
