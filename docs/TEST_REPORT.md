@@ -642,3 +642,24 @@ python scripts/benchmark.py build/v051-verified --host 127.0.0.1 --counts 2 10 5
 旧版 TLS 并行回归有 100 个 TCP、100 个 TLS 和 100 个临时昵称登录，发出、确认、收到均为 10,000 条，零丢失、零重复、零断线，退出 0。该入口单独使用旧版 TLS 测试服务端。[百人并行原始结果](evidence/v051/legacy-tls-100-parallel.jsonl)
 
 旧版 TLS 与旧版 Signal 的首次对照和复跑均有完整的 8/8 组结果，逐组退出 0。核对首次运行时，首次读取发生在百人 Signal 结果写入之前，最终文件包含第八组。复跑的外层退出码另核对为 0。每轮中，旧版 TLS 和旧版 Signal 各发送并收到 16,200 条，零丢失、零重复。旧版 Signal 核对 16,200 份认证解密回执，其中百人档 10,000 份。[首次运行](evidence/v051/legacy-comparison-first.jsonl) · [复跑](evidence/v051/legacy-comparison.jsonl)
+
+### v0.5.1 发布核查
+
+负责人批准的 `23adbf5305a15311b34cf853c700d35f70bcd959` 在独立 Git 工作树和新目录 `build/v051-candidate` 完成 Windows x64 Release 构建，135/135 步骤、CTest 16/16，166.70 秒，退出 0。发布检查重新按账号数、版本与轮次核对已提交的记录。正式账号原始矩阵有 21 轮退出 0、2 轮基线退出 3、7 轮在系统睡眠期间退出 1，补测只替换后七轮，每轮原规模复跑且退出 0。修正后候选 15/15，基线 13/15，两版各有 56,100 条经认证解密和已读，零丢失、零重复。30 分钟稳定性记录退出 0，设备恢复记录逐轮核对为 50/50。[原始矩阵](evidence/v051/matrix-original.jsonl) · [补测](evidence/v051/matrix-retests.jsonl) · [稳定性](evidence/v051/soak-final.jsonl) · [设备恢复](evidence/v051/recovery-candidate-50.csv)
+
+100 人档吞吐中位数从 15.563 升至 16.386 条/秒。10 人档从 15.167 降至 14.941，50 人档从 14.147 降至 13.841 条/秒。百人档客户端进程写入计数从 16,184.949 降至 10,279.945 MiB。它包含进程输入输出，物理磁盘写入量未测。[完整性能数据](v0.5.1-performance.md#补测后的完整结果)
+
+发布前核对 `Device::seal`、`Device::open`、`Messenger::flushHistory`、`Vault::save` 及 `Storage::crash` 的写入与恢复顺序。收件进程提交后直接退出，原密文重投后恢复的回执使用同一编号和同一密文字节，发件端能核验，历史只保留一份。磁盘写入拒绝与真实物理断电是不同实验。历史临时日志延迟清理后，手动清空历史仍先提交日志清除记录。[测试源码](../tests/storage.cpp) · [历史回归](../tests/history.cpp)
+
+对已批准候选及其本机可达历史检查了 Git 源码对象、路径、提交说明、SQLite 文件头和 PNG 附加数据。37 处密码字面量命中只来自四个测试夹具。视觉复核了历史及本轮测试截图，所见为临时账号、合成消息和测试状态。未发现实际凭据、私钥、恢复码或实际账号数据库。此检查覆盖本仓库证据及常见凭据格式，安全限制仍以项目说明为准。[安全说明](../SECURITY.md)
+
+以下命令用于对包含本记录的最终发布候选重新验证。使用独立工作树、Visual Studio x64 开发环境和原有锁定依赖，`CIPHERCHAT_DEPS` 与 `PROTOC` 按上面的隔离构建配置。
+
+```powershell
+cmake -S . -B build/v051-publication -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$env:CIPHERCHAT_DEPS/sdk" "-DCIPHERCHAT_SODIUM_ROOT=$env:CIPHERCHAT_DEPS/libsodium-1.0.22/libsodium" "-DPROTOC=$env:PROTOC"
+cmake --build build/v051-publication
+ctest --test-dir build/v051-publication -j 1 --output-on-failure --no-tests=error
+ctest --test-dir build/v051-publication -j 1 -R '^cipherchat[.](startup|storage|auth|offline|expiry|panel)$' --output-on-failure --no-tests=error
+```
+
+最后一条为 `main` 快进后对同一提交产物执行的发布冒烟测试，覆盖启动、存储、身份认证、离线送达、过期和桌面界面。最终提交和实际退出码保存在发布工作区的本机日志中。
