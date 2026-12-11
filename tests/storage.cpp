@@ -54,10 +54,18 @@ private slots:
         QVERIFY(!blocked.ok() && blocked.data.isEmpty());
         QVERIFY(!sender.ready());
     }
+    void crash_data() {
+        QTest::addColumn<bool>("received");
+        QTest::newRow("sender committed before transmitting") << false;
+        QTest::newRow("recipient committed before sending the receipt") << true;
+    }
     void crash() {
+        QFETCH(bool, received);
         QTemporaryDir folder;
+        QVERIFY(folder.isValid());
         QProcess child;
-        child.start(QCoreApplication::applicationFilePath(),{"--interrupt",folder.path()});
+        child.start(QCoreApplication::applicationFilePath(),
+                    {received ? "--interrupt-receipt" : "--interrupt",folder.path()});
         QVERIFY(child.waitForFinished(30000));
         QCOMPARE(child.exitCode(),73);
         Device sender(folder.filePath("sender")), recipient(folder.filePath("recipient"));
@@ -67,11 +75,20 @@ private slots:
         const QUuid id(queue.keys().first());
         const auto cipher=sender.retry(recipient.address(),id);
         Device::Receipt receipt;
-        QCOMPARE(recipient.open(sender.address(),id,cipher,&receipt).data,"interrupted");
+        const auto opened=recipient.open(sender.address(),id,cipher,&receipt,true);
+        if (received) {
+            QCOMPARE(opened.error,CryptoEngine::Error::Duplicate);
+            QVERIFY(opened.data.isEmpty());
+        } else {
+            QCOMPARE(opened.data,"interrupted");
+        }
+        QCOMPARE(recipient.archived().size(),1);
         QVERIFY(!receipt.cipher.isEmpty());
         Device::Receipt again;
-        QCOMPARE(recipient.open(sender.address(),id,cipher,&again).error,CryptoEngine::Error::Duplicate);
+        QCOMPARE(recipient.open(sender.address(),id,cipher,&again,true).error,CryptoEngine::Error::Duplicate);
+        QCOMPARE(again.id,receipt.id);
         QCOMPARE(again.cipher,receipt.cipher);
+        QCOMPARE(recipient.archived().size(),1);
         Device::Receipt delivered;
         QVERIFY(sender.open(recipient.address(),again.id,again.cipher,&delivered).ok());
         QVERIFY(delivered.delivered && delivered.original==id);
@@ -167,12 +184,18 @@ private slots:
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     auto args=app.arguments();
-    if (args.size()==3 && args[1]=="--interrupt") {
+    if (args.size()==3 && (args[1]=="--interrupt" || args[1]=="--interrupt-receipt")) {
         QDir path(args[2]);
         Device a(path.filePath("sender")), b(path.filePath("recipient"));
         if (!a.trust(b.address(),b.identity().data).ok() || !b.trust(a.address(),a.identity().data).ok() ||
-            !a.establish(b.address(),b.issue().data).ok() ||
-            !a.seal(b.address(),QUuid::createUuid(),"interrupted").ok()) return 1;
+            !a.establish(b.address(),b.issue().data).ok()) return 1;
+        const auto id=QUuid::createUuid();
+        const auto cipher=a.seal(b.address(),id,"interrupted");
+        if (!cipher.ok()) return 1;
+        if (args[1]=="--interrupt-receipt") {
+            Device::Receipt receipt;
+            if (!b.open(a.address(),id,cipher.data,&receipt,true).ok() || receipt.cipher.isEmpty()) return 1;
+        }
         std::_Exit(73);
     }
     Storage test;
