@@ -53,6 +53,7 @@ private:
     bool writePeer(QString type,const QString &account,QJsonObject fields);
     bool flushHistory();
     void statuses();
+    void confirmed(const QString &id,const QString &state);
     bool terminal(const QString &account,const QString &id,const QString &reason);
     void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
@@ -75,6 +76,7 @@ private:
     QMap<QString,QList<Message>> held;
     QMap<QString, QPair<QString,QString>> receipts;
     QSet<QString> resumed;
+    QSet<QString> acknowledged;
     QString host, ca, loginName;
     QByteArray ticket;
     quint16 port=0;

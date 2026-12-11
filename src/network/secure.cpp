@@ -239,7 +239,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             const auto state=spool->status(owner,peer,serial);
             if (!state.error.isEmpty()) return error(state.error);
             if (state.value=="queued") entry.watched.insert({peer,serial});
-            else if (state.value!="unknown") write(s,"message_state",
+            if (state.value!="unknown") write(s,"message_state",
                 {{"to",token(peer)},{"id",token(serial)},{"state",state.value}});
         }
         return;

@@ -22,6 +22,12 @@ public:
             drop.clear();
             return;
         }
+        if (message.type=="sealed" && !id.isEmpty() && id==delay) {
+            delay.clear();
+            delayed=&session;
+            sealed=message;
+            return;
+        }
         if (message.type=="sealed" && !id.isEmpty() && id==cut) {
             before=message.fields.value("cipher").toString();
             cut.clear();
@@ -43,7 +49,13 @@ public:
     void remove(ClientSession &session) override {
         if (wires.value(session.name)==&session) wires.remove(session.name);
         if (paused==&session) { paused.clear(); proof={}; }
+        if (delayed==&session) { delayed.clear(); sealed={}; }
         router.remove(session);
+    }
+    void releaseSealed() {
+        if (!delayed) return;
+        const auto session=std::exchange(delayed,{});
+        route(*session,std::exchange(sealed,{}));
     }
     void release() {
         pause=false;
@@ -52,13 +64,13 @@ public:
         route(*session,std::exchange(proof,{}));
     }
     QHash<QString,QPointer<ClientSession>> wires;
-    QPointer<ClientSession> paused;
-    QString drop, cut, observe, before, after;
+    QPointer<ClientSession> paused, delayed;
+    QString drop, delay, cut, observe, before, after;
     int lookups=0;
     bool pause=false;
 private:
     SecureRouter &router;
-    Message proof;
+    Message proof, sealed;
 };
 
 struct Host {
@@ -160,6 +172,9 @@ private slots:
         QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online), ready(&replacement,&Messenger::online);
         QSignalSpy stopped(&bob,&Messenger::stopped), denied(&stranger,&Messenger::stopped);
         QSignalSpy roster(&alice,&Messenger::roster), result(&alice,&Messenger::result);
+        connect(&bob,&Messenger::stopped,this,[&b](const QString &reason) {
+            if (b.isEmpty()) qWarning().noquote() << "fixture Bob initial login stopped:" << reason;
+        });
         const QString password="test-recovery-password";
         alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
         bob.loginAccount("localhost",port,ca,"Bob","bob",password,true);
@@ -546,6 +561,23 @@ private slots:
         QCOMPARE(opened.last().at(1).toString(),retry);
         QTRY_COMPARE(delivered.size(),2);
         QCOMPARE(delivered.last().first().toString(),retry);
+
+        const auto late=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        host->tap.delay=late;
+        alice.send(b,"save acknowledgement arrives after the timer",late);
+        QTRY_VERIFY(host->tap.delayed);
+        const auto saw=[&](bool ok,const QString &reason) {
+            return std::ranges::any_of(result,[&](const auto &row) {
+                return row.first()==late && row.at(1).toBool()==ok && row.at(2)==reason;
+            });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(saw(false,"delivery_unknown"),7000);
+        QVERIFY(alice.pendingMessages().contains(late));
+        host->tap.releaseSealed();
+        QTRY_VERIFY(saw(true,"stored"));
+        QTRY_COMPARE(opened.size(),3);
+        QTRY_COMPARE(delivered.size(),3);
+        QCOMPARE(delivered.last().first().toString(),late);
     }
 
     void ledger() {

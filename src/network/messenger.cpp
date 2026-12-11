@@ -144,9 +144,30 @@ bool Messenger::terminal(const QString &account,const QString &id,const QString 
     }
     pending.remove(id);
     resumed.remove(id);
+    acknowledged.remove(id);
     if (!flushHistory()) { emit notice("history_storage_unavailable"); return false; }
     if (!history && !row.contains("read")) emit result(id,false,reason);
     return true;
+}
+
+void Messenger::confirmed(const QString &id,const QString &state) {
+    const bool timely=pending.remove(id);
+    if (!reliable) {
+        if (timely) emit result(id,true,state);
+        return;
+    }
+    const auto row=device.pending().value(id).toObject();
+    if (row.isEmpty() || acknowledged.contains(id)) return;
+    if (row.contains("read")) {
+        if (!device.retireRead(id)) emit notice("history_storage_unavailable");
+        return;
+    }
+    if (history) {
+        const auto peer=row.value("to").toString().section('/',0,0);
+        if (peer.isEmpty() || !history->status(peer,id,1)) { emit notice("history_storage_unavailable"); return; }
+    }
+    acknowledged.insert(id);
+    emit result(id,true,state);
 }
 void Messenger::historySeen(const QString &account) {
     if (!history || !reliable || phase!=4 || !session(account)) return;
@@ -188,7 +209,8 @@ void Messenger::stop(const QString &reason,bool transient) {
     for (const auto &id : drafts.keys()) emit result(id,false,reliable ? "draft_not_sent" : reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
-    receipts.clear(); resumed.clear(); reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
+    receipts.clear(); resumed.clear(); acknowledged.clear();
+    reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
     closing=false;
     if (again) {
         reconnect.start(500<<std::min(attempts++,4));
@@ -334,6 +356,8 @@ void Messenger::frame(const Message &message) {
     if (message.type == "published") return;
     if (message.type == "message_state" && queueStatus) {
         const auto state=f.value("state").toString();
+        if (state=="queued" && device.pending().value(id).toObject().value("to").toString().section('/',0,0)==f.value("to").toString())
+            confirmed(id,state);
         if (state=="message_expired" || state=="device_replaced") terminal(f.value("to").toString(),id,state);
         return;
     }
@@ -386,17 +410,7 @@ void Messenger::frame(const Message &message) {
             const auto receipt=receipts.take(id);
             if (!write("consume",{{"from",receipt.first},{"id",receipt.second}})) emit notice("receipt_pending");
         }
-        if (pending.remove(id)) {
-            if (device.isRead(id)) {
-                if (!device.retireRead(id)) emit notice("history_storage_unavailable");
-                return;
-            }
-            if (history) {
-                const auto peer=device.pending().value(id).toObject().value("to").toString().section('/',0,0);
-                if (!peer.isEmpty() && !history->status(peer,id,1)) emit notice("history_storage_unavailable");
-            }
-            emit result(id,true,f.value("state").toString());
-        }
+        confirmed(id,f.value("state").toString());
         return;
     }
     if (message.type == "bundle") {
@@ -435,7 +449,9 @@ void Messenger::frame(const Message &message) {
             if (!write("consume",{{"from",from},{"id",id}})) emit notice("receipt_pending");
         }
         if (receipt.delivered) {
-            emit delivered(token(receipt.original)); return;
+            const auto original=token(receipt.original);
+            acknowledged.remove(original);
+            emit delivered(original); return;
         }
         if (receipt.read) { emit read(token(receipt.original)); return; }
         if (result.error == CryptoEngine::Error::Duplicate && !receipt.cipher.isEmpty()) return;
