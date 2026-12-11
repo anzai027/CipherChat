@@ -584,3 +584,20 @@ IPv4 对照两轮共 16 组全部退出 0。两种模式分别收到 32,400 条�
 早期恢复复跑曾因日志级别默认隐藏成功提交信息而被外层验证误判，Qt 用例自身通过。重新开启 `cipherchat.recovery.info=true` 并开始独立记录。与其他负载并行的第 5 轮在 Bob 初次注册上线前失败，未开始设备更换。保留原日志与退出码，原断言及计时未放宽。另一组带初次登录停止原因的 10 轮诊断全部通过，未确认第 5 轮的根因。
 
 正式基线的 100 账号小规模诊断发现迟到保存确认丢失。增加服务器延迟处理屏障，等待客户端实际报告送达结果未知，再释放同一信封并核对服务器保存状态和认证回执。修复后开发目录的六项相关回归全部通过，108.84 秒，退出 0。当前仍需用相同的新负载驱动核查正式矩阵。
+
+### 迟到确认修复后的隔离候选
+
+隔离工作树的程序与测试候选为 `eed687f9a66eead3d9459a3e923748cb951779e7`。在独立新目录 `build/final-v051` 完成 135/135 构建步骤。CTest 16/16，通过原有 15 项和新增的离线过期入口，231.65 秒，退出码 0。此前单独补测的重复通知和到期后原密文拒收在最终过期入口中一并通过。
+
+```powershell
+cmake -S . -B build/final-v051 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$env:CIPHERCHAT_DEPS/sdk" "-DCIPHERCHAT_SODIUM_ROOT=$env:CIPHERCHAT_DEPS/libsodium-1.0.22/libsodium" "-DPROTOC=$env:PROTOC"
+cmake --build build/final-v051
+ctest --test-dir build/final-v051 -j 1 --output-on-failure --no-tests=error
+```
+
+在 Visual Studio x64 开发环境运行这些命令，`CIPHERCHAT_DEPS` 指向已有 Qt 和 libsodium 下载缓存的 `build` 目录。每轮恢复用新进程运行 `offline_test.exe recovery`，指定和 CTest 相同的证书生成脚本与 Python，并设置 `QT_LOGGING_RULES=cipherchat.recovery.info=true`。恢复 50 轮、完整正式账号五档矩阵及最终候选长测分别记账。
+
+### 保留的压力与长测记录
+
+- 迟到确认修复前的隔离恢复序列完成 50 轮，49 通过、1 失败，退出码 1。原失败发生在第 5 轮 Bob 初次上线断言，新设备换绑阶段未执行，未观察到原来的 `no_prekey` 故障。[逐轮退出码](evidence/v051/recovery-before-ack-fix.csv)
+- 迟到确认修复前的开发产物完成双账号稳定性测试，实际 30 分 8.54 秒。3,440 条常规消息均收到正文、认证解密和已读回执，零重复、零丢失。另有 214 次随机选定客户端的退出、重新登录及离线消息恢复，服务器进程强制终止并恢复 26 次。随机退出使用正式退出流程，网络强制断开由服务器重启覆盖。[原始稳定性数据](evidence/v051/soak-development.json)
