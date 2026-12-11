@@ -83,6 +83,16 @@ private slots:
         const auto status=[&]{auto *rows=alice.messages(); return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("status").toString();};
         QTRY_COMPARE(status(),"服务器已保存 · 待送达");
         shot(view,"offline","V05_EVIDENCE");
+        QVERIFY(router.sweep(QDateTime::currentSecsSinceEpoch()+Spool::lifetime+1));
+        QTRY_COMPARE(status(),"服务器密文已过期");
+        const auto expired=[&] {
+            auto *rows=alice.messages();
+            return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("id").toString();
+        }();
+        shot(view,"expired","V051_EVIDENCE");
+        QVERIFY(alice.resend(expired));
+        QTRY_COMPARE(status(),"服务器已保存 · 待送达");
+        QVERIFY(alice.messages()->rowCount()>=2);
         alice.logout();
         QTRY_COMPARE(alice.property("state").toString(),"offline");
     }

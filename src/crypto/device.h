@@ -35,6 +35,7 @@ public:
     QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
     bool isRead(const QString &id) const { return queue.value(id).toObject().contains("read"); }
     bool retireRead(const QString &id);
+    bool discard(const QString &id,int progress,bool archive);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
 private:
     Result change(const std::function<Result()> &operation);
@@ -45,7 +46,7 @@ private:
     Vault vault;
     CryptoEngine engine{CryptoEngine::Role::Alice};
     CryptoEngine::Endpoint local{};
-    QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
+    QJsonObject queue, verifiedNumbers, bindings, receipts, journal, invalidated;
     QStringList order;
     bool active = false, registered = false, retired = false;
 };

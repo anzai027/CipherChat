@@ -74,6 +74,29 @@ void SecureRouter::dispatch(ClientSession &s) {
     }
 }
 
+bool SecureRouter::sweep(qint64 now) {
+    if (!spool || !accounts || !spool->expire(now)) return false;
+    for (auto it=entries.begin(); it!=entries.end(); ++it) {
+        auto &entry=it.value();
+        if (!entry.online || entry.closing) continue;
+        const QUuid owner(entry.profile.value("account").toString());
+        entry.offered.removeIf([&](const auto &row) {
+            const auto state=spool->status(row.first,owner,row.second);
+            return state.error.isEmpty() && state.value!="queued";
+        });
+        entry.watched.removeIf([&](const auto &row) {
+            if (!accounts->friends(owner,row.first)) return true;
+            const auto state=spool->status(owner,row.first,row.second);
+            if (!state.error.isEmpty() || state.value=="queued") return false;
+            if (state.value!="unknown") write(*it.key(),"message_state",
+                {{"to",token(row.first)},{"id",token(row.second)},{"state",state.value}});
+            return true;
+        });
+        dispatch(*it.key());
+    }
+    return true;
+}
+
 bool SecureRouter::admit(const QString &user) {
     while (!attempts.isEmpty() && attempts.first().hasExpired()) attempts.removeFirst();
     if (attempts.size() >= 6) return false;
@@ -174,7 +197,10 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         QJsonObject welcome{{"stock",stock}};
         if (accounts) welcome.insert("profile",entry.profile);
         if (!ticket.isEmpty()) welcome.insert("session",QString::fromLatin1(ticket.toBase64()));
-        if (spool) welcome.insert("reliable",true);
+        if (spool) {
+            welcome.insert("reliable",true);
+            if (accounts) welcome.insert("queue_status",true);
+        }
         if (write(s,"welcome",welcome)) {
             if (entry.listed || accounts) publish();
             dispatch(s);
@@ -196,6 +222,26 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         entry.pull=QDeadlineTimer(1000);
         entry.offered.removeIf([&](const auto &row){ return row.first==from; });
         dispatch(s);
+        return;
+    }
+    if (spool && accounts && msg.type=="message_status") {
+        const auto rows=f.value("messages").toArray();
+        if (f.size()!=1 || rows.isEmpty() || rows.size()>128) return error("invalid_status_request");
+        if (!entry.lookup.hasExpired()) return error("status_rate_limited");
+        entry.lookup=QDeadlineTimer(1000);
+        if (!spool->expire(QDateTime::currentSecsSinceEpoch())) return error("spool_storage");
+        entry.watched.clear();
+        for (const auto &value : rows) {
+            const auto row=value.toObject();
+            const auto peer=uuid(row.value("to")), serial=uuid(row.value("id"));
+            if (row.size()!=2 || peer.isNull() || serial.isNull()) return error("invalid_status_request");
+            if (!accounts->friends(owner,peer)) continue;
+            const auto state=spool->status(owner,peer,serial);
+            if (!state.error.isEmpty()) return error(state.error);
+            if (state.value=="queued") entry.watched.insert({peer,serial});
+            else if (state.value!="unknown") write(s,"message_state",
+                {{"to",token(peer)},{"id",token(serial)},{"state",state.value}});
+        }
         return;
     }
     if (spool && msg.type=="consume" && f.size()==2) {

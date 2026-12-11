@@ -16,6 +16,21 @@ class RecoveryTap final : public MessageRouter {
 public:
     explicit RecoveryTap(SecureRouter &router) : router(router) {}
     void route(ClientSession &session,const Message &message) override {
+        const auto id=message.fields.value("id").toString();
+        if (message.type=="message_status") ++lookups;
+        if (message.type=="sealed" && !id.isEmpty() && id==drop) {
+            drop.clear();
+            return;
+        }
+        if (message.type=="sealed" && !id.isEmpty() && id==cut) {
+            before=message.fields.value("cipher").toString();
+            cut.clear();
+            router.route(session,message);
+            session.socket->abort();
+            return;
+        }
+        if (message.type=="sealed" && !id.isEmpty() && id==observe)
+            after=message.fields.value("cipher").toString();
         if (pause && message.type=="proof" && message.fields.value("mode")=="recover" &&
             message.fields.contains("bundles")) {
             paused=&session;
@@ -38,6 +53,8 @@ public:
     }
     QHash<QString,QPointer<ClientSession>> wires;
     QPointer<ClientSession> paused;
+    QString drop, cut, observe, before, after;
+    int lookups=0;
     bool pause=false;
 private:
     SecureRouter &router;
@@ -174,6 +191,7 @@ private slots:
         QCOMPARE(host.accounts.replace(QUuid(peer),2,other,ticket,{first.data,second.data}),"recovery_storage");
         QCOMPARE(host.accounts.profile(QUuid(peer)),original);
         QCOMPARE(host.spool.fetch(QUuid(peer),QDateTime::currentSecsSinceEpoch()).size(),1);
+        QCOMPARE(host.spool.status(QUuid(owner),QUuid(peer),QUuid(old)).value,"queued");
         const auto code=QString::fromLatin1(ticket.toBase64());
         stranger.recoverAccount("localhost",port,ca,"bob","wrong-test-password",code);
         QTRY_COMPARE(denied.size(),1);
@@ -183,15 +201,16 @@ private slots:
         QCOMPARE(replacement.address(),peer);
         QVERIFY(host.accounts.profile(QUuid(peer)).value("key")!=original.value("key"));
         QVERIFY(host.spool.fetch(QUuid(peer),QDateTime::currentSecsSinceEpoch()).isEmpty());
+        QCOMPARE(host.spool.status(QUuid(owner),QUuid(peer),QUuid(old)).value,"device_replaced");
         QTRY_COMPARE(alice.trust(peer),"changed");
         QVERIFY(!alice.accept(peer));
         const auto blocked=alice.send(peer,"此操作应停发");
-        QTRY_COMPARE(result.size(),2);
-        QCOMPARE(result.last().first().toString(),blocked);
-        QVERIFY(!result.last().at(1).toBool());
-        QVERIFY(alice.pendingMessages().contains(old));
+        QVERIFY(std::ranges::any_of(result,[&](const auto &row){return row.first()==blocked && !row.at(1).toBool();}));
         QVERIFY(alice.replace(peer));
         QVERIFY(!alice.pendingMessages().contains(old));
+        QVERIFY(std::ranges::any_of(result,[&](const auto &row){
+            return row.first()==old && !row.at(1).toBool() && row.at(2)=="device_replaced";
+        }));
         QTRY_VERIFY(replacement.accept(owner));
         QCOMPARE(alice.trust(peer),"unverified");
         QCOMPARE(alice.number(peer),replacement.number(owner));
@@ -432,6 +451,99 @@ private slots:
         QCOMPARE(directory.claim(owner.account,c.account,QUuid::createUuid(),key).error,"no_prekey");
     }
 
+    void expiry() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto cert=folder.filePath("cert"), ca=cert+"/ca.pem";
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        auto host=std::make_unique<Host>(folder,true);
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        const auto port=host->server.port();
+        Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true);
+        QSignalSpy loginA(&alice,&Messenger::online), loginB(&bob,&Messenger::online);
+        QSignalSpy result(&alice,&Messenger::result), opened(&bob,&Messenger::receivedMessage);
+        QSignalSpy delivered(&alice,&Messenger::delivered);
+        const QString password="expiry-test-synthetic-password";
+        alice.loginAccount("localhost",port,ca,"Alice","alice",password,true);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,true);
+        QTRY_COMPARE(loginA.size(),1);
+        QTRY_COMPARE(loginB.size(),1);
+        const auto a=alice.address(), b=bob.address();
+        alice.accountAction("contact",{{"to",b},{"action","request"}});
+        QTRY_COMPARE(host->accounts.relations(QUuid(b)).value("requests").toArray().size(),1);
+        bob.accountAction("contact",{{"to",a},{"action","accept"}});
+        QTRY_VERIFY(alice.accept(b));
+        QTRY_VERIFY(bob.accept(a));
+        QSignalSpy closed(&bob,&Messenger::stopped);
+        bob.logout();
+        QTRY_COMPARE(closed.size(),1);
+        const auto first=alice.send(b,"expires while the sender is online");
+        QTRY_COMPARE(result.size(),1);
+        QCOMPARE(result.last().at(2).toString(),"queued");
+        const auto now=QDateTime::currentSecsSinceEpoch();
+        {
+            Connection sql(folder.filePath("accounts.sqlite"));
+            QVERIFY(sql.db.open());
+            QVERIFY(sql.exec("UPDATE envelopes SET expiry="+QString::number(now+10)+" WHERE cipher IS NOT NULL"));
+        }
+        QCOMPARE(host->spool.fetch(QUuid(b),now+9).size(),1);
+        QTRY_VERIFY(host->tap.lookups>0);
+        QVERIFY(host->router.sweep(now+10));
+        QTRY_COMPARE(result.size(),2);
+        QCOMPARE(result.last().at(0).toString(),first);
+        QCOMPARE(result.last().at(2).toString(),"message_expired");
+        QVERIFY(!alice.retry(b,first));
+        QVERIFY(host->router.sweep(now+10));
+        QVERIFY(!alice.pendingMessages().contains(first));
+        QVERIFY(host->spool.fetch(QUuid(b),now+10).isEmpty());
+        QCOMPARE(host->spool.status(QUuid::createUuid(),QUuid(b),QUuid(first)).value,"unknown");
+        const auto second=alice.send(b,"expired notification lost before reconnect");
+        QTRY_COMPARE(result.size(),3);
+        QVERIFY(alice.pendingMessages().contains(second));
+        {
+            Connection sql(folder.filePath("accounts.sqlite"));
+            QVERIFY(sql.db.open());
+            QVERIFY(sql.exec("UPDATE envelopes SET expiry=1 WHERE cipher IS NOT NULL"));
+        }
+        host.reset();
+        host=std::make_unique<Host>(folder,true);
+        host->tap.drop=second;
+        QCOMPARE(host->server.start(cert+"/server.pem",cert+"/server.key",port),QString());
+        QTRY_COMPARE(loginA.size(),2);
+        QTRY_COMPARE(result.size(),4);
+        QVERIFY(host->tap.drop.isEmpty() && host->tap.lookups>0);
+        QCOMPARE(result.last().at(0).toString(),second);
+        QCOMPARE(result.last().at(2).toString(),"message_expired");
+        QVERIFY(!alice.pendingMessages().contains(second));
+        QCOMPARE(alice.historyPage(b,0).value("rows").toList().last().toMap().value("progress").toInt(),-1);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,false);
+        QTRY_COMPARE(loginB.size(),2);
+        const auto fresh=alice.send(b,"fresh logical message after expiry");
+        QVERIFY(fresh!=first && fresh!=second);
+        QTRY_COMPARE(opened.size(),1);
+        QCOMPARE(opened.first().at(1).toString(),fresh);
+        QTRY_COMPARE(delivered.size(),1);
+        QCOMPARE(delivered.first().first().toString(),fresh);
+
+        bob.logout();
+        QTRY_COMPARE(closed.size(),2);
+        const auto retry=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        host->tap.cut=retry;
+        host->tap.observe=retry;
+        alice.send(b,"commit completed before acknowledgement was lost",retry);
+        QTRY_VERIFY(!host->tap.before.isEmpty());
+        QTRY_COMPARE(loginA.size(),3);
+        QTRY_VERIFY(!host->tap.after.isEmpty());
+        QCOMPARE(host->tap.after,host->tap.before);
+        QCOMPARE(host->spool.fetch(QUuid(b),QDateTime::currentSecsSinceEpoch()).size(),1);
+        bob.loginAccount("localhost",port,ca,"Bob","bob",password,false);
+        QTRY_COMPARE(loginB.size(),3);
+        QTRY_COMPARE(opened.size(),2);
+        QCOMPARE(opened.last().at(1).toString(),retry);
+        QTRY_COMPARE(delivered.size(),2);
+        QCOMPARE(delivered.last().first().toString(),retry);
+    }
+
     void ledger() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
@@ -448,7 +560,13 @@ private slots:
             QVERIFY(spool.fetch(carol,11).isEmpty());
             QVERIFY(!spool.consume(carol,alice,message));
         }
+        {
+            Connection old(path);
+            QVERIFY(old.db.open());
+            QVERIFY(old.exec("ALTER TABLE envelopes DROP COLUMN terminal"));
+        }
         Spool spool(path);
+        QVERIFY(spool.ready());
         QCOMPARE(spool.fetch(bob,11).size(),1);
         QCOMPARE(spool.fetch(bob,11).first().cipher,cipher);
         QVERIFY(spool.consume(bob,alice,message));

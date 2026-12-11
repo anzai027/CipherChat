@@ -12,13 +12,16 @@ public:
     bool ready() const { return directory.ready(); }
     void route(ClientSession &session, const Message &message) override;
     void remove(ClientSession &session) override;
+    bool sweep(qint64 now);
     static QByteArray digest(const QJsonObject &profile, const QByteArray &nonce, const QSslCertificate &cert);
 private:
     struct Entry {
         QJsonObject profile;
         QByteArray challenge;
         QSet<QPair<QUuid,QUuid>> offered;
+        QSet<QPair<QUuid,QUuid>> watched;
         QDeadlineTimer pull;
+        QDeadlineTimer lookup;
         bool online = false, listed = false, closing = false;
     };
     void publish();

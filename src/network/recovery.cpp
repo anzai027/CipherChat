@@ -1,5 +1,6 @@
 #include "accounts.h"
 #include "directory.h"
+#include "spool.h"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QLoggingCategory>
@@ -71,7 +72,10 @@ QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const
         !step("device","INSERT INTO devices(account,device,identity) VALUES(?,?,?) "
               "ON CONFLICT(account) DO UPDATE SET device=excluded.device,identity=excluded.identity",
               {account,device,key},true) ||
-        !step("old_ciphertext","DELETE FROM envelopes WHERE sender=? OR recipient=?",{account,account}) ||
+        !step("old_sender","DELETE FROM envelopes WHERE sender=?",{account}) ||
+        !step("old_ciphertext","UPDATE envelopes SET cipher=NULL,terminal=2,expiry=? "
+              "WHERE recipient=? AND cipher IS NOT NULL",
+              {QDateTime::currentSecsSinceEpoch()+Spool::lifetime,account}) ||
         !revoke(id)) return fail("recovery_storage");
     for (int i=0;i<bundles.size();++i) {
         if (!step("initial_bundle","INSERT INTO bundles(account,slot,material) VALUES(?,?,?)",

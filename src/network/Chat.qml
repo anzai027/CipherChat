@@ -317,6 +317,7 @@ ApplicationWindow {
                                         visible:(chat.accounts && !!entry.id) || (chat.secure && !!entry.retry)
                                         Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
                                         Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
+                                        Action { visible:chat.accounts && !!entry.resend; text:"重新发送"; onClicked:chat.resend(entry.id) }
                                     }
                                     Caption { visible:entry.mine; text:entry.status; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }

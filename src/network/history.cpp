@@ -162,8 +162,9 @@ bool History::seen(const QString &peer,const QString &id) {
 bool History::status(const QString &peer,const QString &id,int progress) {
     const timing::Scope measure(timing::Step::HistoryStatus);
     QSqlQuery query(db);
-    query.prepare("UPDATE history SET progress=MAX(progress,?) WHERE peer=? AND message=? AND mine=1");
-    query.addBindValue(progress); query.addBindValue(peer); query.addBindValue(id);
+    query.prepare("UPDATE history SET progress=CASE WHEN ?>=2 THEN MAX(progress,?) "
+                  "WHEN progress>=2 OR progress<0 THEN progress ELSE ? END WHERE peer=? AND message=? AND mine=1");
+    for (const auto &value : QList<QVariant>{progress,progress,progress,peer,id}) query.addBindValue(value);
     return active && uuid(peer) && uuid(id) && query.exec();
 }
 bool History::settings(const QString &peer,bool pinned,bool muted) {

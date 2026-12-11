@@ -45,7 +45,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             for (auto &row : history) if (row.value("id")==id) {
                 used.insert(row.value("account").toString());
                 if (!row.value("read").toBool()) row["status"]="对方设备已解密";
-                row["pending"]=false; row["retry"]=false; row["delivered"]=true;
+                row["pending"]=false; row["retry"]=false; row["resend"]=false; row["delivered"]=true;
                 break;
             }
             refresh(); inspect();
@@ -53,7 +53,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         connect(wire,&Messenger::read,this,[this](QString id){
             for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
                 row["status"]="对方已读"; row["read"]=true; row["delivered"]=true;
-                row["pending"]=false; row["retry"]=false;
+                row["pending"]=false; row["retry"]=false; row["resend"]=false;
                 break;
             }
             refresh();
@@ -64,7 +64,11 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                 if (row.value("delivered").toBool()) break;
                 if (ok) row["status"]=why=="queued" ? QStringLiteral("服务器已保存 · 待送达") :
                     why=="stored" ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("服务器已确认转发 · 等待对方解密");
-                else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
+                else if (why=="message_expired" || why=="device_replaced") {
+                    row["status"]=why=="message_expired" ? QStringLiteral("服务器密文已过期") : QStringLiteral("对方设备已更换 · 旧密文失效");
+                    row["pending"]=false; row["retry"]=false; row["resend"]=true;
+                    break;
+                } else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
                 row["pending"]=true; row["retry"]=!ok;
                 row["draft"]=!ok && (why=="claim_failed" || why=="session_failed" || why=="no_prekey" ||
                                       why=="prekey_not_ready" || why=="prekey_busy" || why=="prekey_storage" ||
@@ -203,8 +207,13 @@ void Panel::load(qint64 before) {
                 }
                 row["sender"]=mine ? nick : names.value(id,id);
                 const auto progress=row.value("progress").toInt();
-                if (mine) row["status"]=progress>=3 ? QStringLiteral("对方已读") : progress==2 ? QStringLiteral("对方设备已解密") :
-                    progress==1 ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("等待确认");
+                if (mine) {
+                    row["status"]=progress>=3 ? QStringLiteral("对方已读") : progress==2 ? QStringLiteral("对方设备已解密") :
+                        progress==1 ? QStringLiteral("服务器已保存 · 等待对方解密") :
+                        progress==-1 ? QStringLiteral("服务器密文已过期") :
+                        progress==-2 ? QStringLiteral("对方设备已更换 · 旧密文失效") : QStringLiteral("等待确认");
+                    row["resend"]=progress<0;
+                }
                 older.append(row);
             }
             while (older.size()+history.size()>512) {
@@ -298,6 +307,16 @@ void Panel::append(QString account,QVariantMap row) {
     history.append(row); refresh();
 }
 bool Panel::send(QString body) {
+    if (!submit(body,quoted)) return false;
+    quote.clear(); quoted.clear(); emit changed(); return true;
+}
+bool Panel::resend(QString id) {
+    for (const auto &row : std::as_const(history))
+        if (row.value("account")==peer && row.value("id")==id && row.value("resend").toBool())
+            return submit(row.value("body").toString(),row.value("reply").toString());
+    return false;
+}
+bool Panel::submit(const QString &body,const QString &reply) {
     if (std::count_if(history.cbegin(),history.cend(),[](const auto &row){return row.value("pending").toBool();})>=128) {
         notice="待处理的发送已达上限"; emit changed(); return false;
     }
@@ -305,9 +324,9 @@ bool Panel::send(QString body) {
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
     notice.clear();
-    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",quoted},{"status","等待确认"},{"pending",true}});
-    QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply=quoted]{wire->send(account,body,id,reply);});
-    quote.clear(); quoted.clear(); emit changed(); return true;
+    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",reply},{"status","等待确认"},{"pending",true}});
+    QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply]{wire->send(account,body,id,reply);});
+    return true;
 }
 void Panel::refresh() {
     QSet<QString> retained(details.keyBegin(),details.keyEnd());

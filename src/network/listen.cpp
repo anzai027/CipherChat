@@ -31,10 +31,12 @@ int main(int argc, char **argv) {
     }
     Spool spool(path);
     if (!spool.ready()) { fputs("Cannot open sealed message queue\n",stderr); return 1; }
-    QTimer expiry;
-    QObject::connect(&expiry,&QTimer::timeout,&app,[&spool]{spool.expire(QDateTime::currentSecsSinceEpoch());});
-    expiry.start(60000);
     SecureRouter router(path,&accounts,&spool);
+    QTimer expiry;
+    QObject::connect(&expiry,&QTimer::timeout,&app,[&router]{
+        if (!router.sweep(QDateTime::currentSecsSinceEpoch())) fputs("Cannot expire sealed queue\n",stderr);
+    });
+    expiry.start(60000);
 #endif
     if (!router.ready()) { fputs("Cannot open device directory\n",stderr); return 1; }
     ChatServer server(&router);

@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE bool send(QString body);
+    Q_INVOKABLE bool resend(QString id);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void verify(QString digits);
     Q_INVOKABLE void retry(QString id);
@@ -64,6 +65,7 @@ signals:
     void endpoint(QString address,int port,QString ca,QString nick);
     void changed();
 private:
+    bool submit(const QString &body,const QString &reply);
     void refresh();
     void inspect();
     void append(QString account,QVariantMap row);

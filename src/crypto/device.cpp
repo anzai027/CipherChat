@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QRandomGenerator>
 
 namespace {
@@ -37,6 +38,7 @@ Device::Device(const QString &path) : vault(path) {
         verifiedNumbers = record.value("verified").toObject();
         queue = record.value("queue").toObject();
         journal = record.value("journal").toObject();
+        invalidated = record.value("invalidated").toObject();
         registered = record.value("registered").toBool();
         active = engine.restore(QByteArray::fromBase64(record.value("engine").toString().toLatin1())).ok();
     }
@@ -48,6 +50,7 @@ bool Device::persist() {
     if (!snapshot.ok()) return false;
     QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device}, {"registered",registered},
                        {"engine", QString::fromLatin1(snapshot.data.toBase64())}, {"queue", queue}, {"verified", verifiedNumbers}, {"bindings",bindings},{"receipts",receipts},{"order",QJsonArray::fromStringList(order)},{"journal",journal}};
+    if (!invalidated.isEmpty()) record.insert("invalidated",invalidated);
     if (vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact)) != Vault::Status::Ok) return false;
     retired=false;
     return true;
@@ -110,6 +113,8 @@ bool Device::replace(const CryptoEngine::Endpoint &peer,const QByteArray &key) {
         for (const auto &id : queue.keys())
             if (queue.value(id).toObject().value("to").toString().startsWith(account+"/")) queue.remove(id);
         for (const auto &id : receipts.keys()) if (id.startsWith(account+"/")) { receipts.remove(id); order.removeAll(id); }
+        for (const auto &id : invalidated.keys())
+            if (invalidated.value(id).toString().startsWith(account+"/")) invalidated.remove(id);
         verifiedNumbers.remove(label(old));
         verifiedNumbers.remove(label(peer));
         bindings.insert(account,QJsonObject{{"device",peer.device},{"key",QString::fromLatin1(key.toBase64())}});
@@ -173,6 +178,24 @@ bool Device::retireRead(const QString &id) {
     return change([&]{queue.remove(id); return Result{Error::Ok,{}};}).ok();
 }
 
+bool Device::discard(const QString &id,int progress,bool archive) {
+    const auto row=queue.value(id).toObject();
+    const auto target=row.value("to").toString();
+    const auto peer=CryptoEngine::Endpoint{QUuid(target.section('/',0,0)),quint8(target.section('/',1,1).toInt())};
+    if (peer.account.isNull() || (archive && journal.size()>=8)) return false;
+    return change([&] {
+        queue.remove(id);
+        if (!row.contains("read")) {
+            if (progress==-1) {
+                if (invalidated.size()>=128) invalidated.remove(invalidated.keys().first());
+                invalidated.insert(id,target);
+            }
+            if (archive) recordProgress(peer,QUuid(id),progress);
+        }
+        return Result{Error::Ok,{}};
+    }).ok();
+}
+
 Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
                             bool archive,const QString &reply) {
     if (id.isNull() || queue.contains(token(id)) || queue.size() >= 128 ||
@@ -186,7 +209,8 @@ Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id,
         if (!reply.isEmpty()) content.insert("reply",reply);
         result = engine.encrypt(QJsonDocument(content).toJson(QJsonDocument::Compact));
         if (result.ok()) {
-            queue.insert(token(id), QJsonObject{{"to",label(peer)},{"cipher",QString::fromLatin1(result.data.toBase64())}});
+            queue.insert(token(id), QJsonObject{{"to",label(peer)},{"cipher",QString::fromLatin1(result.data.toBase64())},
+                                                {"created",QDateTime::currentSecsSinceEpoch()}});
             if (archive) record(peer,id,true,body,reply);
         }
         return result;
@@ -234,11 +258,12 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             const timing::Scope measure(timing::Step::Receipt);
             const auto original = QUuid::fromRfc4122(body.decoded);
             if (!receipt || original.isNull() ||
-                (delivery && queue.value(token(original)).toObject().value("to") != label(peer))) {
+                (delivery && queue.value(token(original)).toObject().value("to") != label(peer) &&
+                 invalidated.value(token(original)) != label(peer))) {
                 if (!engine.restore(before.data).ok()) active = false;
                 return failed();
             }
-            if (delivery) queue.remove(token(original));
+            if (delivery) { queue.remove(token(original)); invalidated.remove(token(original)); }
             candidate.delivered=delivery;
             candidate.read=read;
             candidate.original = original;

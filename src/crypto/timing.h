@@ -8,7 +8,7 @@
 
 namespace timing {
 enum class Step { Ffi, Protect, Persist, Spool, History, Relay, Receipt, RetireJournal, HistoryStatus,
-                  Trust, Stock, Session, Account, Count };
+                  Trust, Stock, Session, Account, Consume, Count };
 
 inline bool enabled() {
     static const bool value=qEnvironmentVariableIntValue("CIPHERCHAT_TIMING")==1;
@@ -21,7 +21,7 @@ struct Totals {
     ~Totals() {
         constexpr std::array names{"ffi_call","dpapi_protect","device_persist","sqlite_spool",
                                    "sqlite_history","relay_write","receipt_processing","journal_retire","sqlite_history_status",
-                                   "device_trust","device_stock","device_session","device_account"};
+                                   "device_trust","device_stock","device_session","device_account","sqlite_consume"};
         for (size_t i=0; i<names.size(); ++i) {
             const auto calls=values[i].calls.load(std::memory_order_relaxed);
             const auto nanos=values[i].nanos.load(std::memory_order_relaxed);

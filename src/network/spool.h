@@ -7,6 +7,7 @@
 class Spool final {
 public:
     struct Envelope { QUuid from, id; QByteArray cipher; };
+    struct State { QString value, error; };
     explicit Spool(const QString &path);
     ~Spool();
     Q_DISABLE_COPY_MOVE(Spool)
@@ -17,7 +18,9 @@ public:
     QList<Envelope> fetch(const QUuid &to, qint64 now);
     bool consume(const QUuid &to, const QUuid &from, const QUuid &id);
     bool expire(qint64 now);
+    State status(const QUuid &from,const QUuid &to,const QUuid &id);
 private:
+    bool sweep(qint64 now);
     QSqlDatabase db;
     bool active = false;
 };

@@ -1,5 +1,6 @@
 #include "messenger.h"
 #include "secure.h"
+#include "spool.h"
 
 namespace {
 QString token(const QUuid &id) { return id.toString(QUuid::WithoutBraces); }
@@ -38,6 +39,7 @@ Messenger::Messenger(const QString &path,bool archive)
     });
     connect(&timer,&QTimer::timeout,this,[this] {
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
+        if (queueStatus && lookup.hasExpired()) statuses();
         for (const auto &id : pending.keys()) if (pending.value(id).hasExpired()) {
             pending.remove(id); emit result(id,false,reliable ? "delivery_unknown" : "ack_timeout");
         }
@@ -110,6 +112,8 @@ bool Messenger::flushHistory() {
             history->put(peer,id,row.value("mine").toBool(),row.value("body").toString(),row.value("reply").toString());
         if (!saved) return false;
         device.forget(it.key());
+        const auto progress=row.value("progress").toInt();
+        if (progress<0) emit result(id,false,progress==-1 ? "message_expired" : "device_replaced");
     }
     if (!rows.isEmpty()) emit historyChanged(history->summary());
     return true;
@@ -120,6 +124,29 @@ QVariantMap Messenger::historyPage(const QString &account,qint64 before,const QS
 bool Messenger::historyClear(const QString &account) {
     if (!history || !flushHistory() || !device.checkpoint() || !history->clear(account)) return false;
     emit historyChanged(history->summary()); return true;
+}
+void Messenger::statuses() {
+    QJsonArray rows;
+    const auto queue=device.pending();
+    for (auto it=queue.begin(); it!=queue.end(); ++it) {
+        const auto peer=it.value().toObject().value("to").toString().section('/',0,0);
+        if (people.contains(peer)) rows.append(QJsonObject{{"to",peer},{"id",it.key()}});
+    }
+    lookup=QDeadlineTimer(rows.isEmpty() ? 500 : 15000);
+    if (!rows.isEmpty() && !write("message_status",{{"messages",rows}})) emit notice("status_pending");
+}
+
+bool Messenger::terminal(const QString &account,const QString &id,const QString &reason) {
+    const auto row=device.pending().value(id).toObject();
+    if (row.value("to").toString().section('/',0,0)!=account || row.isEmpty()) return true;
+    if (!flushHistory() || !device.discard(id,reason=="message_expired" ? -1 : -2,history!=nullptr)) {
+        emit notice("history_storage_unavailable"); return false;
+    }
+    pending.remove(id);
+    resumed.remove(id);
+    if (!flushHistory()) { emit notice("history_storage_unavailable"); return false; }
+    if (!history && !row.contains("read")) emit result(id,false,reason);
+    return true;
 }
 void Messenger::historySeen(const QString &account) {
     if (!history || !reliable || phase!=4 || !session(account)) return;
@@ -161,7 +188,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     for (const auto &id : drafts.keys()) emit result(id,false,reliable ? "draft_not_sent" : reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
-    receipts.clear(); resumed.clear(); reliable=false; accountSession=false; recoveryStock=false;
+    receipts.clear(); resumed.clear(); reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
     closing=false;
     if (again) {
         reconnect.start(500<<std::min(attempts++,4));
@@ -201,6 +228,9 @@ bool Messenger::replace(const QString &account) {
     if (phase!=4 || !conflicts.contains(account) || !people.contains(account) || !flushHistory()) return false;
     const auto row=people.value(account);
     const auto previous=device.pending();
+    if (accountSession) for (auto it=previous.begin(); it!=previous.end(); ++it)
+        if (it.value().toObject().value("to").toString().startsWith(account+"/") &&
+            !terminal(account,it.key(),"device_replaced")) return false;
     if (!device.replace(endpoint(account),unpack(row.value("key")))) return false;
     for (auto it=previous.begin(); it!=previous.end(); ++it)
         if (it.value().toObject().value("to").toString().startsWith(account+"/")) pending.remove(it.key());
@@ -221,6 +251,11 @@ void Messenger::frame(const Message &message) {
     if (message.type == "error") {
         const auto code = f.value("code").toString();
         if (phase != 4) return stop(code);
+        if (code=="message_expired" || code=="device_replaced") {
+            const auto peer=device.pending().value(id).toObject().value("to").toString().section('/',0,0);
+            terminal(peer,id,code);
+            return;
+        }
         if (drafts.contains(id)) {
             const auto peer = drafts.value(id).peer;
             requests.remove(peer);
@@ -277,6 +312,8 @@ void Messenger::frame(const Message &message) {
         phase = 4;
         ticket=unpack(f.value("session")); attempts=0;
         reliable=f.value("reliable").toBool();
+        queueStatus=accountSession && reliable && f.value("queue_status").toBool();
+        lookup=QDeadlineTimer(1000);
         if (f.value("profile").isObject()) emit signedIn(f.value("profile").toObject());
         if (history) emit historyChanged(history->summary());
         timer.start(200);
@@ -295,6 +332,11 @@ void Messenger::frame(const Message &message) {
     if (message.type == "profile_result") { emit signedIn(f.value("profile").toObject()); return; }
     if (message.type == "social" || message.type == "search_result") { emit accountEvent(message.type,f); return; }
     if (message.type == "published") return;
+    if (message.type == "message_state" && queueStatus) {
+        const auto state=f.value("state").toString();
+        if (state=="message_expired" || state=="device_replaced") terminal(f.value("to").toString(),id,state);
+        return;
+    }
     if (message.type == "roster") {
         const auto list = f.value("devices").toArray();
         if (!f.value("devices").isArray() || list.size() > 128) return stop("invalid_roster");
@@ -434,6 +476,8 @@ void Messenger::transmit(const QString &account,const QString &id,const QString 
 }
 bool Messenger::retry(const QString &account,const QString &id) {
     if (phase != 4 || !people.contains(account) || conflicts.contains(account) || !flushHistory()) return false;
+    const auto created=device.pending().value(id).toObject().value("created").toInteger();
+    if (accountSession && created>0 && QDateTime::currentSecsSinceEpoch()-created>=Spool::lifetime) return false;
     const auto bytes = device.retry(endpoint(account),QUuid(id));
     if (bytes.isEmpty() || !writePeer("sealed",account,{{"id",id},{"cipher",pack(bytes)}})) return false;
     pending.insert(id,QDeadlineTimer(5000)); return true;

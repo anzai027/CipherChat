@@ -52,6 +52,8 @@ private:
     bool write(QString type, QJsonObject fields);
     bool writePeer(QString type,const QString &account,QJsonObject fields);
     bool flushHistory();
+    void statuses();
+    bool terminal(const QString &account,const QString &id,const QString &reason);
     void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
     Device device;
@@ -60,6 +62,7 @@ private:
     QSslSocket socket;
     QTimer timer;
     QTimer reconnect;
+    QDeadlineTimer lookup;
     Protocol protocol;
     QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
@@ -79,6 +82,7 @@ private:
     bool closing=false;
     bool reliable = false;
     bool accountSession = false;
+    bool queueStatus = false;
     bool recoveryStock = false;
     int phase = 0;
 };
