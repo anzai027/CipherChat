@@ -30,7 +30,8 @@ public:
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
                 Receipt *receipt = nullptr, bool archive = false);
     QJsonObject archived() const { return active ? journal : QJsonObject{}; }
-    bool forget(const QString &entry);
+    void forget(const QString &entry);
+    bool checkpoint();
     QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
     bool isRead(const QString &id) const { return queue.value(id).toObject().contains("read"); }
     bool retireRead(const QString &id);
@@ -46,5 +47,5 @@ private:
     CryptoEngine::Endpoint local{};
     QJsonObject queue, verifiedNumbers, bindings, receipts, journal;
     QStringList order;
-    bool active = false, registered = false;
+    bool active = false, registered = false, retired = false;
 };

@@ -1,4 +1,5 @@
 #include "history.h"
+#include "messenger.h"
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -6,6 +7,48 @@
 class HistoryTest : public QObject {
     Q_OBJECT
 private slots:
+    void journalReplay() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath("alice");
+        const auto id=QUuid::createUuid();
+        QString account;
+        QByteArray cipher;
+        {
+            Device alice(path), bob(folder.filePath("bob"));
+            const auto peer=bob.address();
+            account=peer.account.toString(QUuid::WithoutBraces);
+            QVERIFY(alice.trust(peer,bob.identity().data).ok());
+            QVERIFY(bob.trust(alice.address(),alice.identity().data).ok());
+            QVERIFY(alice.establish(peer,bob.issue().data).ok());
+            cipher=alice.seal(peer,id,"journal replay marker",true).data;
+            QVERIFY(!cipher.isEmpty());
+            History history(path+".history.sqlite",alice.address().account);
+            QVERIFY(history.ready());
+            QVERIFY(history.put(account,id.toString(QUuid::WithoutBraces),true,"journal replay marker"));
+            const auto journal=alice.archived();
+            QCOMPARE(journal.size(),1);
+            alice.forget(journal.keys().first());
+            QVERIFY(alice.archived().isEmpty());
+        }
+        {
+            Device alice(path);
+            QCOMPARE(alice.archived().size(),1);
+            QVERIFY(!alice.pending().isEmpty());
+        }
+        {
+            Messenger alice(path,true);
+            QCOMPARE(alice.historyPage(account,0).value("rows").toList().size(),1);
+            QVERIFY(alice.historyClear(account));
+        }
+        Messenger alice(path,true);
+        const auto page=alice.historyPage(account,0);
+        QVERIFY(!page.contains("error"));
+        QVERIFY(page.value("rows").toList().isEmpty());
+        QCOMPARE(QByteArray::fromBase64(alice.pendingMessages().begin().value().toObject()
+                                      .value("cipher").toString().toLatin1()),cipher);
+    }
+
     void persistence() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());

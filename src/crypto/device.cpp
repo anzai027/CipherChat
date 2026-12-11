@@ -21,6 +21,7 @@ Device::Device(const QString &path) : vault(path) {
     QByteArray bytes;
     const auto status = vault.load(bytes);
     if (status == Vault::Status::Missing) {
+        const timing::Scope measure(timing::Step::Account);
         local = {QUuid::createUuid(), quint8(QRandomGenerator::system()->bounded(1, 128))};
         active = persist();
     } else if (status == Vault::Status::Ok) {
@@ -47,7 +48,9 @@ bool Device::persist() {
     if (!snapshot.ok()) return false;
     QJsonObject record{{"version", 1}, {"account", token(local.account)}, {"device", local.device}, {"registered",registered},
                        {"engine", QString::fromLatin1(snapshot.data.toBase64())}, {"queue", queue}, {"verified", verifiedNumbers}, {"bindings",bindings},{"receipts",receipts},{"order",QJsonArray::fromStringList(order)},{"journal",journal}};
-    return vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact)) == Vault::Status::Ok;
+    if (vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact)) != Vault::Status::Ok) return false;
+    retired=false;
+    return true;
 }
 
 Device::Result Device::change(const std::function<Result()> &operation) {
@@ -75,13 +78,18 @@ bool Device::adopt(const QUuid &account) {
 }
 bool Device::registerAccount() {
     if (!active || registered) return active;
+    const timing::Scope measure(timing::Step::Account);
     registered=true;
     if (!persist()) active=false;
     return active;
 }
-Device::Result Device::issue() { return change([&] { return engine.issue(); }); }
+Device::Result Device::issue() {
+    const timing::Scope measure(timing::Step::Stock);
+    return change([&] { return engine.issue(); });
+}
 Device::Result Device::trust(const CryptoEngine::Endpoint &peer, const QByteArray &key) {
     if (check(peer,key) == "changed") return failed(Error::Identity);
+    const timing::Scope measure(timing::Step::Trust);
     return change([&] {
         auto r = select(peer);
         if (r.ok()) r = engine.trust(key);
@@ -113,6 +121,7 @@ Device::Result Device::number(const CryptoEngine::Endpoint &peer) {
     return r.ok() ? engine.fingerprint() : r;
 }
 Device::Result Device::establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle) {
+    const timing::Scope measure(timing::Step::Session);
     return change([&] { auto r = select(peer); return r.ok() ? engine.establish(bundle) : r; });
 }
 
@@ -122,8 +131,15 @@ void Device::record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine
                    QJsonObject{{"peer",account},{"id",message},{"mine",mine},{"body",QString::fromUtf8(body)},{"reply",reply}});
 }
 
-bool Device::forget(const QString &entry) {
-    return change([&]{journal.remove(entry); return Result{Error::Ok,{}};}).ok();
+void Device::forget(const QString &entry) {
+    const timing::Scope measure(timing::Step::RetireJournal);
+    journal.remove(entry);
+    retired=true;
+}
+
+bool Device::checkpoint() {
+    if (active && retired && !persist()) active=false;
+    return active;
 }
 void Device::recordProgress(const CryptoEngine::Endpoint &peer,const QUuid &id,int progress) {
     const auto account=token(peer.account), message=token(id);

@@ -108,7 +108,8 @@ bool Messenger::flushHistory() {
         const auto peer=row.value("peer").toString(), id=row.value("id").toString();
         const bool saved=row.contains("progress") ? history->status(peer,id,row.value("progress").toInt()) :
             history->put(peer,id,row.value("mine").toBool(),row.value("body").toString(),row.value("reply").toString());
-        if (!saved || !device.forget(it.key())) return false;
+        if (!saved) return false;
+        device.forget(it.key());
     }
     if (!rows.isEmpty()) emit historyChanged(history->summary());
     return true;
@@ -117,7 +118,7 @@ QVariantMap Messenger::historyPage(const QString &account,qint64 before,const QS
     return history && flushHistory() ? history->page(account,before,search) : QVariantMap{{"error",true}};
 }
 bool Messenger::historyClear(const QString &account) {
-    if (!history || !flushHistory() || !history->clear(account)) return false;
+    if (!history || !flushHistory() || !device.checkpoint() || !history->clear(account)) return false;
     emit historyChanged(history->summary()); return true;
 }
 void Messenger::historySeen(const QString &account) {

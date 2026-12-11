@@ -160,6 +160,7 @@ bool History::seen(const QString &peer,const QString &id) {
     return active && uuid(peer) && uuid(id) && query.exec();
 }
 bool History::status(const QString &peer,const QString &id,int progress) {
+    const timing::Scope measure(timing::Step::HistoryStatus);
     QSqlQuery query(db);
     query.prepare("UPDATE history SET progress=MAX(progress,?) WHERE peer=? AND message=? AND mine=1");
     query.addBindValue(progress); query.addBindValue(peer); query.addBindValue(id);

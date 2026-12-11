@@ -77,6 +77,47 @@ private slots:
         QVERIFY(delivered.delivered && delivered.original==id);
         QVERIFY(sender.pending().isEmpty());
     }
+    void receiveBeforeCommit() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path=folder.filePath("bob"), previous=path+".original";
+        Device alice(folder.filePath("alice"));
+        const auto id=QUuid::createUuid();
+        QByteArray cipher;
+        {
+            Device bob(path);
+            QVERIFY(alice.trust(bob.address(),bob.identity().data).ok());
+            QVERIFY(bob.trust(alice.address(),alice.identity().data).ok());
+            QVERIFY(alice.establish(bob.address(),bob.issue().data).ok());
+            cipher=alice.seal(bob.address(),id,"recover after receive write failure").data;
+            QVERIFY(!cipher.isEmpty());
+            QVERIFY(QFile::rename(path,previous));
+            QVERIFY(QDir().mkdir(path));
+            Device::Receipt blocked;
+            auto result=bob.open(alice.address(),id,cipher,&blocked,true);
+            QVERIFY(!result.ok() && result.data.isEmpty());
+            QVERIFY(blocked.cipher.isEmpty());
+            QVERIFY(!bob.ready());
+        }
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(previous,path));
+        Device::Receipt saved;
+        {
+            Device bob(path);
+            QVERIFY(bob.ready());
+            QCOMPARE(bob.open(alice.address(),id,cipher,&saved,true).data,"recover after receive write failure");
+            QVERIFY(!saved.cipher.isEmpty());
+        }
+        Device bob(path);
+        Device::Receipt replay;
+        QCOMPARE(bob.open(alice.address(),id,cipher,&replay,true).error,CryptoEngine::Error::Duplicate);
+        QCOMPARE(replay.id,saved.id);
+        QCOMPARE(replay.cipher,saved.cipher);
+        QCOMPARE(bob.archived().size(),1);
+        Device::Receipt receipt;
+        QVERIFY(alice.open(bob.address(),replay.id,replay.cipher,&receipt).ok());
+        QVERIFY(receipt.delivered && receipt.original==id);
+    }
     void restart() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
