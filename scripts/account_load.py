@@ -31,7 +31,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, CIPHERCHAT_TIMING="1")
     failed = False
-    with tempfile.TemporaryDirectory(prefix="cipherchat-load-certs-") as certs:
+    with tempfile.TemporaryDirectory(prefix="cipherchat-load-certs-") as folder:
+        certs = str(Path(folder) / "certs")
         subprocess.run([sys.executable, str(Path(__file__).with_name("certs.py")), certs], check=True)
         with (args.output / "results.jsonl").open("w", encoding="utf-8") as results:
             for count in args.counts:
