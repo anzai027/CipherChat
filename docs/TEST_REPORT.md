@@ -641,4 +641,4 @@ python scripts/benchmark.py build/v051-verified --host 127.0.0.1 --counts 2 10 5
 
 旧版 TLS 并行回归有 100 个 TCP、100 个 TLS 和 100 个临时昵称登录，发出、确认、收到均为 10,000 条，零丢失、零重复、零断线，退出 0。该入口单独使用旧版 TLS 测试服务端。[百人并行原始结果](evidence/v051/legacy-tls-100-parallel.jsonl)
 
-旧版 TLS 与旧版 Signal 对照第一次仅写出 7/8 组结果，缺少 100 客户端 Signal 完成记录，保留为不完整尝试。同一二进制重跑全部八组并保存外层退出码，退出 0。旧版 TLS 和旧版 Signal 各发送并收到 16,200 条，零丢失、零重复。旧版 Signal 核对 16,200 份认证解密回执，其中百人档 10,000 份。[不完整尝试](evidence/v051/legacy-comparison-partial.jsonl) · [完整复跑](evidence/v051/legacy-comparison.jsonl)
+旧版 TLS 与旧版 Signal 的首次对照和复跑均有完整的 8/8 组结果，逐组退出 0。核对首次运行时，首次读取发生在百人 Signal 结果写入之前，最终文件包含第八组。复跑的外层退出码另核对为 0。每轮中，旧版 TLS 和旧版 Signal 各发送并收到 16,200 条，零丢失、零重复。旧版 Signal 核对 16,200 份认证解密回执，其中百人档 10,000 份。[首次运行](evidence/v051/legacy-comparison-first.jsonl) · [复跑](evidence/v051/legacy-comparison.jsonl)
