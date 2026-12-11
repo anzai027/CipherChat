@@ -486,7 +486,8 @@ private slots:
             QVERIFY(sql.db.open());
             QVERIFY(sql.exec("UPDATE envelopes SET expiry="+QString::number(now+10)+" WHERE cipher IS NOT NULL"));
         }
-        QCOMPARE(host->spool.fetch(QUuid(b),now+9).size(),1);
+        const auto queued=host->spool.fetch(QUuid(b),now+9);
+        QCOMPARE(queued.size(),1);
         QTRY_VERIFY(host->tap.lookups>0);
         QVERIFY(host->router.sweep(now+10));
         QTRY_COMPARE(result.size(),2);
@@ -496,7 +497,10 @@ private slots:
         QVERIFY(host->router.sweep(now+10));
         QVERIFY(!alice.pendingMessages().contains(first));
         QVERIFY(host->spool.fetch(QUuid(b),now+10).isEmpty());
+        QCOMPARE(host->spool.save(QUuid(a),QUuid(b),QUuid(first),queued.first().cipher,now+10),"message_expired");
         QCOMPARE(host->spool.status(QUuid::createUuid(),QUuid(b),QUuid(first)).value,"unknown");
+        const auto wire=host->tap.wires.value("Alice");
+        QVERIFY(wire && Protocol::write(*wire->socket,{"message_state",{{"to",b},{"id",first},{"state","message_expired"}}}));
         const auto second=alice.send(b,"expired notification lost before reconnect");
         QTRY_COMPARE(result.size(),3);
         QVERIFY(alice.pendingMessages().contains(second));
