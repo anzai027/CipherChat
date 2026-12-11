@@ -623,3 +623,22 @@ ctest --test-dir build/final-v051 -j 1 --output-on-failure --no-tests=error
 `4b34bb8` 在隔离工作树复跑 CTest 16/16，192.37 秒，退出 0。之后将保存回执后直接退出的场景加进 [Storage::crash](../tests/storage.cpp)。单独编译 `storage_test` 后运行 CTest 的存储入口，1/1 通过，1.13 秒。再只执行两个退出场景，Qt Test 的两个用例及启动和收尾都通过，383 毫秒。
 
 七个受系统睡眠干扰的轮次全部以相同账号数、每端 100 条、每条 1,024 字节补跑，七个进程均退出 0。补跑的 21:43:40 至 22:39:49 时段，没有发现 Windows 睡眠或恢复事件。最终比较保留两版各三轮每档、各 56,100 条，全部收到认证解密和已读，零丢失、零重复。候选 15/15 通过。基线 13/15 退出 0，两轮百人收发完整，但有共 1,321 条服务器保存确认未被客户端接受，按原断言记退出 3。[完整对照与选样](v0.5.1-performance.md#补测后的完整结果)
+
+### 隔离候选全新 Release 回归
+
+2026-12-11，在独立工作树检出 `e9c9d0597328932f7a0b5bd1da4f44d5d3a2030e`。用 Visual Studio 2026 18.9.2 x64 开发环境、MSVC 19.51.36256、Ninja 和项目锁定依赖，在不存在的 `build/v051-verified` 目录完成 135/135 个构建步骤。顺序 CTest 16 PASS、0 FAIL、0 BLOCKED、0 SKIPPED，165.64 秒，退出 0。`cipherchat.device_recovery` 入口包含 REC-01 至 REC-15。`cipherchat.storage` 同时覆盖发件提交后退出与收件回执提交后退出。
+
+```powershell
+$env:CARGO_HOME = "$env:CIPHERCHAT_DEPS/registry"
+$env:CARGO_NET_OFFLINE = 'true'
+$env:Path = "$env:CIPHERCHAT_DEPS/sdk/bin;$env:Path"
+cmake -S . -B build/v051-verified -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$env:CIPHERCHAT_DEPS/sdk" "-DCIPHERCHAT_SODIUM_ROOT=$env:CIPHERCHAT_DEPS/libsodium-1.0.22/libsodium" "-DPROTOC=$env:PROTOC"
+cmake --build build/v051-verified
+ctest --test-dir build/v051-verified -j 1 --output-on-failure --no-tests=error
+python scripts/load.py build/v051-verified --counts 100 --parallel
+python scripts/benchmark.py build/v051-verified --host 127.0.0.1 --counts 2 10 50 100 --rounds 1 --output build/v051-verified/legacy-comparison.jsonl
+```
+
+旧版 TLS 并行回归有 100 个 TCP、100 个 TLS 和 100 个临时昵称登录，发出、确认、收到均为 10,000 条，零丢失、零重复、零断线，退出 0。该入口单独使用旧版 TLS 测试服务端。[百人并行原始结果](evidence/v051/legacy-tls-100-parallel.jsonl)
+
+旧版 TLS 与旧版 Signal 对照第一次仅写出 7/8 组结果，缺少 100 客户端 Signal 完成记录，保留为不完整尝试。同一二进制重跑全部八组并保存外层退出码，退出 0。旧版 TLS 和旧版 Signal 各发送并收到 16,200 条，零丢失、零重复。旧版 Signal 核对 16,200 份认证解密回执，其中百人档 10,000 份。[不完整尝试](evidence/v051/legacy-comparison-partial.jsonl) · [完整复跑](evidence/v051/legacy-comparison.jsonl)
