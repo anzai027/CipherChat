@@ -1,10 +1,15 @@
 #include "groupbook.h"
+#include "groupledger.h"
+#include "accounts.h"
+#include "secure.h"
 #include "engine.h"
 #include "device.h"
 
 #include <QTest>
 #include <QTemporaryDir>
 #include <QFile>
+#include <QProcess>
+#include <QSqlQuery>
 
 namespace {
 struct Client {
@@ -35,6 +40,8 @@ private slots:
     void identity();
     void restart();
     void fanout();
+    void ledger();
+    void authorization();
 };
 
 void GroupProof::roles() {
@@ -217,6 +224,158 @@ void GroupProof::fanout() {
     QVERIFY(result.delivered && sender.retryGroup(bob,serial,group).isEmpty());
     QCOMPARE(sender.retryGroup(clara.address(),other,group),second);
     QCOMPARE(clara.openGroup(alice,other,group,second,result).data,body);
+}
+
+void GroupProof::ledger() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto path = folder.filePath("groups.sqlite");
+    Client alice, bob, outside;
+    GroupState state;
+    const auto origin = alice.event(state,"create",{},"Database");
+    const auto room = origin.group;
+    QCOMPARE(state.apply(origin,alice.pin()),Result::Applied);
+    const auto invite = alice.event(state,"invite",bob.identity);
+    {
+        GroupLedger ledger(path);
+        QVERIFY(ledger.ready());
+        QVERIFY(ledger.append(origin,alice.pin()).isEmpty());
+        QCOMPARE(ledger.page(outside.identity,room,0).error,"group_forbidden");
+        QVERIFY(ledger.list(bob.identity).rows.isEmpty());
+
+        const auto connection = QUuid::createUuid().toString();
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE",connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec("CREATE TRIGGER fail_audience BEFORE INSERT ON group_audience"
+                             " BEGIN SELECT RAISE(ABORT,'test write fault'); END"));
+            QCOMPARE(ledger.append(invite,alice.pin()),"group_storage");
+            QCOMPARE(ledger.page(alice.identity,room,0).upto,1);
+            QVERIFY(ledger.list(bob.identity).rows.isEmpty());
+            QVERIFY(sql.exec("DROP TRIGGER fail_audience"));
+        }
+        QSqlDatabase::removeDatabase(connection);
+        QVERIFY(ledger.append(invite,alice.pin()).isEmpty());
+        QVERIFY(ledger.append(invite,alice.pin()).isEmpty());
+        QCOMPARE(ledger.page(bob.identity,room,0).rows.size(),2);
+    }
+    GroupLedger ledger(path);
+    QCOMPARE(state.apply(invite,alice.pin()),Result::Applied);
+    const auto accept = bob.event(state,"accept");
+    QCOMPARE(state.apply(accept,alice.pin()),Result::Applied);
+    QVERIFY(ledger.append(accept,{}).isEmpty());
+    const auto remove = alice.event(state,"remove",bob.identity);
+    QCOMPARE(state.apply(remove,alice.pin()),Result::Applied);
+    QVERIFY(ledger.append(remove,{}).isEmpty());
+    QVERIFY(ledger.append(alice.event(state,"edit",{},"Private update"),{}).isEmpty());
+    QCOMPARE(ledger.page(bob.identity,room,0).upto,4);
+    QCOMPARE(ledger.page(bob.identity,room,4).rows.size(),0);
+    QCOMPARE(ledger.page(alice.identity,room,0).upto,5);
+    QVERIFY(ledger.list(bob.identity).rows.isEmpty());
+    QCOMPARE(ledger.page(outside.identity,room,0).error,"group_forbidden");
+}
+
+namespace {
+struct Wire {
+    QSslSocket socket;
+    Protocol protocol;
+    Client client;
+    QList<Message> inbox;
+
+    Wire(const QString &root, quint16 port) {
+        auto config = QSslConfiguration::defaultConfiguration();
+        config.setProtocol(QSsl::TlsV1_3);
+        config.setPeerVerifyMode(QSslSocket::VerifyPeer);
+        config.setCaCertificates(QSslCertificate::fromPath(root));
+        socket.setSslConfiguration(config);
+        QObject::connect(&socket,&QSslSocket::readyRead,&socket,[this] {
+            Message message;
+            while (protocol.next(socket,message)==Protocol::Ready) inbox.append(message);
+        });
+        socket.connectToHostEncrypted("127.0.0.1",port);
+    }
+    QString account() const { return client.identity.account.toString(QUuid::WithoutBraces); }
+    bool hello(const QString &name) {
+        return Protocol::write(socket,{"hello",{{"account",account()},{"name",name},
+            {"device",client.identity.device},{"key",QString::fromLatin1(client.identity.key.toBase64())}}});
+    }
+    Message find(const QString &type,const QString &id={}) const {
+        for (const auto &message : inbox) {
+            if (message.type==type && (id.isEmpty() || message.fields.value("id")==id)) return message;
+        }
+        return {};
+    }
+    bool prove(const QString &name) {
+        const QJsonObject profile{{"account",account()},{"name",name},{"device",client.identity.device},
+                                  {"key",QString::fromLatin1(client.identity.key.toBase64())}};
+        const auto nonce = QByteArray::fromBase64(find("challenge").fields.value("nonce").toString().toLatin1());
+        const auto proof = client.crypto.sign(SecureRouter::digest(profile,nonce,socket.peerCertificate()));
+        return proof.ok() && Protocol::write(socket,{"proof",{{"mode","register"},{"username",name},
+            {"password","local-group-test-only-123"},{"signature",QString::fromLatin1(proof.data.toBase64())}}});
+    }
+    QString request(const QString &type,QJsonObject fields={}) {
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        fields.insert("id",id);
+        return Protocol::write(socket,{type,fields}) ? id : QString{};
+    }
+};
+}
+
+void GroupProof::authorization() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto cert = folder.filePath("cert");
+    QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),
+                               {qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+    const auto path = folder.filePath("accounts.sqlite");
+    Accounts accounts(path);
+    GroupLedger ledger(path);
+    SecureRouter router(path,&accounts,nullptr,&ledger);
+    ChatServer server(&router);
+    QVERIFY(accounts.ready() && ledger.ready() && router.ready());
+    QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
+
+    Wire alice(cert+"/ca.pem",server.port()), bob(cert+"/ca.pem",server.port()), outside(cert+"/ca.pem",server.port());
+    for (const auto *wire : {&alice,&bob,&outside}) {
+        QTRY_VERIFY(wire->socket.isEncrypted() || wire->socket.state()==QAbstractSocket::UnconnectedState);
+        QVERIFY2(wire->socket.isEncrypted(),qPrintable(wire->socket.errorString()));
+    }
+    const auto denied = outside.request("group_list");
+    QTRY_COMPARE(outside.find("error",denied).fields.value("code"),"authentication_required");
+    const QStringList names{"alice","bob","outside"};
+    const QList wires{&alice,&bob,&outside};
+    for (int i=0;i<wires.size();++i) {
+        auto *wire = wires.at(i);
+        const auto name = names.at(i);
+        QVERIFY(wire->hello(name));
+        QTRY_COMPARE(wire->find("challenge").type,"challenge");
+        QVERIFY(wire->prove(name));
+        QTRY_COMPARE(wire->find("welcome").fields.value("groups"),true);
+    }
+    const auto a = alice.client.identity.account, b = bob.client.identity.account;
+    QCOMPARE(accounts.relate(a,b,"request"),QString{});
+    QCOMPARE(accounts.relate(b,a,"accept"),QString{});
+
+    GroupState state;
+    const auto origin = alice.client.event(state,"create",{},"TLS group");
+    auto id = alice.request("group_event",{{"event",origin.encode()}});
+    QTRY_COMPARE(alice.find("group_saved",id).fields.value("epoch"),1);
+    const QDeadlineTimer throttle(250);
+    QCOMPARE(state.apply(origin,alice.client.pin()),Result::Applied);
+    const auto room = origin.group.toString(QUuid::WithoutBraces);
+    id = outside.request("group_page",{{"room",room},{"after",0}});
+    QTRY_COMPARE(outside.find("error",id).fields.value("code"),"group_forbidden");
+    id = bob.request("group_event",{{"event",alice.client.event(state,"invite",bob.client.identity).encode()}});
+    QTRY_COMPARE(bob.find("error",id).fields.value("code"),"group_forbidden");
+    const auto invite = alice.client.event(state,"invite",bob.client.identity);
+    QTRY_VERIFY(throttle.hasExpired());
+    id = alice.request("group_event",{{"event",invite.encode()}});
+    QTRY_COMPARE(alice.find("group_saved",id).fields.value("epoch"),2);
+    QCOMPARE(state.apply(invite,alice.client.pin()),Result::Applied);
+    id = bob.request("group_page",{{"room",room},{"after",0}});
+    QTRY_COMPARE(bob.find("group_page",id).fields.value("events").toArray().size(),2);
 }
 
 QTEST_GUILESS_MAIN(GroupProof)

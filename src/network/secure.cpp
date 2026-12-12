@@ -3,6 +3,7 @@
 #include "spool.h"
 #include "timing.h"
 #include "engine.h"
+#include "groupledger.h"
 
 namespace {
 bool write(ClientSession &s, QString type, QJsonObject fields = {}) {
@@ -20,6 +21,10 @@ QByteArray decode(const QJsonValue &v) {
     return QByteArray::fromBase64(v.toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
 }
 QString token(const QUuid &id) { return id.toString(QUuid::WithoutBraces); }
+GroupMember binding(const QJsonObject &profile) {
+    return {uuid(profile.value("account")),profile.value("device").toInt(),profile.value("generation").toInteger(),
+            decode(profile.value("key"))};
+}
 }
 
 QByteArray SecureRouter::digest(const QJsonObject &profile, const QByteArray &nonce, const QSslCertificate &cert) {
@@ -201,6 +206,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             welcome.insert("reliable",true);
             if (accounts) welcome.insert("queue_status",true);
         }
+        if (groups) welcome.insert("groups",true);
         if (write(s,"welcome",welcome)) {
             if (entry.listed || accounts) publish();
             dispatch(s);
@@ -208,6 +214,40 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
+    if (groups && accounts && msg.type.startsWith("group_")) {
+        const auto actor = binding(entry.profile);
+        if (!actor.valid() || actor != binding(accounts->profile(owner))) return error("group_forbidden");
+        if (msg.type=="group_list" && f.size()==1 && !uuid(f.value("id")).isNull()) {
+            const auto found = groups->list(actor);
+            if (!found.error.isEmpty()) return error(found.error);
+            write(s,"group_list",{{"id",id},{"rooms",found.rows}});
+            return;
+        }
+        if (msg.type=="group_page" && f.size()==3 && !uuid(f.value("id")).isNull()) {
+            const auto group = uuid(f.value("room"));
+            const auto page = groups->page(actor,group,f.value("after").toInteger(-1));
+            if (!page.error.isEmpty()) return error(page.error);
+            write(s,"group_page",{{"id",id},{"room",token(group)},{"events",page.rows},{"upto",page.upto}});
+            return;
+        }
+        if (msg.type!="group_event" || f.size()!=2 || uuid(f.value("id")).isNull())
+            return error("invalid_group_request");
+        if (!entry.groupWrite.hasExpired()) return error("group_rate_limited");
+        entry.groupWrite=QDeadlineTimer(250);
+        const auto event = GroupEvent::decode(f.value("event").toArray());
+        if (!event) return error("invalid_group_event");
+        if (event->actor!=actor) return error("group_forbidden");
+        if (event->action=="invite" && !accounts->friends(owner,event->target.account))
+            return error("group_forbidden");
+        if ((event->action=="invite" || event->action=="replace") &&
+            event->target!=binding(accounts->profile(event->target.account))) return error("group_forbidden");
+        const auto issue = groups->append(*event,[&](const GroupMember &member) {
+            return member==binding(accounts->profile(member.account));
+        });
+        if (!issue.isEmpty()) return error(issue);
+        write(s,"group_saved",{{"id",id},{"room",token(event->group)},{"epoch",event->epoch}});
+        return;
+    }
     if (accounts && msg.type=="logout" && f.isEmpty()) {
         entry.closing=true;
         const bool revoked=accounts->revoke(owner);

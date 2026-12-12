@@ -60,7 +60,7 @@ if(CIPHERCHAT_CRYPTO)
     target_include_directories(cipherchat_directory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_directory PUBLIC Qt6::Sql PRIVATE cipherchat_crypto)
     target_link_libraries(cipherchat_accounts PRIVATE cipherchat_directory)
-    add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h spool.cpp history.cpp groups.cpp groupbook.cpp)
+    add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h spool.cpp history.cpp groups.cpp groupbook.cpp groupledger.cpp)
     target_link_libraries(cipherchat_secure PUBLIC cipherchat_directory cipherchat_network cipherchat_crypto cipherchat_accounts)
     if(BUILD_TESTING)
         qt_add_executable(accounts_test ../../tests/accounts.cpp)
@@ -166,5 +166,6 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     add_test(NAME cipherchat.groups_state COMMAND groups_test
         -o "${CMAKE_BINARY_DIR}/groups-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.groups_state PROPERTIES TIMEOUT 30
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()

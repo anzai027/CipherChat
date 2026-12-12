@@ -4,11 +4,13 @@
 
 class Accounts;
 class Spool;
+class GroupLedger;
 
 class SecureRouter final : public MessageRouter {
 public:
-    explicit SecureRouter(const QString &path, Accounts *accounts = nullptr, Spool *spool = nullptr)
-        : directory(path), accounts(accounts), spool(spool) {}
+    explicit SecureRouter(const QString &path, Accounts *accounts = nullptr, Spool *spool = nullptr,
+                          GroupLedger *groups = nullptr)
+        : directory(path), accounts(accounts), spool(spool), groups(groups) {}
     bool ready() const { return directory.ready(); }
     void route(ClientSession &session, const Message &message) override;
     void remove(ClientSession &session) override;
@@ -22,6 +24,7 @@ private:
         QSet<QPair<QUuid,QUuid>> watched;
         QDeadlineTimer pull;
         QDeadlineTimer lookup;
+        QDeadlineTimer groupWrite;
         bool online = false, listed = false, closing = false;
     };
     void publish();
@@ -30,6 +33,7 @@ private:
     Directory directory;
     Accounts *accounts;
     Spool *spool;
+    GroupLedger *groups;
     QList<QDeadlineTimer> attempts;
     QMap<QString,QList<QDeadlineTimer>> failures;
     QMap<ClientSession *,Entry> entries;
