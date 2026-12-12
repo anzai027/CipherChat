@@ -21,6 +21,8 @@ public:
     void syncGroup(const QString &room);
     void groupAction(const QString &room,const QString &action,const QString &target={},
                      const QString &name={},const QString &avatar={});
+    void groupCreate(const QString &name,const QString &avatar,const QStringList &targets);
+    bool groupsReady() const { return groups && groups->ready() && history && history->ready(); }
     QString sendGroup(const QString &room,const QString &text,const QString &reply={});
     bool retryGroup(const QString &id);
     QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={});
@@ -74,6 +76,7 @@ private:
     bool groupRequest(const QString &type,QJsonObject fields);
     void nextGroup();
     bool groupPin(const GroupMember &member);
+    void publishGroups();
     bool flushGroups();
     void groupReads();
     void groupIncoming(const Message &message,bool buffer);
@@ -97,6 +100,9 @@ private:
     };
     GroupRequest groupQuery;
     QStringList groupQueue;
+    QString createdRoom;
+    QStringList invitations;
+    QDeadlineTimer inviteDelay;
     struct Flight {
         Device::Group group;
         QString peer,type,original;
@@ -132,5 +138,6 @@ private:
     bool accountSession = false;
     bool queueStatus = false;
     bool recoveryStock = false;
+    bool groupListed = false;
     int phase = 0;
 };

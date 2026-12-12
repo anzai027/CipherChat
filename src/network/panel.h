@@ -26,6 +26,12 @@ class Panel final : public QObject {
     Q_PROPERTY(bool encrypted MEMBER encrypted NOTIFY changed)
     Q_PROPERTY(Rows* people READ contacts CONSTANT)
     Q_PROPERTY(Rows* messages READ messages CONSTANT)
+    Q_PROPERTY(bool groupsReady MEMBER roomsAvailable NOTIFY changed)
+    Q_PROPERTY(bool groupSelected MEMBER roomSelected NOTIFY changed)
+    Q_PROPERTY(QVariantMap group READ group NOTIFY changed)
+    Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
+    Q_PROPERTY(QVariantList groupFriends READ groupFriends NOTIFY changed)
+    Q_PROPERTY(QVariantList targetDetails MEMBER targets NOTIFY changed)
 public:
     explicit Panel(const QString &path, bool accounts = false);
     ~Panel() override;
@@ -33,8 +39,11 @@ public:
     bool accounts() const { return accountMode; }
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
-    QString title() const { return names.value(peer,peer); }
+    QString title() const { return roomSelected ? group().value("name").toString() : names.value(peer,peer); }
     QVariantMap contact() const;
+    QVariantMap group() const;
+    QVariantList groups() const;
+    QVariantList groupFriends() const;
     bool older() const { return cursor>0; }
     bool moreMatches() const { return searchCursor>0; }
     bool isReading() const { return reading; }
@@ -56,6 +65,11 @@ public:
     Q_INVOKABLE QString reference(QString id) const;
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
+    Q_INVOKABLE void selectGroup(QString room);
+    Q_INVOKABLE void createGroup(QString name,QString avatar,QStringList accounts);
+    Q_INVOKABLE void groupAction(QString action,QString target={},QString name={},QString avatar={});
+    Q_INVOKABLE void groupDetails(QString id);
+    Q_INVOKABLE void retryTarget(QString id);
     Q_INVOKABLE bool send(QString body);
     Q_INVOKABLE bool resend(QString id);
     Q_INVOKABLE void accept();
@@ -64,6 +78,7 @@ public:
 signals:
     void endpoint(QString address,int port,QString ca,QString nick);
     void changed();
+    void groupSent(QString room,QString text,bool accepted);
 private:
     bool submit(const QString &body,const QString &reply);
     void refresh();
@@ -71,6 +86,7 @@ private:
     void append(QString account,QVariantMap row);
     void accountAction(QString type,QJsonObject fields);
     void load(qint64 before);
+    void loadGroup(qint64 before);
     void seen();
     bool room();
     QThread thread;
@@ -80,6 +96,11 @@ private:
     QList<QVariantMap> history;
     QMap<QString,QString> names;
     QMap<QString,QVariantMap> details;
+    QMap<QString,QVariantMap> rooms;
+    QVariantMap groupStats;
+    QList<QVariantMap> groupRows;
+    QVariantList targets;
+    QString detailId;
     QSet<QString> online, used;
     QMap<QString,int> unread;
     QVariantMap profile, match, statistics;
@@ -88,4 +109,5 @@ private:
     qint64 cursor=0, searchCursor=0;
     QString nick, peer, notice, number, trust = "new", state = "offline";
     bool reading = false, encrypted = false, accountMode;
+    bool roomSelected = false, roomsAvailable = false, groupSubmitting = false;
 };

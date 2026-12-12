@@ -78,8 +78,14 @@ QJsonArray GroupBook::rooms() const {
                                  role == GroupState::Role::Admin ? "admin" : "member";
             people.append(QJsonObject{{"account",token(member.key())},{"role",name}});
         }
+        const auto last=GroupEvent::decode(row->events.last().toArray());
+        QJsonArray offers;
+        for (const auto &invite : state.invites()) offers.append(token(invite.account));
         list.append(QJsonObject{{"room",token(row.key())},{"epoch",state.epoch()},
             {"name",state.name()},{"avatar",state.avatar()},{"members",people},
+            {"offers",offers},{"action",last ? last->action : QString{}},
+            {"actor",last ? token(last->actor.account) : QString{}},
+            {"target",last && last->target.valid() ? token(last->target.account) : QString{}},
             {"joined",joined},{"invited",invited},{"dissolved",state.closed()}});
     }
     return list;

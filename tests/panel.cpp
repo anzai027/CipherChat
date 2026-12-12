@@ -2,9 +2,11 @@
 #include "accounts.h"
 #include "secure.h"
 #include "spool.h"
+#include "groupledger.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QQuickItem>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -30,6 +32,95 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void group() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QCoreApplication::setOrganizationName("CipherChatGroupTest");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+        const auto cert=temp.filePath("cert"), path=temp.filePath("accounts.sqlite");
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        Accounts accounts(path);
+        Spool spool(path);
+        GroupLedger groups(path);
+        SecureRouter router(path,&accounts,&spool,&groups);
+        ChatServer server(&router);
+        QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
+        Panel alice(temp.filePath("alice"),true), bob(temp.filePath("bob"),true), carol(temp.filePath("carol"),true);
+        QQmlApplicationEngine first, second, third;
+        auto window=[](QQmlApplicationEngine &engine,Panel &panel) {
+            engine.rootContext()->setContextProperty("chat",&panel);
+            engine.load(QUrl("qrc:/Chat.qml"));
+            return engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        };
+        auto *a=window(first,alice), *b=window(second,bob), *c=window(third,carol);
+        QVERIFY(a && b && c);
+        a->setProperty("showGroups",true);
+        b->setProperty("showGroups",true);
+        c->setProperty("showGroups",true);
+        const auto password=QStringLiteral("group-ui-synthetic-test");
+        alice.loginAccount("localhost",server.port(),cert+"/ca.pem","林同学","alice",password,true);
+        bob.loginAccount("localhost",server.port(),cert+"/ca.pem","陈同学","bob",password,true);
+        carol.loginAccount("localhost",server.port(),cert+"/ca.pem","周同学","carol",password,true);
+        const auto id=[](const Panel &panel){ return panel.property("profile").toMap().value("account").toString(); };
+        for (const auto *panel : {&alice,&bob,&carol}) QTRY_COMPARE(panel->property("state").toString(),"online");
+        const auto bind=[&](Panel &from,Panel &to) {
+            from.relate(id(to),"request");
+            QTRY_COMPARE(to.property("requests").toList().size(),1);
+            to.relate(id(from),"accept");
+            QTRY_VERIFY(accounts.friends(QUuid(id(from)),QUuid(id(to))));
+            from.select(id(to)); to.select(id(from));
+            QTRY_COMPARE(from.contact().value("account").toString(),id(to));
+            QTRY_COMPARE(to.contact().value("account").toString(),id(from));
+            from.accept(); to.accept();
+            QTRY_VERIFY(!from.property("number").toString().isEmpty());
+            QTRY_COMPARE(from.property("number"),to.property("number"));
+            from.verify(from.property("number").toString()); to.verify(to.property("number").toString());
+            QTRY_COMPARE(from.property("trust").toString(),"verified");
+            QTRY_COMPARE(to.property("trust").toString(),"verified");
+        };
+        bind(alice,bob); bind(alice,carol); bind(bob,carol);
+        const auto row=[](const Panel &panel) { return panel.groups().value(0).toMap(); };
+        alice.createGroup("课程项目讨论","课",{id(bob),id(carol)});
+        QTRY_COMPARE(row(bob).value("invited").toBool(),true);
+        QTRY_COMPARE(row(carol).value("invited").toBool(),true);
+        const auto room=row(alice).value("room").toString();
+        QVERIFY(!room.isEmpty());
+        bob.selectGroup(room); carol.selectGroup(room);
+        shot(b,"group-invitation","V060_EVIDENCE");
+        bob.groupAction("accept");
+        QTRY_COMPARE(row(bob).value("joined").toBool(),true);
+        QTRY_COMPARE(row(carol).value("epoch"),row(bob).value("epoch"));
+        carol.groupAction("accept");
+        QTRY_COMPARE(row(alice).value("members").toList().size(),3);
+        alice.selectGroup(room);
+        a->requestActivate();
+        auto *composer=a->findChild<QObject*>("composer");
+        auto *button=a->findChild<QQuickItem*>("sendMessage");
+        QVERIFY(composer);
+        QVERIFY(button);
+        const auto body=QStringLiteral("今晚一起核对群聊验收？🔒\n我会先检查三端的送达详情。");
+        composer->setProperty("text",body);
+        QSignalSpy sent(&alice,&Panel::groupSent);
+        QTRY_VERIFY(alice.group().value("canSend").toBool());
+        QTRY_VERIFY(button->isVisible() && button->isEnabled());
+        const auto center=button->mapToScene(QPointF(button->width()/2,button->height()/2)).toPoint();
+        QTest::mouseClick(a,Qt::LeftButton,Qt::NoModifier,center);
+        QTRY_COMPARE(sent.size(),1);
+        QCOMPARE(sent.first().last().toBool(),true);
+        for (auto *panel : {&alice,&bob,&carol}) QTRY_COMPARE(panel->messages()->rowCount(),1);
+        const auto entry=[](Panel &panel){ auto *rows=panel.messages(); return rows->data(rows->index(0),Qt::UserRole).toMap(); };
+        QCOMPARE(entry(bob).value("body").toString(),body);
+        QCOMPARE(entry(carol).value("body").toString(),body);
+        QTRY_VERIFY(entry(alice).value("status").toString().contains("2/2 已解密"));
+        shot(a,"group-chat","V060_EVIDENCE");
+        QVERIFY(QMetaObject::invokeMethod(a,"showDelivery",Q_ARG(QVariant,entry(alice).value("id"))));
+        QTRY_COMPARE(alice.property("targetDetails").toList().size(),2);
+        shot(a,"group-deliveries","V060_EVIDENCE");
+        c->setProperty("night",true);
+        c->setWidth(740);
+        shot(c,"group-compact-dark","V060_EVIDENCE");
+    }
     void accounts() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());

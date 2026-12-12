@@ -44,6 +44,9 @@ Messenger::Messenger(const QString &path,bool archive)
             for (const auto &id : flights.keys()) if (flights.value(id).deadline.hasExpired()) flights.remove(id);
             groupResume();
         }
+        if (!createdRoom.isEmpty() && !invitations.isEmpty() && groupQuery.id.isEmpty() &&
+            inviteDelay.hasExpired() && groups && groups->state(QUuid(createdRoom)))
+            groupAction(createdRoom,"invite",invitations.takeFirst());
         if (!groupQuery.id.isEmpty() && groupQuery.deadline.hasExpired()) {
             groupQuery={};
             groupQueue.clear();
@@ -113,6 +116,36 @@ bool Messenger::groupPin(const GroupMember &member) {
     return !conflicts.contains(account) && peer.device==member.device &&
            row.value("generation")==member.generation && unpack(row.value("key"))==member.key &&
            device.check(peer,member.key)=="known" && device.verified(peer);
+}
+
+void Messenger::publishGroups() {
+    if (!groups) return;
+    QJsonArray rows;
+    for (const auto &value : groups->rooms()) {
+        auto row=value.toObject();
+        const auto state=groups->state(QUuid(row.value("room").toString()));
+        const auto members=state->members();
+        bool available=row.value("joined").toBool() && members.size()>1;
+        QJsonArray list;
+        for (const auto &value : row.value("members").toArray()) {
+            auto person=value.toObject();
+            const auto account=person.value("account").toString();
+            const auto member=members.value(QUuid(account));
+            const bool verified=groupPin(member);
+            available &= verified;
+            const auto profile=people.value(account);
+            person.insert("trust",verified ? QStringLiteral("verified") :
+                          conflicts.contains(account) || profile.value("generation").toInteger()>member.generation ?
+                          QStringLiteral("changed") : QStringLiteral("unverified"));
+            person.insert("name",account==address() ? loginName : profile.value("name").toString());
+            person.insert("avatar",profile.value("avatar"));
+            list.append(person);
+        }
+        row.insert("members",list);
+        row.insert("canSend",available);
+        rows.append(row);
+    }
+    emit groupsChanged(rows);
 }
 
 bool Messenger::groupRequest(const QString &type,QJsonObject fields) {
@@ -189,6 +222,20 @@ void Messenger::groupAction(const QString &room,const QString &action,const QStr
     if (!groupRequest("group_event",{{"event",event.encode()}})) { emit notice("group_unavailable"); return; }
     groupQuery.room=token(event.group);
     groupQuery.upto=event.epoch;
+    inviteDelay=QDeadlineTimer(260);
+}
+
+void Messenger::groupCreate(const QString &name,const QString &avatar,const QStringList &targets) {
+    if (targets.size()>19 || !invitations.isEmpty() || !groupQuery.id.isEmpty()) return emit notice("group_unavailable");
+    for (const auto &account : targets) {
+        const auto row=people.value(account);
+        if (!groupPin({QUuid(account),row.value("device").toInt(),row.value("generation").toInteger(),
+                       unpack(row.value("key"))}))
+            return emit notice("group_identity_unverified");
+    }
+    createdRoom.clear();
+    groupAction({},"create",{},name,avatar);
+    if (groupQuery.type=="group_event") invitations=targets;
 }
 
 void Messenger::groupFrame(const Message &message) {
@@ -256,12 +303,13 @@ void Messenger::groupFrame(const Message &message) {
         }
         if (listed.size()>128) return invalid();
         groupQueue=listed.values();
-        emit groupsChanged(groups->rooms());
+        publishGroups();
         nextGroup();
         return;
     }
     if (fields.value("room")!=request.room) return invalid();
     if (message.type=="group_saved" && request.type=="group_event" && fields.value("epoch")==request.upto) {
+        if (request.upto==1 && !invitations.isEmpty()) createdRoom=request.room;
         syncGroup(request.room);
         return;
     }
@@ -291,7 +339,7 @@ void Messenger::groupFrame(const Message &message) {
         if (outcome==GroupBook::Outcome::Rejected) emit notice("group_identity_or_history_conflict");
         if (outcome==GroupBook::Outcome::Storage) emit notice("group_storage_unavailable");
     }
-    emit groupsChanged(groups->rooms());
+    publishGroups();
     auto held=std::exchange(groupHeld,{});
     for (const auto &row : held) {
         if (row.fields.value("group").toArray().at(1)==request.room) groupIncoming(row,false);
@@ -650,6 +698,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     receipts.clear(); resumed.clear(); acknowledged.clear();
     groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear();
     flights.clear(); attempted.clear(); groupHeld.clear();
+    createdRoom.clear(); invitations.clear(); groupListed=false;
     reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
     closing=false;
     if (again) {
@@ -678,6 +727,7 @@ bool Messenger::session(const QString &account) {
 bool Messenger::verify(const QString &account,const QString &expected) {
     if (!people.contains(account) || conflicts.contains(account) ||
         !device.verify(endpoint(account),expected.toLatin1())) return false;
+    publishGroups();
     emit updated(); return true;
 }
 bool Messenger::accept(const QString &account) {
@@ -714,6 +764,7 @@ void Messenger::frame(const Message &message) {
         const auto code = f.value("code").toString();
         if (phase != 4) return stop(code);
         if (!groupQuery.id.isEmpty() && groupQuery.id==id) {
+            if (groupQuery.type=="group_event" && groupQuery.upto==1) invitations.clear();
             groupQuery={};
             emit notice(code);
             nextGroup();
@@ -800,6 +851,7 @@ void Messenger::frame(const Message &message) {
         lookup=QDeadlineTimer(1000);
         if (f.value("profile").isObject()) emit signedIn(f.value("profile").toObject());
         if (history) emit historyChanged(history->summary());
+        if (history && groups) emit groupSummaryChanged(history->groupSummary());
         timer.start(200);
         for (int i = available; i < 2; ++i) stock();
         emit online(); return;
@@ -859,6 +911,13 @@ void Messenger::frame(const Message &message) {
         people = next;
         if (history && !history->cache(contacts)) emit notice("history_storage_unavailable");
         emit roster(contacts); emit updated();
+        if (groups) {
+            publishGroups();
+            if (groupQuery.id.isEmpty() && groupQueue.isEmpty() && !groupListed) {
+                groupListed=true;
+                listGroups();
+            }
+        }
         groupResume();
         if (reliable) {
             const auto queue=device.pending();
