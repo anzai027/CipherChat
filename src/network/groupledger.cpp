@@ -84,7 +84,7 @@ QString GroupLedger::authorize(const Device::Group &group,const GroupMember &fro
         const auto people=version.members();
         if (version.epoch()==group.epoch)
             permitted=group.head==version.head() && people.value(from.account)==from && people.value(to.account)==to;
-        else if (people.value(to.account)!=to || (receipt && people.value(from.account)!=from))
+        else if (people.value(to.account)!=to || people.value(from.account)!=from)
             permitted=false;
     };
     if (!load(group.room,state,source.isValid() ? source : db,visit)) return "group_storage";

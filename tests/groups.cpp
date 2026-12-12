@@ -13,6 +13,7 @@
 #include <QFile>
 #include <QProcess>
 #include <QSqlQuery>
+#include <QScopeGuard>
 
 namespace {
 struct Client {
@@ -452,8 +453,9 @@ void GroupProof::messaging() {
     ChatServer server(&router);
     QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
     QVERIFY(accounts.ready() && spool.ready() && ledger.ready());
-    Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true),
-        carol(folder.filePath("carol"),true);
+    Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true);
+    auto client=std::make_unique<Messenger>(folder.filePath("carol"),true);
+    auto &carol=*client;
     QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online), c(&carol,&Messenger::online);
     QSignalSpy ga(&alice,&Messenger::groupsChanged), gb(&bob,&Messenger::groupsChanged),
         gc(&carol,&Messenger::groupsChanged);
@@ -500,10 +502,10 @@ void GroupProof::messaging() {
     QTRY_COMPARE(current(ga).value("members").toArray().size(),3);
     QTRY_COMPARE(current(gb).value("epoch"),5);
     auto rows=[&](Messenger &client) { return client.groupHistory(room).value("rows").toList(); };
-    auto delivered=[&](Messenger &client,int index) {
+    auto delivered=[&](Messenger &client,int index,int progress=2) {
         const auto targets=rows(client).value(index).toMap().value("targets").toList();
-        return targets.size()==2 && std::all_of(targets.cbegin(),targets.cend(),[](const auto &row) {
-            return row.toMap().value("progress").toInt()==2;
+        return targets.size()==2 && std::all_of(targets.cbegin(),targets.cend(),[&](const auto &row) {
+            return row.toMap().value("progress").toInt()==progress;
         });
     };
     const auto body=QStringLiteral("大家好 🔒")+" "+QString(3000,'x');
@@ -520,6 +522,68 @@ void GroupProof::messaging() {
     QTRY_COMPARE(rows(carol).size(),2);
     QCOMPARE(rows(carol).last().toMap().value("reply").toString(),first);
     QTRY_VERIFY(delivered(bob,1));
+    bob.groupSeen(room);
+    carol.groupSeen(room);
+    QTRY_VERIFY(delivered(alice,0,3));
+
+    const auto carolId=carol.address();
+    QSignalSpy closed(&carol,&Messenger::stopped);
+    carol.logout();
+    QTRY_COMPARE(closed.size(),1);
+    client.reset();
+    const auto connection=QUuid::createUuid().toString();
+    auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+    const auto remove=qScopeGuard([&] { db.close(); db={}; QSqlDatabase::removeDatabase(connection); });
+    db.setDatabaseName(path);
+    QVERIFY(db.open());
+    QSqlQuery query(db);
+    const auto filter=QString::fromLatin1(QUuid(carolId).toRfc4122().toHex());
+    QVERIFY(query.exec("CREATE TRIGGER force_drop BEFORE INSERT ON envelopes WHEN NEW.recipient=X'"+filter+
+                       "' BEGIN SELECT RAISE(ABORT,'test queue rollback'); END"));
+    QSignalSpy errors(&alice,&Messenger::notice);
+    const auto third=alice.sendGroup(room,"一个目标先收，另一个保留原密文");
+    QVERIFY(!third.isEmpty());
+    QTRY_COMPARE(rows(bob).size(),3);
+    QTRY_VERIFY(std::any_of(errors.cbegin(),errors.cend(),[](const auto &row) { return row.first()=="spool_storage"; }));
+    auto target=[&](int index,const QString &who) {
+        for (const auto &item : rows(alice).value(index).toMap().value("targets").toList()) {
+            const auto row=item.toMap();
+            if (row.value("account")==who) return row;
+        }
+        return QVariantMap{};
+    };
+    QTRY_COMPARE(target(2,bob.address()).value("progress").toInt(),2);
+    QCOMPARE(target(2,carolId).value("progress").toInt(),0);
+    const auto retry=target(2,carolId).value("id").toString();
+    QVERIFY(!retry.isEmpty());
+    QVERIFY(QFile::copy(folder.filePath("alice"),folder.filePath("inspection")));
+    Device snapshot(folder.filePath("inspection"));
+    QVERIFY(snapshot.ready());
+    const auto saved=snapshot.pending().value(retry).toObject().value("cipher").toString();
+    QVERIFY(!saved.isEmpty());
+    QVERIFY(spool.fetch(QUuid(carolId),QDateTime::currentSecsSinceEpoch()).isEmpty());
+    QVERIFY(query.exec("DROP TRIGGER force_drop"));
+    QVERIFY(alice.retryGroup(retry));
+    const auto queued=[&]{ return spool.fetch(QUuid(carolId),QDateTime::currentSecsSinceEpoch()); };
+    QTRY_COMPARE(queued().size(),1);
+    QCOMPARE(queued().first().id,QUuid(retry));
+    QCOMPARE(queued().first().cipher.toBase64(),saved.toLatin1());
+    QCOMPARE(rows(bob).size(),3);
+    Messenger restored(folder.filePath("carol"),true);
+    QSignalSpy connected(&restored,&Messenger::online);
+    restored.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Carol","carol",password,false);
+    QTRY_COMPARE(connected.size(),1);
+    QTRY_COMPARE(rows(restored).size(),3);
+    QCOMPARE(rows(restored).last().toMap().value("id").toString(),third);
+    QTRY_VERIFY(delivered(alice,2));
+    QCOMPARE(restored.groupHistory(room,0,"一个目标").value("rows").toList().size(),1);
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!file.readAll().contains(QStringLiteral("一个目标先收").toUtf8()));
+    QFile history(folder.filePath("carol.history.sqlite"));
+    QVERIFY(history.open(QIODevice::ReadOnly));
+    QVERIFY(!history.readAll().contains(QStringLiteral("一个目标先收").toUtf8()));
 }
 
 QTEST_GUILESS_MAIN(GroupProof)

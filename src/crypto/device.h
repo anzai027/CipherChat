@@ -41,13 +41,16 @@ public:
     Result sealGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
                      const QByteArray &body, const QString &reply = {});
     Result openGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
-                     const QByteArray &cipher, Receipt &receipt, bool confirmation = false);
+                     const QByteArray &cipher, Receipt &receipt, bool confirmation = false,
+                     const std::function<bool(const QUuid &)> &original = {});
     QByteArray retryGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group) const;
     QJsonObject archived() const;
     QJsonObject groupArchive() const;
     void forget(const QString &entry);
     bool checkpoint();
     QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
+    QUuid markGroupRead(const CryptoEngine::Endpoint &peer,const QUuid &original,const Group &group);
+    bool discardGroup(const QUuid &id);
     bool isRead(const QString &id) const { return queue.value(id).toObject().contains("read"); }
     bool retireRead(const QString &id);
     bool discard(const QString &id,int progress,bool archive);
@@ -56,7 +59,9 @@ private:
     Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
                 bool archive, const QString &reply, const Group *group);
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
-                Receipt *receipt, bool archive, const Group *group, bool confirmation = false);
+                Receipt *receipt, bool archive, const Group *group, bool confirmation = false,
+                const std::function<bool(const QUuid &)> &original = {});
+    QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original,const Group *group);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group *group) const;
     void recordGroup(const CryptoEngine::Endpoint &peer,const QUuid &id,const Group &group,
                      const QByteArray &body,const QString &reply);

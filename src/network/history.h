@@ -31,6 +31,12 @@ public:
     bool groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state);
     QJsonArray groupPending();
     QVariantMap groupPage(const QString &room,qint64 before,const QString &search={});
+    bool groupOriginal(const Device::Group &group,const QString &id,const GroupMember &member);
+    QJsonArray groupUnread(const QString &room);
+    bool groupSeen(const QString &room,const QString &sender,const QString &delivery);
+    bool groupSettings(const QString &room,bool pinned,bool muted);
+    QVariantMap groupSummary();
+    bool groupClear(const QString &room);
 private:
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;
     QByteArray decrypt(const QByteArray &cipher,const QByteArray &context) const;

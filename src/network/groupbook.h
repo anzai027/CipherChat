@@ -9,7 +9,7 @@ public:
     explicit GroupBook(const QString &path, const GroupMember &local);
     bool ready() const { return active; }
     const GroupState *state(const QUuid &group) const;
-    std::optional<GroupState> at(const QUuid &group,qint64 epoch) const;
+    std::optional<GroupState> at(const QUuid &group,qint64 epoch,const QUuid &recipient={}) const;
     QJsonArray rooms() const;
     Outcome receive(const QUuid &group, const QJsonArray &events, const GroupState::Pin &pin);
 private:

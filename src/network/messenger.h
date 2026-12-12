@@ -24,6 +24,9 @@ public:
     QString sendGroup(const QString &room,const QString &text,const QString &reply={});
     bool retryGroup(const QString &id);
     QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={});
+    void groupSeen(const QString &room);
+    void groupSettings(const QString &room,bool pinned,bool muted);
+    bool groupClear(const QString &room);
     void logout();
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
@@ -45,6 +48,7 @@ signals:
     void accountEvent(QString type, QJsonObject fields);
     void groupsChanged(QJsonArray rooms);
     void groupHistoryChanged(QString room);
+    void groupSummaryChanged(QVariantMap summary);
     void roster(QJsonArray people);
     void notice(QString reason);
     void stopped(QString reason);
@@ -71,6 +75,7 @@ private:
     void nextGroup();
     bool groupPin(const GroupMember &member);
     bool flushGroups();
+    void groupReads();
     void groupIncoming(const Message &message,bool buffer);
     bool groupTransfer(const QJsonObject &row,bool retry);
     void groupResume();

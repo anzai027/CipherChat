@@ -53,6 +53,7 @@ History::History(const QString &path,const QUuid &owner)
         !query.exec(R"sql(CREATE TABLE IF NOT EXISTS room_history(
             seq INTEGER PRIMARY KEY, room TEXT NOT NULL, message TEXT NOT NULL, sender TEXT NOT NULL,
             delivery TEXT NOT NULL, time INTEGER NOT NULL, seen INTEGER NOT NULL, cipher BLOB NOT NULL,
+            hidden INTEGER NOT NULL DEFAULT 0,
             UNIQUE(room,message,sender)
         ))sql") ||
         !query.exec("CREATE INDEX IF NOT EXISTS room_history_page ON room_history(room,seq)") ||
@@ -61,6 +62,12 @@ History::History(const QString &path,const QUuid &owner)
             state INTEGER NOT NULL DEFAULT 0, UNIQUE(seq,peer)
         ))sql") ||
         !query.exec("CREATE INDEX IF NOT EXISTS room_delivery_pending ON room_delivery(state,seq)") ||
+        !query.exec("CREATE TABLE IF NOT EXISTS room_settings(room TEXT PRIMARY KEY,pinned INTEGER,muted INTEGER)") ||
+        !query.exec("PRAGMA table_info(room_history)")) return;
+    bool hidden=false;
+    while (query.next()) if (query.value(1)=="hidden") hidden=true;
+    query.finish();
+    if ((!hidden && !query.exec("ALTER TABLE room_history ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")) ||
         !query.exec("SELECT value FROM marker WHERE id=1")) return;
     const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
     if (query.next()) {
@@ -320,7 +327,7 @@ QVariantMap History::groupPage(const QString &room,qint64 before,const QString &
     if (!active || !uuid(room) || search.size()>256) return {{"error",true}};
     QSqlQuery query(db);
     query.prepare("SELECT seq,message,sender,delivery,time,cipher FROM room_history "
-                  "WHERE room=? AND seq<? ORDER BY seq DESC LIMIT ?");
+                  "WHERE room=? AND hidden=0 AND seq<? ORDER BY seq DESC LIMIT ?");
     query.addBindValue(room);
     query.addBindValue(before>0 ? before : std::numeric_limits<qint64>::max());
     const int limit=search.isEmpty() ? 60 : 128;
@@ -352,4 +359,81 @@ QVariantMap History::groupPage(const QString &room,qint64 before,const QString &
              {"time",QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong()).toString("MM-dd HH:mm")}});
     }
     return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
+}
+
+bool History::groupOriginal(const Device::Group &group,const QString &id,const GroupMember &member) {
+    if (!active || !group.valid() || !uuid(id) || !member.valid()) return false;
+    const auto room=token(group.room), message=token(group.message), sender=token(owner);
+    QSqlQuery query(db);
+    query.prepare(R"sql(SELECT h.cipher FROM room_history h JOIN room_delivery d ON d.seq=h.seq
+        WHERE h.room=? AND h.message=? AND h.sender=? AND d.peer=? AND d.id=?)sql");
+    for (const auto &value : {room,message,sender,token(member.account),id}) query.addBindValue(value);
+    if (!query.exec() || !query.next()) return false;
+    const auto body=QJsonDocument::fromJson(decrypt(query.value(0).toByteArray(),
+                                        roomContext(owner,room,message,sender,message))).object();
+    return body.value("group")==group.encode() &&
+           body.value("targets").toArray().contains(QJsonArray{id,member.encode()});
+}
+
+QJsonArray History::groupUnread(const QString &room) {
+    if (!active || !uuid(room)) return {};
+    QSqlQuery query(db);
+    query.prepare("SELECT message,sender,delivery,cipher FROM room_history WHERE room=? AND seen=0 "
+                  "AND hidden=0 ORDER BY seq LIMIT 60");
+    query.addBindValue(room);
+    QJsonArray rows;
+    if (query.exec()) while (query.next()) {
+        const auto message=query.value(0).toString(), sender=query.value(1).toString(), id=query.value(2).toString();
+        const auto body=QJsonDocument::fromJson(decrypt(query.value(3).toByteArray(),
+                                                       roomContext(owner,room,message,sender,id))).object();
+        rows.append(QJsonObject{{"sender",sender},{"id",id},{"group",body.value("group")}});
+    }
+    return rows;
+}
+
+bool History::groupSeen(const QString &room,const QString &sender,const QString &delivery) {
+    if (!active || !uuid(room) || !uuid(sender) || !uuid(delivery)) return false;
+    QSqlQuery query(db);
+    query.prepare("UPDATE room_history SET seen=1 WHERE room=? AND sender=? AND delivery=?");
+    for (const auto &value : {room,sender,delivery}) query.addBindValue(value);
+    return query.exec() && query.numRowsAffected()==1;
+}
+
+bool History::groupSettings(const QString &room,bool pinned,bool muted) {
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO room_settings(room,pinned,muted) VALUES(?,?,?) "
+                  "ON CONFLICT(room) DO UPDATE SET pinned=excluded.pinned,muted=excluded.muted");
+    query.addBindValue(room); query.addBindValue(pinned); query.addBindValue(muted);
+    return active && uuid(room) && query.exec();
+}
+
+QVariantMap History::groupSummary() {
+    if (!active) return {};
+    QSqlQuery query(db);
+    QVariantMap rows;
+    if (query.exec(R"sql(SELECT h.room,MAX(h.time),SUM(1-h.seen),COALESCE(s.pinned,0),COALESCE(s.muted,0)
+                         FROM room_history h LEFT JOIN room_settings s ON s.room=h.room WHERE h.hidden=0
+                         GROUP BY h.room UNION ALL SELECT room,0,0,pinned,muted FROM room_settings s
+                         WHERE NOT EXISTS(SELECT 1 FROM room_history h WHERE h.room=s.room AND h.hidden=0)
+                         ORDER BY 4 DESC,2 DESC LIMIT 128)sql")) {
+        while (query.next()) rows.insert(query.value(0).toString(),QVariantMap{{"last",query.value(1)},
+            {"unread",query.value(2)},{"pinned",query.value(3)},{"muted",query.value(4)}});
+    }
+    return rows;
+}
+
+bool History::groupClear(const QString &room) {
+    if (!active || !uuid(room) || !db.transaction()) return false;
+    QSqlQuery query(db);
+    query.prepare("UPDATE room_history SET hidden=1,seen=1,cipher=X'' WHERE room=? AND sender<>?");
+    query.addBindValue(room); query.addBindValue(token(owner));
+    bool ok=query.exec();
+    query.finish();
+    query.prepare("UPDATE room_history SET hidden=1 WHERE room=? AND sender=?");
+    query.addBindValue(room); query.addBindValue(token(owner));
+    ok=ok && query.exec();
+    query.finish();
+    if (ok && db.commit()) return true;
+    db.rollback();
+    return false;
 }
