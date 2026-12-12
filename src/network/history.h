@@ -38,6 +38,7 @@ public:
     QVariantMap groupSummary();
     bool groupClear(const QString &room);
 private:
+    bool prepareGroups();
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;
     QByteArray decrypt(const QByteArray &cipher,const QByteArray &context) const;
     QByteArray aad(const QString &peer,const QString &id,bool mine) const;

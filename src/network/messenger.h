@@ -100,6 +100,7 @@ private:
     };
     GroupRequest groupQuery;
     QStringList groupQueue;
+    QSet<QString> groupBlocked;
     QString createdRoom;
     QStringList invitations;
     QDeadlineTimer inviteDelay;

@@ -48,6 +48,7 @@ private slots:
     void authorization();
     void managed();
     void messaging();
+    void migration();
 };
 
 void GroupProof::roles() {
@@ -584,6 +585,110 @@ void GroupProof::messaging() {
     QFile history(folder.filePath("carol.history.sqlite"));
     QVERIFY(history.open(QIODevice::ReadOnly));
     QVERIFY(!history.readAll().contains(QStringLiteral("一个目标先收").toUtf8()));
+
+    QSignalSpy loggedOut(&restored,&Messenger::stopped);
+    restored.logout();
+    QTRY_COMPARE(loggedOut.size(),1);
+    QVERIFY(!alice.sendGroup(room,"过期用例").isEmpty());
+    QTRY_COMPARE(target(3,carolId).value("progress").toInt(),1);
+    const auto expiry=target(3,carolId).value("id").toString();
+    query.prepare("UPDATE envelopes SET expiry=0 WHERE message=? AND recipient=?");
+    query.addBindValue(QUuid(expiry).toRfc4122());
+    query.addBindValue(QUuid(carolId).toRfc4122());
+    QVERIFY(query.exec() && query.numRowsAffected()==1);
+    QVERIFY(router.sweep(QDateTime::currentSecsSinceEpoch()));
+    QTRY_COMPARE(target(3,carolId).value("progress").toInt(),-1);
+    QTRY_COMPARE(target(3,bob.address()).value("progress").toInt(),2);
+    QVERIFY(!alice.retryGroup(expiry));
+
+    QVERIFY(!alice.sendGroup(room,"离群后不可再交给旧目标").isEmpty());
+    QTRY_COMPARE(target(4,carolId).value("progress").toInt(),1);
+    const auto revoked=target(4,carolId).value("id").toString();
+    alice.groupAction(room,"remove",carolId);
+    QTRY_COMPARE(current(ga).value("members").toArray().size(),2);
+    QTRY_COMPARE(target(4,carolId).value("progress").toInt(),-3);
+    QCOMPARE(spool.status(QUuid(alice.address()),QUuid(carolId),QUuid(revoked)).value,"group_revoked");
+    QVERIFY(spool.fetch(QUuid(carolId),QDateTime::currentSecsSinceEpoch()).isEmpty());
+    QCOMPARE(rows(restored).size(),3);
+    QSignalSpy direct(&bob,&Messenger::received);
+    QVERIFY(!alice.sendGroup(room,"成员变更后").isEmpty());
+    QTRY_COMPARE(rows(bob).size(),6);
+    QCOMPARE(rows(alice).last().toMap().value("targets").toList().size(),1);
+    QCOMPARE(direct.size(),0);
+    alice.send(bob.address(),"private regression");
+    QTRY_COMPARE(direct.size(),1);
+    QCOMPARE(rows(bob).size(),6);
+}
+
+void GroupProof::migration() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QUuid owner(QStringLiteral("3d2bcbe9-4ba9-4679-ab91-c43f062b8365"));
+    const auto peer=QStringLiteral("b2b8f101-1ad9-4867-a11a-eb1720e21aad");
+    const auto id=QStringLiteral("52beeb05-7815-4553-ab66-062a399f439c");
+    const auto path=folder.filePath("history.sqlite");
+    const auto fixture=qEnvironmentVariable("CIPHERCHAT_V051_FIXTURE");
+    if (!fixture.isEmpty()) {
+        QVERIFY(QFile::copy(fixture,path));
+        QVERIFY(QFile::copy(fixture+".key",path+".key"));
+    } else {
+        History legacy(path,owner);
+        QVERIFY(legacy.ready());
+        QVERIFY(legacy.put(peer,id,false,"legacy private fixture"));
+    }
+    const auto connection=QUuid::createUuid().toString();
+    auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+    const auto removal=qScopeGuard([&] { db.close(); db={}; QSqlDatabase::removeDatabase(connection); });
+    db.setDatabaseName(path);
+    QVERIFY(db.open());
+    QSqlQuery query(db);
+    if (fixture.isEmpty()) {
+        QVERIFY(query.exec("DROP TABLE room_delivery"));
+        QVERIFY(query.exec("DROP TABLE room_history"));
+        QVERIFY(query.exec("DROP TABLE room_settings"));
+    }
+    QVERIFY(query.exec("SELECT count(*) FROM sqlite_master WHERE name LIKE 'room_%'") && query.next());
+    QCOMPARE(query.value(0).toInt(),0);
+    query.finish();
+    QVERIFY(query.exec("BEGIN IMMEDIATE"));
+    {
+        History locked(path,owner);
+        QVERIFY(!locked.ready());
+    }
+    QVERIFY(query.exec("ROLLBACK"));
+    QVERIFY(query.exec("SELECT count(*) FROM sqlite_master WHERE name LIKE 'room_%'") && query.next());
+    QCOMPARE(query.value(0).toInt(),0);
+    query.finish();
+    const auto room=QUuid::createUuid();
+    const auto label=room.toString(QUuid::WithoutBraces);
+    {
+        History history(path,owner);
+        QVERIFY(history.ready());
+        const auto previous=history.page(peer,0).value("rows").toList();
+        QCOMPARE(previous.size(),1);
+        QCOMPARE(previous.first().toMap().value("body").toString(),"legacy private fixture");
+        for (int i=0;i<61;++i) {
+            const Device::Group group{room,QUuid::createUuid(),1,QByteArray(32,'t')};
+            QVERIFY(history.groupPut(group,peer,QUuid::createUuid().toString(QUuid::WithoutBraces),
+                                    "group synthetic "+QString::number(i),id));
+        }
+        const auto page=history.groupPage(label,0);
+        QCOMPARE(page.value("rows").toList().size(),60);
+        QCOMPARE(history.groupPage(label,page.value("next").toLongLong()).value("rows").toList().size(),1);
+        QVERIFY(history.groupSettings(label,true,true));
+    }
+    {
+        History history(path,owner);
+        QVERIFY(history.ready());
+        QCOMPARE(history.groupSummary().value(label).toMap().value("unread").toInt(),61);
+        QVERIFY(history.groupSummary().value(label).toMap().value("muted").toBool());
+        QCOMPARE(history.groupPage(label,0,"synthetic 10").value("rows").toList().size(),1);
+        QVERIFY(query.exec("UPDATE room_history SET cipher=X'00' WHERE seq=(SELECT MAX(seq) FROM room_history)"));
+        QVERIFY(history.groupPage(label,0).value("error").toBool());
+        QVERIFY(history.groupClear(label));
+        QVERIFY(history.groupPage(label,0).value("rows").toList().isEmpty());
+        QCOMPARE(history.page(peer,0).value("rows").toList().size(),1);
+    }
 }
 
 QTEST_GUILESS_MAIN(GroupProof)

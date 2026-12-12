@@ -1,6 +1,8 @@
 #include "groupledger.h"
+#include "spool.h"
 
 #include <QJsonDocument>
+#include <QDateTime>
 #include <QScopeGuard>
 #include <QSqlQuery>
 #include <QSqlError>
@@ -32,8 +34,9 @@ QString reason(GroupState::Result result) {
 }
 }
 
-GroupLedger::GroupLedger(const QString &path)
-    : db(QSqlDatabase::addDatabase("QSQLITE",QUuid::createUuid().toString())) {
+GroupLedger::GroupLedger(const QString &path,int limit)
+    : db(QSqlDatabase::addDatabase("QSQLITE",QUuid::createUuid().toString())),
+      limit(std::clamp(limit,3,GroupState::limit)) {
     db.setDatabaseName(path);
     db.setConnectOptions("QSQLITE_BUSY_TIMEOUT=1000");
     if (!db.open()) return;
@@ -101,10 +104,11 @@ QString GroupLedger::append(const GroupEvent &event,const GroupState::Pin &pin) 
     GroupState state;
     if (!load(event.group,state,db)) return "group_storage";
     const auto before = audience(state);
+    const auto members = state.members();
     const auto result = state.apply(event,pin);
     if (result != GroupState::Result::Applied) return reason(result);
     const auto after = audience(state);
-    if (event.action=="invite" && after.size()>std::max<qsizetype>(20,before.size())) return "group_capacity";
+    if (event.action=="invite" && after.size()>std::max<qsizetype>(limit,before.size())) return "group_capacity";
     const auto room = token(event.group);
     query.prepare("INSERT INTO group_event(room,epoch,event) VALUES(?,?,?)");
     query.addBindValue(room);
@@ -134,6 +138,22 @@ QString GroupLedger::append(const GroupEvent &event,const GroupState::Pin &pin) 
         query.addBindValue(room);
         query.addBindValue(token(row.key()));
         query.addBindValue(encode(row.value().encode()));
+        if (!query.exec()) return "group_storage";
+    }
+    const auto current=state.members();
+    for (auto row=members.cbegin(); row!=members.cend(); ++row) {
+        if (current.value(row.key())==row.value()) continue;
+        if (!query.exec("SELECT 1 FROM pragma_table_info('envelopes') WHERE name='route'")) return "group_storage";
+        const bool queue=query.next();
+        if (!queue && query.lastError().isValid()) return "group_storage";
+        query.finish();
+        if (!queue) break;
+        const auto id=row.key().toRfc4122();
+        query.prepare(R"sql(UPDATE envelopes SET cipher=NULL,terminal=3,expiry=?
+            WHERE cipher IS NOT NULL AND (sender=? OR recipient=?) AND length(route)>0
+            AND json_extract(CAST(route AS TEXT),'$.group[1]')=?)sql");
+        const auto expiry=QDateTime::currentSecsSinceEpoch()+Spool::lifetime;
+        for (const auto &value : QList<QVariant>{expiry,id,id,room}) query.addBindValue(value);
         if (!query.exec()) return "group_storage";
     }
     if (!query.exec("COMMIT")) return "group_storage";

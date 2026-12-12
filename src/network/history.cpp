@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
+#include <QScopeGuard>
 #include <sodium.h>
 #include <limits>
 
@@ -50,7 +51,25 @@ History::History(const QString &path,const QUuid &owner)
         ))sql") || !query.exec("CREATE INDEX IF NOT EXISTS history_peer ON history(peer,seq)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS settings(peer TEXT PRIMARY KEY, pinned INTEGER, muted INTEGER)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY CHECK(id=1), cipher BLOB NOT NULL)") ||
-        !query.exec(R"sql(CREATE TABLE IF NOT EXISTS room_history(
+        !query.exec("SELECT value FROM marker WHERE id=1")) return;
+    const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
+    if (query.next()) {
+        const bool valid=decrypt(query.value(0).toByteArray(),context)=="history-key-check";
+        query.finish();
+        active=valid && prepareGroups();
+        return;
+    }
+    if (exists) return;
+    query.prepare("INSERT INTO marker(id,value) VALUES(1,?)");
+    query.addBindValue(encrypt("history-key-check",context));
+    active=query.exec() && prepareGroups();
+}
+
+bool History::prepareGroups() {
+    if (!db.transaction()) return false;
+    auto rollback=qScopeGuard([this] { db.rollback(); });
+    QSqlQuery query(db);
+    if (!query.exec(R"sql(CREATE TABLE IF NOT EXISTS room_history(
             seq INTEGER PRIMARY KEY, room TEXT NOT NULL, message TEXT NOT NULL, sender TEXT NOT NULL,
             delivery TEXT NOT NULL, time INTEGER NOT NULL, seen INTEGER NOT NULL, cipher BLOB NOT NULL,
             hidden INTEGER NOT NULL DEFAULT 0,
@@ -63,21 +82,15 @@ History::History(const QString &path,const QUuid &owner)
         ))sql") ||
         !query.exec("CREATE INDEX IF NOT EXISTS room_delivery_pending ON room_delivery(state,seq)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS room_settings(room TEXT PRIMARY KEY,pinned INTEGER,muted INTEGER)") ||
-        !query.exec("PRAGMA table_info(room_history)")) return;
+        !query.exec("PRAGMA table_info(room_history)")) return false;
     bool hidden=false;
     while (query.next()) if (query.value(1)=="hidden") hidden=true;
     query.finish();
-    if ((!hidden && !query.exec("ALTER TABLE room_history ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")) ||
-        !query.exec("SELECT value FROM marker WHERE id=1")) return;
-    const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
-    if (query.next()) {
-        active=decrypt(query.value(0).toByteArray(),context)=="history-key-check";
-        return;
-    }
-    if (exists) return;
-    query.prepare("INSERT INTO marker(id,value) VALUES(1,?)");
-    query.addBindValue(encrypt("history-key-check",context));
-    active=query.exec();
+    if (!hidden && !query.exec("ALTER TABLE room_history ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")) return false;
+    query.finish();
+    if (!db.commit()) return false;
+    rollback.dismiss();
+    return true;
 }
 
 History::~History() {

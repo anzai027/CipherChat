@@ -125,7 +125,8 @@ void Messenger::publishGroups() {
         auto row=value.toObject();
         const auto state=groups->state(QUuid(row.value("room").toString()));
         const auto members=state->members();
-        bool available=row.value("joined").toBool() && members.size()>1;
+        const bool blocked=groupBlocked.contains(row.value("room").toString());
+        bool available=row.value("joined").toBool() && members.size()>1 && !blocked;
         QJsonArray list;
         for (const auto &value : row.value("members").toArray()) {
             auto person=value.toObject();
@@ -143,6 +144,7 @@ void Messenger::publishGroups() {
         }
         row.insert("members",list);
         row.insert("canSend",available);
+        row.insert("blocked",blocked);
         rows.append(row);
     }
     emit groupsChanged(rows);
@@ -286,6 +288,8 @@ void Messenger::groupFrame(const Message &message) {
     auto request=std::exchange(groupQuery,{});
     const auto invalid=[&] {
         groupQueue.clear();
+        if (!request.room.isEmpty()) groupBlocked.insert(request.room);
+        publishGroups();
         emit notice("invalid_group_response");
     };
     if (message.type=="group_list" && request.type=="group_list") {
@@ -336,8 +340,14 @@ void Messenger::groupFrame(const Message &message) {
     if (!request.events.isEmpty()) {
         const auto outcome=groups->receive(QUuid(request.room),request.events,
                                             [this](const GroupMember &row) { return groupPin(row); });
-        if (outcome==GroupBook::Outcome::Rejected) emit notice("group_identity_or_history_conflict");
-        if (outcome==GroupBook::Outcome::Storage) emit notice("group_storage_unavailable");
+        if (outcome==GroupBook::Outcome::Saved) groupBlocked.remove(request.room);
+        else if (outcome==GroupBook::Outcome::Rejected) {
+            groupBlocked.insert(request.room);
+            emit notice("group_identity_or_history_conflict");
+        } else if (outcome==GroupBook::Outcome::Storage) {
+            groupBlocked.insert(request.room);
+            emit notice("group_storage_unavailable");
+        }
     }
     publishGroups();
     auto held=std::exchange(groupHeld,{});
@@ -395,7 +405,7 @@ bool Messenger::groupClear(const QString &room) {
 
 QString Messenger::sendGroup(const QString &room,const QString &text,const QString &reply) {
     const auto state=groups ? groups->state(QUuid(room)) : nullptr;
-    if (phase!=4 || !history || !state || state->closed() || token(state->group())!=room ||
+    if (phase!=4 || !history || !state || state->closed() || token(state->group())!=room || groupBlocked.contains(room) ||
         text.isEmpty() || text.toUtf8().size()>8192) return {};
     auto people=state->members();
     if (people.take(groupLocal.account)!=groupLocal || people.isEmpty()) return {};
@@ -448,7 +458,7 @@ bool Messenger::groupTransfer(const QJsonObject &row,bool retry) {
         flights.insert(id,{*group,peer,"group_status",{},QDeadlineTimer(5000)});
         return true;
     }
-    if (!retry && attempted.contains(id)) return false;
+    if ((!retry && attempted.contains(id)) || groupBlocked.contains(token(group->room))) return false;
     if (cipher.isEmpty() && (state->epoch()!=group->epoch || state->head()!=group->head ||
                             state->members().value(groupLocal.account)!=groupLocal))
         return finish("group_epoch_mismatch");
@@ -551,6 +561,7 @@ void Messenger::groupIncoming(const Message &message,bool buffer) {
     const auto cipher=unpack(fields.value("cipher"));
     if (!groups || !history || !group || sender.isNull() || token(sender)!=from || serial.isNull() ||
         token(serial)!=id || fields.size()!=5 || !fields.value("receipt").isBool() || cipher.isEmpty()) return;
+    if (groupBlocked.contains(token(group->room))) return;
     const auto state=groups->state(group->room);
     if (!state || state->epoch()<group->epoch) {
         if (buffer && groupHeld.size()<8) {
@@ -696,7 +707,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
     receipts.clear(); resumed.clear(); acknowledged.clear();
-    groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear();
+    groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear(); groupBlocked.clear();
     flights.clear(); attempted.clear(); groupHeld.clear();
     createdRoom.clear(); invitations.clear(); groupListed=false;
     reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;

@@ -7,7 +7,7 @@
 
 class GroupLedger final {
 public:
-    explicit GroupLedger(const QString &path);
+    explicit GroupLedger(const QString &path,int limit=20);
     ~GroupLedger();
     Q_DISABLE_COPY_MOVE(GroupLedger)
     bool ready() const { return active; }
@@ -21,5 +21,6 @@ private:
     bool load(const QUuid &group,GroupState &state,const QSqlDatabase &source,
               const std::function<void(const GroupState &)> &visit = {});
     QSqlDatabase db;
+    const int limit;
     bool active = false;
 };
