@@ -92,8 +92,8 @@ Device 在 Windows 用户范围的 DPAPI 文件中同时保存账号标识、设
 
 ## v0.6.0 群聊设计
 
-群聊计划复用正式账号和 Signal 两两会话。客户端先重放并核验签名成员事件，再为发送快照里的每个目标分别生成密文。离线投递、认证回执和加密历史沿用原有安全边界。[群聊架构与数据库设计](docs/v0.6.0-design.md)
+群聊复用正式账号和 Signal 两两会话（Pairwise Encryption）。客户端先重放并核验签名成员事件，再为发送快照里的每个目标分别生成密文。离线投递、认证回执和加密历史沿用原有安全边界。[群聊架构与数据库设计](docs/v0.6.0-design.md)
 
 ### 已实现部分
 
-`GroupLedger` 使用现有服务端 SQLite 数据库，建立 `group_event` 和 `group_audience` 表。群事件、当前访问范围与离开后的可查版本在同一事务提交。`GroupBook` 使用受 Windows 数据保护接口（Data Protection API，DPAPI）保护的独立文件，保存客户端已验真的事件链和设备绑定。`Device` 将群上下文放进 Signal 认证明文内部，对群上下文不同的密文拒绝解密结果和回执，并保留可重试的原始密文。群成员接口已接入 `SecureRouter`。`Messenger` 用正式账号登录后的会话发送群管理请求，收到群事件后核对分页和本地安全号码，保存后才公布成员状态。群密文 API 与桌面群消息流程的接线仍待完成。[进度与证据](docs/v0.6.0-acceptance.md)
+`GroupLedger` 在服务端 SQLite 保存事件和访问范围，成员退役时同一事务撤销相关的离线投递。`GroupBook` 使用 Windows 数据保护接口（Data Protection API，DPAPI）保存客户端验证过的事件链。`Messenger` 先提交本地认证加密的目标快照，再由 `Device` 推进每条 Signal 会话并把原密文一起持久化。`SecureRouter` 在 `Spool` 的持久化事务中校验群、版本、发送及目标设备。收件端匹配内外上下文后，先落加密历史，再提交认证回执。`Panel` 将后台结果转换为 Qt Quick 列表模型，界面按逻辑消息和目标快照分别显示历史及状态。[进度与证据](docs/v0.6.0-acceptance.md)

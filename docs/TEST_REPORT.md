@@ -682,3 +682,8 @@ ctest --test-dir build/v051-dev -R '^cipherchat[.](groups_state|auth)$' --output
 加入客户端群管理同步后的源码提交为 `8cd20a41bfbf9c2016b89991cdee3dc575813366`。用同一 `build/v060-dev` 目录重新构建，执行全部 CTest，结果为 17 通过、0 失败、0 跳过，163.97 秒，退出 0。恢复专项本轮 26.95 秒，群专项 3.80 秒。群专项的 Qt Test 输出为 8 个业务用例通过，另计启动、收尾。[完整 CTest 条目](evidence/v060/ctest.txt) · [群用例结果](evidence/v060/groups-state.txt)
 
 正式账号的私聊冒烟另用 `python scripts/account_load.py build/v060-dev --counts 2 --rounds 1 --messages 100 --output build/v060-account-smoke`。两客户端共发送 200 条，200 条已解密、200 条已读，缺失的服务器保存确认、消息丢失及重复均为 0。包含一次离线和重连，退出 0。测试独立于群数据流。[原始指标](evidence/v060/account-smoke.jsonl)
+## v0.6.0 网络群聊补充实测
+
+Windows x64、MSVC 19.51、Qt 6.12.1、Release。在正式账号 TLS 路径使用三个独立状态的客户端。测试覆盖两人双向群发送、成员独立回执、SQLite 入队故障、保持原密文重试、离线重登、群消息到期及撤销。阶段完整构建的 17/17 耗时 167.52 秒。较新的 `cipherchat.groups_state`、`cipherchat.panel` 联合专项通过 2/2，共 28.18 秒。带发布版 v0.5.1 历史库生成的合成数据库再次通过迁移，SQLite 持锁时迁移失败，释放后恢复旧私聊记录。群专项现有 10 个业务方法，加初始化和清理共 12 个 Qt Test 通过条目。
+
+构建采用 `cmake --build build/v060-dev`。专项使用 `ctest --test-dir build/v060-dev -R "^cipherchat[.](groups_state|panel)$" --output-on-failure --no-tests=error`。群组容量测量四档均退出 0。[场景及截图](v0.6.0-acceptance.md) · [四档原始数据](v0.6.0-performance.md)
