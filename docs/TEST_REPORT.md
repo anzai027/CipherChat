@@ -663,3 +663,22 @@ ctest --test-dir build/v051-publication -j 1 -R '^cipherchat[.](startup|storage|
 ```
 
 最后一条为 `main` 快进后对同一提交产物执行的发布冒烟测试，覆盖启动、存储、身份认证、离线送达、过期和桌面界面。最终提交和实际退出码保存在发布工作区的本机日志中。
+
+## v0.6.0 群聊开发专项
+
+Windows x64 Release 环境为 Visual Studio 2026 18.9.2、MSVC 19.51.36256、Qt 6.12.1、Ninja 及锁定 Cargo 依赖。从 v0.5.1 建立的 `feature/groups` 先完成签名成员事件、本地受保护的群版本和设备层密文，再加入服务端 SQLite 群成员事务及客户端同步。当前为阶段验证。
+
+```powershell
+cmake -S . -B build/v060-dev -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=$env:CIPHERCHAT_DEPS/sdk" "-DCIPHERCHAT_SODIUM_ROOT=$env:CIPHERCHAT_DEPS/libsodium-1.0.22/libsodium" "-DPROTOC=$env:PROTOC"
+cmake --build build/v060-dev
+ctest --test-dir build/v060-dev -j 1 --output-on-failure --no-tests=error
+ctest --test-dir build/v051-dev -R '^cipherchat[.](groups_state|auth)$' --output-on-failure --no-tests=error
+```
+
+`180f2b7` 在新的 `build/v060-dev` 目录完成 142/142 个构建步骤。CTest 17/17 通过，173.79 秒，退出 0。包括原有全部 16 个入口及新增群组件入口。正式账号 TLS 鉴权和群专项单独复跑 2/2 通过，30.39 秒，退出 0。之后加入 Messenger 群管理后，`build/v051-dev` 的群专项 1/1 通过，3.79 秒，退出 0。Qt Test 报告 10 通过，包含 8 个业务用例和启动、清理两项。恢复专项入口随 CTest 运行，未重复之前里程碑的 50 轮恢复测试。
+
+保留调试过程。第一轮本地状态测试因构造单项 JSON 数组的方式错误而失败。受限进程中，群 TLS 测试和已有账号 TLS 测试均无法完成环回握手，在允许本机回环的执行环境中复跑通过。客户端专项首次编译缺少 `QSignalSpy` 头文件，补齐后通过。详见[群专项覆盖](v0.6.0-acceptance.md)和[性能测量状态](v0.6.0-performance.md)。
+
+加入客户端群管理同步后的源码提交为 `8cd20a41bfbf9c2016b89991cdee3dc575813366`。用同一 `build/v060-dev` 目录重新构建，执行全部 CTest，结果为 17 通过、0 失败、0 跳过，163.97 秒，退出 0。恢复专项本轮 26.95 秒，群专项 3.80 秒。群专项的 Qt Test 输出为 8 个业务用例通过，另计启动、收尾。[完整 CTest 条目](evidence/v060/ctest.txt) · [群用例结果](evidence/v060/groups-state.txt)
+
+正式账号的私聊冒烟另用 `python scripts/account_load.py build/v060-dev --counts 2 --rounds 1 --messages 100 --output build/v060-account-smoke`。两客户端共发送 200 条，200 条已解密、200 条已读，缺失的服务器保存确认、消息丢失及重复均为 0。包含一次离线和重连，退出 0。测试独立于群数据流。[原始指标](evidence/v060/account-smoke.jsonl)

@@ -1,0 +1,14 @@
+********* Start testing of GroupProof *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : GroupProof::initTestCase()
+PASS   : GroupProof::roles()
+PASS   : GroupProof::chain()
+PASS   : GroupProof::identity()
+PASS   : GroupProof::restart()
+PASS   : GroupProof::fanout()
+PASS   : GroupProof::ledger()
+PASS   : GroupProof::authorization()
+PASS   : GroupProof::managed()
+PASS   : GroupProof::cleanupTestCase()
+Totals: 10 passed, 0 failed, 0 skipped, 0 blacklisted, 3741ms
+********* Finished testing of GroupProof *********

@@ -1,0 +1,20 @@
+Test project C:/Users/anzai/Documents/ChatGPT/CPPFNLPROJ_SECUREMESSAGING/build/v060-dev
+ 1/17 Test  #1: cipherchat.startup ...............   Passed    0.16 sec
+ 2/17 Test  #2: cipherchat.storage ...............   Passed    0.46 sec
+ 3/17 Test  #3: cipherchat.crypto ................   Passed    0.12 sec
+ 4/17 Test  #4: cipherchat.ffi ...................   Passed    0.38 sec
+ 5/17 Test  #5: cipherchat.network ...............   Passed   17.85 sec
+ 6/17 Test  #6: cipherchat.desktop ...............   Passed    5.61 sec
+ 7/17 Test  #7: cipherchat.accounts ..............   Passed    1.21 sec
+ 8/17 Test  #8: cipherchat.directory .............   Passed    0.19 sec
+ 9/17 Test  #9: cipherchat.history ...............   Passed    1.62 sec
+10/17 Test #10: cipherchat.offline ...............   Passed   23.99 sec
+11/17 Test #11: cipherchat.device_recovery .......   Passed   26.95 sec
+12/17 Test #12: cipherchat.profile_workload ......   Passed   19.62 sec
+13/17 Test #13: cipherchat.expiry ................   Passed   20.33 sec
+14/17 Test #14: cipherchat.auth ..................   Passed   28.28 sec
+15/17 Test #15: cipherchat.sealed ................   Passed    5.34 sec
+16/17 Test #16: cipherchat.panel .................   Passed    7.90 sec
+17/17 Test #17: cipherchat.groups_state ..........   Passed    3.80 sec
+100% tests passed, 0 tests failed out of 17
+Total Test time (real) = 163.97 sec
