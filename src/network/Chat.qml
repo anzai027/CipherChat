@@ -500,6 +500,8 @@ ApplicationWindow {
                                 "group_rate_limited":"群成员变更较快，请等当前变更完成。",
                                 "group_unavailable":"群组尚未就绪，请先完成同步。",
                                 "no_prekey":"目标设备的预密钥暂不可用，可稍后重试。",
+                                "group_queue_full":"本机有太多待确认的群消息。输入内容已保留，请等部分消息送达后重试。",
+                                "queue_full":"服务器队列已满。恢复投递后，可在送达详情中重试该成员的原密文。",
                                 "spool_storage":"服务器暂未保存这份密文，可以重试。" }[chat.notice] || chat.notice) }
                 }
                 Item {

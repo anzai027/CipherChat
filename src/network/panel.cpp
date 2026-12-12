@@ -470,7 +470,7 @@ bool Panel::resend(QString id) {
         for (const auto &row : std::as_const(groupRows)) if (row.value("id")==id && row.value("resend").toBool()) {
             const auto text=row.value("body").toString(), reply=row.value("reply").toString();
             QMetaObject::invokeMethod(worker,[this,room=peer,text,reply]{
-                if (wire->sendGroup(room,text,reply).isEmpty()) emit wire->notice("group_unavailable");
+                wire->sendGroup(room,text,reply);
             });
             return true;
         }

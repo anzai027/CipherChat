@@ -25,7 +25,8 @@ public:
     QVariantMap summary();
     bool cache(const QJsonArray &contacts);
     QJsonArray contacts();
-    bool groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets);
+    enum class Draft { Saved, Full, Failed };
+    Draft groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets);
     bool groupPut(const Device::Group &group,const QString &sender,const QString &id,const QString &text,
                   const QString &reply);
     bool groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state);

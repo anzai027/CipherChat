@@ -815,8 +815,9 @@ void GroupProof::migration() {
         Client client;
         const Device::Group outgoing{room,QUuid::createUuid(),1,QByteArray(32,'f')};
         const auto delivery=QUuid::createUuid().toString(QUuid::WithoutBraces);
-        QVERIFY(history.groupCreate(outgoing,"clear outgoing fixture",{},
-                                    QJsonArray{QJsonValue(QJsonArray{delivery,client.identity.encode()})}));
+        QCOMPARE(history.groupCreate(outgoing,"clear outgoing fixture",{},
+                                     QJsonArray{QJsonValue(QJsonArray{delivery,client.identity.encode()})}),
+                 History::Draft::Saved);
         QVERIFY(history.groupClear(label));
         QCOMPARE(history.groupPending().size(),1);
         QVERIFY(history.groupOriginal(outgoing,delivery,client.identity));

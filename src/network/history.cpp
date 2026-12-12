@@ -256,18 +256,21 @@ QByteArray roomContext(const QUuid &owner,const QString &room,const QString &mes
 }
 }
 
-bool History::groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets) {
+History::Draft History::groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets) {
     if (!active || !group.valid() || text.isEmpty() || text.toUtf8().size()>8192 ||
-        (!reply.isEmpty() && !uuid(reply)) || targets.isEmpty() || targets.size()>=GroupState::limit) return false;
+        (!reply.isEmpty() && !uuid(reply)) || targets.isEmpty() || targets.size()>=GroupState::limit) return Draft::Failed;
     const auto room=token(group.room), message=token(group.message), sender=token(owner);
     const auto body=QJsonDocument(QJsonObject{{"body",text},{"reply",reply},{"group",group.encode()},{"targets",targets}})
         .toJson(QJsonDocument::Compact);
     const auto cipher=encrypt(body,roomContext(owner,room,message,sender,message));
-    if (cipher.isEmpty() || !db.transaction()) return false;
+    if (cipher.isEmpty() || !db.transaction()) return Draft::Failed;
     QSqlQuery query(db);
-    auto fail=[&] { query.finish(); db.rollback(); return false; };
-    if (!query.exec("SELECT COUNT(*) FROM room_delivery WHERE state IN (0,1)") || !query.next() ||
-        query.value(0).toInt()+targets.size()>128) return fail();
+    auto fail=[&](Draft issue=Draft::Failed) {
+        query.finish();
+        return db.rollback() ? issue : Draft::Failed;
+    };
+    if (!query.exec("SELECT COUNT(*) FROM room_delivery WHERE state IN (0,1)") || !query.next()) return fail();
+    if (query.value(0).toInt()+targets.size()>128) return fail(Draft::Full);
     query.finish();
     query.prepare("INSERT INTO room_history(room,message,sender,delivery,time,seen,cipher) VALUES(?,?,?,?,?,1,?)");
     for (const auto &value : QList<QVariant>{room,message,sender,message,QDateTime::currentMSecsSinceEpoch(),cipher})
@@ -284,7 +287,7 @@ bool History::groupCreate(const Device::Group &group,const QString &text,const Q
         if (!query.exec()) return fail();
     }
     query.finish();
-    return db.commit() || fail();
+    return db.commit() ? Draft::Saved : fail();
 }
 
 bool History::groupPut(const Device::Group &group,const QString &sender,const QString &id,const QString &text,

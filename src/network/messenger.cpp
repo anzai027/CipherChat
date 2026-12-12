@@ -414,17 +414,18 @@ bool Messenger::groupClear(const QString &room) {
 QString Messenger::sendGroup(const QString &room,const QString &text,const QString &reply) {
     const auto state=groups ? groups->state(QUuid(room)) : nullptr;
     if (phase!=4 || !history || !state || state->closed() || token(state->group())!=room || groupBlocked.contains(room) ||
-        text.isEmpty() || text.toUtf8().size()>8192) return {};
+        text.isEmpty() || text.toUtf8().size()>8192) { emit notice("group_unavailable"); return {}; }
     auto people=state->members();
-    if (people.take(groupLocal.account)!=groupLocal || people.isEmpty()) return {};
+    if (people.take(groupLocal.account)!=groupLocal || people.isEmpty()) { emit notice("group_unavailable"); return {}; }
     QJsonArray targets;
     for (const auto &target : std::as_const(people)) {
         if (!groupPin(target)) { emit notice("group_identity_unverified"); return {}; }
         targets.append(QJsonArray{token(QUuid::createUuid()),target.encode()});
     }
     const Device::Group group{state->group(),QUuid::createUuid(),state->epoch(),state->head()};
-    if (!flushGroups() || !history->groupCreate(group,text,reply,targets)) {
-        emit notice("group_history_unavailable");
+    const auto draft=flushGroups() ? history->groupCreate(group,text,reply,targets) : History::Draft::Failed;
+    if (draft!=History::Draft::Saved) {
+        emit notice(draft==History::Draft::Full ? "group_queue_full" : "group_history_unavailable");
         return {};
     }
     emit groupHistoryChanged(room);
