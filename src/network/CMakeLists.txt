@@ -161,6 +161,10 @@ endif()
 
 if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     qt_add_executable(groups_test ../../tests/groups.cpp)
+    qt_add_executable(group_load ../../tests/group_load.cpp)
+    set_target_properties(group_load PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(group_load PRIVATE cipherchat_secure Qt6::Test psapi)
+    add_dependencies(group_load cipherchat_runtime)
     set_target_properties(groups_test PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(groups_test PRIVATE cipherchat_secure Qt6::Test)
     add_test(NAME cipherchat.groups_state COMMAND groups_test

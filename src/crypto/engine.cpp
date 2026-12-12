@@ -57,8 +57,14 @@ CryptoEngine::Result CryptoEngine::identity() { return call(1); }
 CryptoEngine::Result CryptoEngine::bundle() { return call(2); }
 CryptoEngine::Result CryptoEngine::trust(const QByteArray &key) { return call(3, key); }
 CryptoEngine::Result CryptoEngine::establish(const QByteArray &bundle) { return call(4, bundle); }
-CryptoEngine::Result CryptoEngine::encrypt(const QByteArray &plain) { return call(5, plain); }
-CryptoEngine::Result CryptoEngine::decrypt(const QByteArray &cipher) { return call(6, cipher); }
+CryptoEngine::Result CryptoEngine::encrypt(const QByteArray &plain) {
+    const timing::Scope measure(timing::Step::Encrypt);
+    return call(5, plain);
+}
+CryptoEngine::Result CryptoEngine::decrypt(const QByteArray &cipher) {
+    const timing::Scope measure(timing::Step::Decrypt);
+    return call(6, cipher);
+}
 CryptoEngine::Result CryptoEngine::save() { return call(7); }
 CryptoEngine::Result CryptoEngine::restore(const QByteArray &snapshot) { return call(8, snapshot); }
 
