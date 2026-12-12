@@ -50,6 +50,7 @@ private slots:
     void managed();
     void messaging();
     void migration();
+    void restartDelivery();
 };
 
 void GroupProof::roles() {
@@ -307,6 +308,11 @@ public:
                            {"events",QJsonArray{}},{"upto",fields.value("after").toInteger()-1}}});
             return;
         }
+        if (session.name==forged && message.type=="group_page" && !fiction.isEmpty()) {
+            Protocol::write(*session.socket,{"group_page",{{"id",fields.value("id")},{"room",fields.value("room")},
+                           {"events",QJsonArray{QJsonValue(fiction)}},{"upto",fields.value("after").toInteger()+1}}});
+            return;
+        }
         router.route(session,message);
     }
     void remove(ClientSession &session) override { router.remove(session); }
@@ -315,7 +321,8 @@ public:
         for (const auto &row : std::exchange(waiting,{})) if (row.first) router.route(*row.first,row.second);
     }
     SecureRouter router;
-    QString hold,rollback;
+    QString hold,rollback,forged;
+    QJsonArray fiction;
     QList<QPair<QPointer<ClientSession>,Message>> waiting;
 };
 
@@ -539,6 +546,16 @@ void GroupProof::messaging() {
     QTRY_VERIFY(current(gb).value("invited")==true);
     bob.groupAction(room,"accept");
     QTRY_COMPARE(current(ga).value("epoch"),3);
+    const auto beforeCarol=alice.sendGroup(room,"Carol 加入前的正文");
+    QVERIFY(!beforeCarol.isEmpty());
+    QTRY_COMPARE(bob.groupHistory(room).value("rows").toList().size(),1);
+    const auto prior=[&] {
+        const auto row=alice.groupHistory(room).value("rows").toList().value(0).toMap();
+        return row.value("targets").toList().value(0).toMap().value("progress").toInt();
+    };
+    QTRY_COMPARE(prior(),2);
+    QVERIFY(alice.groupClear(room));
+    QVERIFY(bob.groupClear(room));
     throttle=QDeadlineTimer(250);
     QTRY_VERIFY(throttle.hasExpired());
     alice.groupAction(room,"invite",carol.address());
@@ -547,6 +564,7 @@ void GroupProof::messaging() {
     QTRY_COMPARE(current(ga).value("members").toArray().size(),3);
     QTRY_COMPARE(current(gb).value("epoch"),5);
     auto rows=[&](Messenger &client) { return client.groupHistory(room).value("rows").toList(); };
+    QVERIFY(rows(carol).isEmpty());
     auto delivered=[&](Messenger &client,int index,int progress=2) {
         const auto targets=rows(client).value(index).toMap().value("targets").toList();
         return targets.size()==2 && std::all_of(targets.cbegin(),targets.cend(),[&](const auto &row) {
@@ -666,6 +684,12 @@ void GroupProof::messaging() {
     QCOMPARE(spool.status(QUuid(alice.address()),QUuid(carolId),QUuid(revoked)).value,"group_revoked");
     QVERIFY(spool.fetch(QUuid(carolId),QDateTime::currentSecsSinceEpoch()).isEmpty());
     QCOMPARE(rows(restored).size(),3);
+    QSignalSpy removedRooms(&restored,&Messenger::groupsChanged);
+    restored.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Carol","carol",password,false);
+    QTRY_COMPARE(connected.size(),2);
+    QTRY_COMPARE(current(removedRooms).value("epoch"),current(ga).value("epoch"));
+    QVERIFY(!current(removedRooms).value("joined").toBool());
+    QVERIFY(restored.sendGroup(room,"已移除成员试图发送").isEmpty());
     QSignalSpy direct(&bob,&Messenger::received);
     QVERIFY(!alice.sendGroup(room,"成员变更后").isEmpty());
     QTRY_COMPARE(rows(bob).size(),7);
@@ -709,6 +733,22 @@ void GroupProof::messaging() {
     bob.loginAccount("localhost",server.port(),cert+"/ca.pem","Bob","bob",password,false);
     QTRY_COMPARE(oldClosed.size(),2);
     QVERIFY(bob.sendGroup(room,"已被替换的旧设备").isEmpty());
+    const auto profile=accounts.profile(QUuid(alice.address()));
+    const GroupMember owner{QUuid(alice.address()),profile.value("device").toInt(),profile.value("generation").toInteger(),
+                            QByteArray::fromBase64(profile.value("key").toString().toLatin1())};
+    const auto epoch=current(ga).value("epoch").toInteger();
+    const auto page=ledger.page(owner,QUuid(room),epoch-1);
+    QCOMPARE(page.rows.size(),1);
+    const auto tail=GroupEvent::decode(page.rows.first().toArray());
+    QVERIFY(tail);
+    Client unauthorized, added;
+    GroupEvent insert{QUuid(room),epoch+1,tail->hash(),unauthorized.identity,"invite",added.identity,{},{},{}};
+    insert.signature=unauthorized.crypto.sign(insert.digest()).data;
+    router.forged="Bob";
+    router.fiction=insert.encode();
+    replacement.syncGroup(room);
+    QTRY_VERIFY(current(newRooms).value("blocked").toBool());
+    QCOMPARE(current(newRooms).value("epoch").toInteger(),epoch);
     router.rollback="Alice";
     alice.syncGroup(room);
     QTRY_VERIFY(current(ga).value("blocked").toBool());
@@ -808,5 +848,144 @@ void GroupProof::migration() {
     }
 }
 
-QTEST_GUILESS_MAIN(GroupProof)
+void GroupProof::restartDelivery() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto cert=folder.filePath("cert"), path=folder.filePath("accounts.sqlite");
+    QProcess generator;
+    generator.start(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert});
+    QVERIFY(generator.waitForFinished(30000) && generator.exitCode()==0);
+    Accounts accounts(path);
+    Spool spool(path);
+    GroupLedger ledger(path);
+    GroupWire router(path,accounts,spool,ledger);
+    auto server=std::make_unique<ChatServer>(&router);
+    QCOMPARE(server->start(cert+"/server.pem",cert+"/server.key",0),QString{});
+    const auto port=server->port();
+    const auto alicePath=folder.filePath("alice"), bobPath=folder.filePath("bob");
+    const auto password=QStringLiteral("group-crash-synthetic-123");
+    auto alice=std::make_unique<Messenger>(alicePath,true), bob=std::make_unique<Messenger>(bobPath,true);
+    QSignalSpy a(alice.get(),&Messenger::online), b(bob.get(),&Messenger::online);
+    QSignalSpy ga(alice.get(),&Messenger::groupsChanged), gb(bob.get(),&Messenger::groupsChanged);
+    alice->loginAccount("localhost",port,cert+"/ca.pem","Alice","alice",password,true);
+    bob->loginAccount("localhost",port,cert+"/ca.pem","Bob","bob",password,true);
+    QTRY_COMPARE(a.size(),1);
+    QTRY_COMPARE(b.size(),1);
+    const auto sender=alice->address(), recipient=bob->address();
+    alice->accountAction("contact",{{"to",recipient},{"action","request"}});
+    QTRY_COMPARE(accounts.relations(QUuid(recipient)).value("requests").toArray().size(),1);
+    bob->accountAction("contact",{{"to",sender},{"action","accept"}});
+    QTRY_VERIFY(alice->accept(recipient));
+    QTRY_VERIFY(bob->accept(sender));
+    const auto number=alice->number(recipient);
+    QCOMPARE(bob->number(sender),number);
+    QVERIFY(alice->verify(recipient,number));
+    QVERIFY(bob->verify(sender,number));
+    const auto current=[](const QSignalSpy &spy) {
+        return spy.isEmpty() ? QJsonObject{} : spy.last().first().toJsonArray().at(0).toObject();
+    };
+    alice->groupAction({},"create",{},"Restart fixture");
+    QTRY_VERIFY(current(ga).value("joined").toBool());
+    const auto room=current(ga).value("room").toString();
+    alice->groupAction(room,"invite",recipient);
+    QTRY_VERIFY(current(gb).value("invited").toBool());
+    bob->groupAction(room,"accept");
+    QTRY_VERIFY(current(ga).value("canSend").toBool());
+    QSignalSpy astop(alice.get(),&Messenger::stopped), bstop(bob.get(),&Messenger::stopped);
+    alice->logout();
+    bob->logout();
+    QTRY_COMPARE(astop.size(),1);
+    QTRY_COMPARE(bstop.size(),1);
+    alice.reset();
+    bob.reset();
+    router.hold="Alice";
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(),
+                {"--group-crash-sender",alicePath,cert+"/ca.pem",QString::number(port),room});
+    QVERIFY(child.waitForStarted());
+    QTRY_VERIFY(router.waiting.size()==1 || child.state()==QProcess::NotRunning);
+    QCOMPARE(router.waiting.size(),1);
+    const auto original=router.waiting.first().second.fields;
+    const auto delivery=QUuid(original.value("id").toString());
+    QVERIFY(!delivery.isNull());
+    QVERIFY(spool.fetch(QUuid(recipient),QDateTime::currentSecsSinceEpoch()).isEmpty());
+    child.kill();
+    QVERIFY(child.waitForFinished() && child.exitStatus()==QProcess::CrashExit);
+    QTRY_VERIFY(router.waiting.first().first.isNull());
+    router.waiting.clear();
+
+    alice=std::make_unique<Messenger>(alicePath,true);
+    QSignalSpy resumed(alice.get(),&Messenger::online);
+    alice->loginAccount("localhost",port,cert+"/ca.pem","Alice","alice",password,false);
+    QTRY_COMPARE(resumed.size(),1);
+    QTRY_COMPARE(router.waiting.size(),1);
+    QCOMPARE(router.waiting.first().second.fields,original);
+    router.release();
+    QTRY_COMPARE(spool.status(QUuid(sender),QUuid(recipient),delivery).value,"queued");
+    QSignalSpy closed(alice.get(),&Messenger::stopped);
+    alice->logout();
+    QTRY_COMPARE(closed.size(),1);
+    alice.reset();
+    server.reset();
+
+    QProcess process;
+    auto env=QProcessEnvironment::systemEnvironment();
+    env.insert("CIPHERCHAT_SERVER_DATA",folder.path());
+    process.setProcessEnvironment(env);
+    process.setProgram(qEnvironmentVariable("GROUP_SERVER"));
+    process.setArguments({cert+"/server.pem",cert+"/server.key",QString::number(port)});
+    auto listening=[&] {
+        process.start();
+        if (!process.waitForStarted()) return false;
+        return QTest::qWaitFor([&] {
+            QTcpSocket probe;
+            probe.connectToHost("127.0.0.1",port);
+            return probe.waitForConnected(30);
+        },5000);
+    };
+    QVERIFY(listening());
+    process.kill();
+    QVERIFY(process.waitForFinished() && process.exitStatus()==QProcess::CrashExit);
+    QVERIFY(listening());
+    bob=std::make_unique<Messenger>(bobPath,true);
+    alice=std::make_unique<Messenger>(alicePath,true);
+    QSignalSpy live(bob.get(),&Messenger::online);
+    bob->loginAccount("localhost",port,cert+"/ca.pem","Bob","bob",password,false);
+    QTRY_COMPARE(live.size(),1);
+    QTRY_COMPARE(bob->groupHistory(room).value("rows").toList().size(),1);
+    QCOMPARE(bob->groupHistory(room).value("rows").toList().first().toMap().value("body").toString(),
+             "group crash fixture");
+    alice->loginAccount("localhost",port,cert+"/ca.pem","Alice","alice",password,false);
+    const auto progress=[&] {
+        const auto row=alice->groupHistory(room).value("rows").toList().value(0).toMap();
+        return row.value("targets").toList().value(0).toMap().value("progress").toInt();
+    };
+    QTRY_COMPARE(progress(),2);
+    QCOMPARE(bob->groupHistory(room).value("rows").toList().size(),1);
+    process.kill();
+    QVERIFY(process.waitForFinished());
+}
+
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    const auto args=app.arguments();
+    if (args.size()==6 && args[1]=="--group-crash-sender") {
+        Messenger client(args[2],true);
+        const auto room=args[5];
+        bool sent=false;
+        QObject::connect(&client,&Messenger::groupsChanged,&app,[&](const QJsonArray &rows){
+            for (const auto &value : rows) {
+                const auto row=value.toObject();
+                if (sent || row.value("room")!=room || !row.value("canSend").toBool()) continue;
+                sent=true;
+                if (client.sendGroup(room,"group crash fixture").isEmpty()) app.exit(3);
+            }
+        });
+        QTimer::singleShot(20000,&app,[&]{ app.exit(4); });
+        client.loginAccount("localhost",args[4].toUShort(),args[3],"Alice","alice","group-crash-synthetic-123",false);
+        return app.exec();
+    }
+    GroupProof test;
+    return QTest::qExec(&test,argc,argv);
+}
 #include "groups.moc"

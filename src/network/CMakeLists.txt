@@ -167,9 +167,16 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     add_dependencies(group_load cipherchat_runtime)
     set_target_properties(groups_test PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(groups_test PRIVATE cipherchat_secure Qt6::Test)
+    add_dependencies(groups_test chat_server)
     add_test(NAME cipherchat.groups_state COMMAND groups_test
+        roles chain identity restart fanout ledger authorization managed messaging migration
         -o "${CMAKE_BINARY_DIR}/groups-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.groups_state PROPERTIES TIMEOUT 30
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    add_test(NAME cipherchat.groups_crash COMMAND groups_test restartDelivery
+        -o "${CMAKE_BINARY_DIR}/groups-crash-results.txt,txt" -o -,txt)
+    set_tests_properties(cipherchat.groups_crash PROPERTIES TIMEOUT 45
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};GROUP_SERVER=$<TARGET_FILE:chat_server>"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 endif()
