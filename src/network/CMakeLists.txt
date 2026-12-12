@@ -52,6 +52,18 @@ if(CIPHERCHAT_CRYPTO)
     add_custom_target(cipherchat_sodium_runtime
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sodium_dir}/libsodium.dll" "${CMAKE_BINARY_DIR}/libsodium.dll"
         VERBATIM)
+    add_library(cipherchat_attachments STATIC ../crypto/attachment.cpp)
+    target_include_directories(cipherchat_attachments PUBLIC "${PROJECT_SOURCE_DIR}/src/crypto")
+    target_link_libraries(cipherchat_attachments PUBLIC Qt6::Core PRIVATE cipherchat_sodium)
+    add_dependencies(cipherchat_attachments cipherchat_sodium_runtime)
+    if(BUILD_TESTING)
+        qt_add_executable(attachments_test ../../tests/attachments.cpp)
+        set_target_properties(attachments_test PROPERTIES WIN32_EXECUTABLE FALSE)
+        target_link_libraries(attachments_test PRIVATE cipherchat_attachments cipherchat_sodium Qt6::Test)
+        add_test(NAME cipherchat.attachments_format COMMAND attachments_test)
+        set_tests_properties(cipherchat.attachments_format PROPERTIES TIMEOUT 90 ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    endif()
     add_library(cipherchat_accounts STATIC accounts.cpp contacts.cpp sessions.cpp recovery.cpp)
     target_include_directories(cipherchat_accounts PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_accounts PUBLIC Qt6::Core Qt6::Sql cipherchat_sodium)

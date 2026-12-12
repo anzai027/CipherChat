@@ -718,3 +718,7 @@ ctest --test-dir <Release 构建目录> -j 1 --output-on-failure --no-tests=erro
 修复后的开发 Release 定向构建完成 12/12 步。20 人专项退出 0。三名发送者完成 100 条 1024 字节逻辑消息，1,900 份独立正文密文全部拿到认证解密和已读回执，正文丢失与重复各 0。17 个离线账号重新登录，离线积压峰值 118。单发送者队列峰值 120，客户端容量拒绝 1 次。故障注入后使用原正文密文重试 1 次，使用原认证回执重试 1 次，全库待消费队列最终为 0。同期另跑 `panel`、`groups_state`、`groups_crash`，3/3 通过，53.57 秒，退出 0。[20 人完整指标](evidence/v060/group-capacity-20.jsonl)
 
 最终提交使用独立工作树和全新构建目录运行 18 项原有 CTest 和新增容量专项。最终提交哈希、精确构建日志和退出码由发布运行保存。发布冒烟在确认 `main` 与已经验证的候选完全一致后执行。
+
+## v0.6.1 附件格式专项
+
+在 Windows x64 Release 调用 `cmake --build build/v060-dev --target attachments_test` 后，`ctest --test-dir build/v060-dev -R "^cipherchat[.]attachments_format$" --output-on-failure --no-tests=error` 通过 1/1。Qt Test 的 44 个通过条目包含 42 个数据及业务场景和两项测试框架生命周期。0 至 100 MiB 的合成文件逐字节一致。测试包含密文篡改、长度与顺序错误、错误密钥、错误附件描述、缺失最终标记、取消及 I/O 失败。历史回归与附件传输验收由后续阶段执行。
