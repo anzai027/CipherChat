@@ -31,6 +31,10 @@ ApplicationWindow {
     onActiveChanged: chat.reading = page === "chat" && win.active
     component Caption: Label { color: t.muted; font.pixelSize: 12; textFormat: Text.PlainText }
     component Heading: Label { color: t.ink; font.pixelSize: 23; font.bold: true; textFormat: Text.PlainText }
+    component DialogHeading: Label {
+        color:t.ink; font.pixelSize:18; font.bold:true; padding:14; textFormat:Text.PlainText
+        background:Rectangle { color:t.panel; radius:14 }
+    }
     component Action: Button {
         id: button
         implicitHeight: 38
@@ -66,6 +70,7 @@ ApplicationWindow {
         property string mode: "create"
         property var selected: []
         title: mode==="create" ? "创建群聊" : mode==="edit" ? "编辑群资料" : "邀请好友"
+        header:DialogHeading { text:groupForm.title }
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAboutToShow: {
             selected=[]
@@ -102,6 +107,7 @@ ApplicationWindow {
         id: memberDialog; modal:true; anchors.centerIn:parent; width:Math.min(580,win.width-48)
         background:Rectangle { color:t.panel; radius:14; border.color:t.line }
         title:"群成员和安全"; standardButtons:Dialog.Close
+        header:DialogHeading { text:memberDialog.title }
         ColumnLayout {
             width:parent.width
             Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
@@ -163,6 +169,7 @@ ApplicationWindow {
         property string target
         property string label
         title:label
+        header:DialogHeading { text:groupConfirm.title }
         standardButtons:Dialog.Ok | Dialog.Cancel
         onAccepted:chat.groupAction(operation,target)
         Caption { text:"确认提交这项群成员变更？" }
@@ -170,6 +177,7 @@ ApplicationWindow {
     Dialog {
         id: deliveryDialog; modal:true; anchors.centerIn:parent; width:Math.min(460,win.width-48)
         title:"逐成员消息状态"
+        header:DialogHeading { text:deliveryDialog.title }
         background:Rectangle { color:t.panel; radius:14; border.color:t.line }
         footer: RowLayout {
             Item { Layout.fillWidth:true }
@@ -188,6 +196,16 @@ ApplicationWindow {
                 Action { text:"重试"; visible:modelData.progress===0 || modelData.progress===1; onClicked:chat.retryTarget(modelData.id) }
             }
         }
+    }
+    Dialog {
+        id: resendGroup; modal:true; anchors.centerIn:parent; width:Math.min(420,win.width-48)
+        property string message
+        title:"向当前群成员新发"
+        header:DialogHeading { text:resendGroup.title }
+        background:Rectangle { color:t.panel; radius:14; border.color:t.line }
+        standardButtons:Dialog.Ok | Dialog.Cancel
+        onAccepted:chat.resend(message)
+        Caption { width:parent.width; wrapMode:Text.Wrap; text:"这会创建一条新消息，当前成员都可能收到，包括后来加入的成员。旧消息的送达记录会保留。" }
     }
     Dialog {
         id:rotation; modal:true; anchors.centerIn:parent; width:Math.min(460,win.width-48)
@@ -526,7 +544,8 @@ ApplicationWindow {
                                         visible:(chat.accounts && !!entry.id) || (chat.secure && !!entry.retry)
                                         Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
                                         Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
-                                        Action { visible:chat.accounts && !!entry.resend; text:"重新发送"; onClicked:chat.resend(entry.id) }
+                                        Action { visible:chat.accounts && !!entry.resend; text:win.inGroup ? "作为新消息发出" : "重新发送"
+                                            onClicked:{ if (win.inGroup) { resendGroup.message=entry.id; resendGroup.open() } else chat.resend(entry.id) } }
                                         Action { visible:win.inGroup && entry.mine; text:"送达详情"; onClicked:win.showDelivery(entry.id) }
                                     }
                                     Caption { visible:entry.mine; text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }

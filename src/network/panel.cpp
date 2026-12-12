@@ -328,6 +328,7 @@ void Panel::loadGroup(qint64 before) {
                     if (saved) status.append(QStringLiteral("%1 待送达").arg(saved));
                     if (failed) status.append(QStringLiteral("%1 失效").arg(failed));
                     row["status"]=status.join(QStringLiteral(" · "));
+                    row["resend"]=failed>0;
                 }
                 row["targets"]=entries;
                 rows.append(row);
@@ -465,6 +466,16 @@ bool Panel::send(QString body) {
     quote.clear(); quoted.clear(); emit changed(); return true;
 }
 bool Panel::resend(QString id) {
+    if (roomSelected) {
+        for (const auto &row : std::as_const(groupRows)) if (row.value("id")==id && row.value("resend").toBool()) {
+            const auto text=row.value("body").toString(), reply=row.value("reply").toString();
+            QMetaObject::invokeMethod(worker,[this,room=peer,text,reply]{
+                if (wire->sendGroup(room,text,reply).isEmpty()) emit wire->notice("group_unavailable");
+            });
+            return true;
+        }
+        return false;
+    }
     for (const auto &row : std::as_const(history))
         if (row.value("account")==peer && row.value("id")==id && row.value("resend").toBool())
             return submit(row.value("body").toString(),row.value("reply").toString());

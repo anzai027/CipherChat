@@ -243,6 +243,7 @@ void GroupProof::ledger() {
     const auto room = origin.group;
     QCOMPARE(state.apply(origin,alice.pin()),Result::Applied);
     const auto invite = alice.event(state,"invite",bob.identity);
+    const Device::Group before{room,QUuid::createUuid(),state.epoch(),state.head()};
     {
         GroupLedger ledger(path);
         QVERIFY(ledger.ready());
@@ -273,9 +274,14 @@ void GroupProof::ledger() {
     const auto accept = bob.event(state,"accept");
     QCOMPARE(state.apply(accept,alice.pin()),Result::Applied);
     QVERIFY(ledger.append(accept,{}).isEmpty());
+    const Device::Group authorized{room,QUuid::createUuid(),state.epoch(),state.head()};
+    QCOMPARE(ledger.authorize(authorized,alice.identity,bob.identity,false,false),QString{});
+    QCOMPARE(ledger.authorize(before,alice.identity,bob.identity,true,false),"group_forbidden");
+    QCOMPARE(ledger.authorize(authorized,outside.identity,bob.identity,false,false),"group_forbidden");
     const auto remove = alice.event(state,"remove",bob.identity);
     QCOMPARE(state.apply(remove,alice.pin()),Result::Applied);
     QVERIFY(ledger.append(remove,{}).isEmpty());
+    QCOMPARE(ledger.authorize(authorized,alice.identity,bob.identity,true,false),"group_forbidden");
     QVERIFY(ledger.append(alice.event(state,"edit",{},"Private update"),{}).isEmpty());
     QCOMPARE(ledger.page(bob.identity,room,0).upto,4);
     QCOMPARE(ledger.page(bob.identity,room,4).rows.size(),0);
@@ -338,8 +344,9 @@ void GroupProof::authorization() {
                                {qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
     const auto path = folder.filePath("accounts.sqlite");
     Accounts accounts(path);
+    Spool spool(path);
     GroupLedger ledger(path);
-    SecureRouter router(path,&accounts,nullptr,&ledger);
+    SecureRouter router(path,&accounts,&spool,&ledger);
     ChatServer server(&router);
     QVERIFY(accounts.ready() && ledger.ready() && router.ready());
     QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
@@ -383,6 +390,15 @@ void GroupProof::authorization() {
     QCOMPARE(state.apply(invite,alice.client.pin()),Result::Applied);
     id = bob.request("group_page",{{"room",room},{"after",0}});
     QTRY_COMPARE(bob.find("group_page",id).fields.value("events").toArray().size(),2);
+    const auto accept=bob.client.event(state,"accept");
+    id=bob.request("group_event",{{"event",accept.encode()}});
+    QTRY_COMPARE(bob.find("group_saved",id).fields.value("epoch"),3);
+    QCOMPARE(state.apply(accept,alice.client.pin()),Result::Applied);
+    const Device::Group group{origin.group,QUuid::createUuid(),state.epoch(),state.head()};
+    id=outside.request("group_send",{{"group",group.encode()},{"to",alice.account()},
+                    {"generation",1},{"receipt",false},{"cipher","AgE="}});
+    QTRY_COMPARE(outside.find("error",id).fields.value("code"),"group_forbidden");
+    QVERIFY(spool.fetch(a,QDateTime::currentSecsSinceEpoch()).isEmpty());
 }
 
 void GroupProof::managed() {
@@ -618,6 +634,11 @@ void GroupProof::messaging() {
     alice.send(bob.address(),"private regression");
     QTRY_COMPARE(direct.size(),1);
     QCOMPARE(rows(bob).size(),6);
+    const auto simultaneousA=alice.sendGroup(room,"Alice 发起并行消息");
+    const auto simultaneousB=bob.sendGroup(room,"Bob 同时发出");
+    QVERIFY(!simultaneousA.isEmpty() && !simultaneousB.isEmpty());
+    QTRY_COMPARE(rows(alice).size(),8);
+    QTRY_COMPARE(rows(bob).size(),8);
 }
 
 void GroupProof::migration() {
