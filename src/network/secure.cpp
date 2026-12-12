@@ -4,6 +4,7 @@
 #include "timing.h"
 #include "engine.h"
 #include "groupledger.h"
+#include "blobstore.h"
 
 namespace {
 bool write(ClientSession &s, QString type, QJsonObject fields = {}) {
@@ -99,6 +100,7 @@ void SecureRouter::dispatch(ClientSession &s) {
 
 bool SecureRouter::sweep(qint64 now) {
     if (!spool || !accounts || !spool->expire(now)) return false;
+    const bool clean=!blobs || blobs->sweep(now);
     for (auto it=entries.begin(); it!=entries.end(); ++it) {
         auto &entry=it.value();
         if (!entry.online || entry.closing) continue;
@@ -117,7 +119,7 @@ bool SecureRouter::sweep(qint64 now) {
         });
         dispatch(*it.key());
     }
-    return true;
+    return clean;
 }
 
 bool SecureRouter::admit(const QString &user) {
@@ -225,6 +227,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             if (accounts) welcome.insert("queue_status",true);
         }
         if (groups) welcome.insert("groups",true);
+        if (blobs) welcome.insert("attachments",true);
         if (write(s,"welcome",welcome)) {
             if (entry.listed || accounts) publish();
             dispatch(s);
@@ -232,6 +235,14 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
+    if (blobs && accounts && msg.type.startsWith("blob_")) {
+        const auto actor=binding(entry.profile);
+        if (!actor.valid() || actor!=binding(accounts->profile(owner))) {
+            write(s,"error",{{"code","blob_unavailable"},{"id",id.left(36)},{"req",f.value("req").toString().left(36)}});
+            return;
+        }
+        return attachment(s,msg,actor);
+    }
     if (groups && accounts && msg.type.startsWith("group_")) {
         const auto actor = binding(entry.profile);
         if (!actor.valid() || actor != binding(accounts->profile(owner))) return error("group_forbidden");

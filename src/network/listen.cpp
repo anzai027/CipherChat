@@ -5,6 +5,7 @@
 #include "accounts.h"
 #include "spool.h"
 #include "groupledger.h"
+#include "blobstore.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -34,7 +35,9 @@ int main(int argc, char **argv) {
     if (!spool.ready()) { fputs("Cannot open sealed message queue\n",stderr); return 1; }
     GroupLedger groups(path);
     if (!groups.ready()) { fputs("Cannot open group membership storage\n",stderr); return 1; }
-    SecureRouter router(path,&accounts,&spool,&groups);
+    BlobStore blobs(root);
+    if (!blobs.ready()) { fputs("Cannot open attachment storage\n",stderr); return 1; }
+    SecureRouter router(path,&accounts,&spool,&groups,&blobs);
     QTimer expiry;
     QObject::connect(&expiry,&QTimer::timeout,&app,[&router]{
         if (!router.sweep(QDateTime::currentSecsSinceEpoch())) fputs("Cannot expire sealed queue\n",stderr);

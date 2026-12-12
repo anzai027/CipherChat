@@ -6,6 +6,8 @@
 #include "secure.h"
 #include "engine.h"
 #include "device.h"
+#include "blobstore.h"
+#include "attachment.h"
 
 #include <QTest>
 #include <QSignalSpy>
@@ -47,6 +49,8 @@ private slots:
     void fanout();
     void ledger();
     void authorization();
+    void blobs();
+    void blobStorage();
     void managed();
     void messaging();
     void migration();
@@ -434,6 +438,155 @@ void GroupProof::authorization() {
                     {"generation",1},{"receipt",false},{"cipher","AgE="}});
     QTRY_COMPARE(outside.find("error",id).fields.value("code"),"group_forbidden");
     QVERIFY(spool.fetch(a,QDateTime::currentSecsSinceEpoch()).isEmpty());
+}
+
+void GroupProof::blobs() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto cert=folder.filePath("cert"), path=folder.filePath("accounts.sqlite");
+    QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),
+                               {qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+    Accounts accounts(path);
+    Spool spool(path);
+    GroupLedger groups(path);
+    BlobStore store(folder.path());
+    SecureRouter router(path,&accounts,&spool,&groups,&store);
+    ChatServer server(&router);
+    QVERIFY(store.ready());
+    QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
+    Wire alice(cert+"/ca.pem",server.port()), bob(cert+"/ca.pem",server.port()), outsider(cert+"/ca.pem",server.port());
+    const QList wires{&alice,&bob,&outsider};
+    const QStringList names{"alice","bob","outsider"};
+    for (int i=0;i<wires.size();++i) {
+        auto *wire=wires.at(i);
+        QTRY_VERIFY(wire->socket.isEncrypted());
+        QVERIFY(wire->hello(names.at(i)));
+        QTRY_COMPARE(wire->find("challenge").type,"challenge");
+        QVERIFY(wire->prove(names.at(i)));
+        QTRY_COMPARE(wire->find("welcome").type,"welcome");
+    }
+    QCOMPARE(accounts.relate(QUuid(alice.account()),QUuid(bob.account()),"request"),QString{});
+    QCOMPARE(accounts.relate(QUuid(bob.account()),QUuid(alice.account()),"accept"),QString{});
+
+    const QByteArray body=QByteArray(30000,'-')+"synthetic file body";
+    QFile source(folder.filePath("source")), cipher(folder.filePath("cipher"));
+    QVERIFY(source.open(QIODevice::WriteOnly));
+    QCOMPARE(source.write(body),body.size());
+    source.close();
+    QVERIFY(source.open(QIODevice::ReadOnly));
+    Attachment::Description description{QUuid::createUuid(),QUuid::createUuid(),body.size(),"test.txt","text/plain"};
+    Attachment::Key key;
+    QCOMPARE(Attachment::Codec::seal(source,cipher.fileName(),description,key),Attachment::Error::Ok);
+    QVERIFY(cipher.open(QIODevice::ReadOnly));
+    const auto id=description.blob.toString(QUuid::WithoutBraces);
+    const auto send=[&](Wire &wire,const QString &type,QJsonObject fields=QJsonObject{}) {
+        wire.inbox.clear();
+        fields.insert("id",id);
+        return Protocol::write(wire.socket,{type,fields});
+    };
+    QVERIFY(send(outsider,"blob_begin",{{"group",QJsonArray{}},{"peers",QJsonArray{bob.account()}},
+                                        {"bytes",cipher.size()}}));
+    QTRY_COMPARE(outsider.find("error",id).fields.value("code"),"blob_unavailable");
+    QVERIFY(send(alice,"blob_begin",{{"group",QJsonArray{}},{"peers",QJsonArray{bob.account()}},
+                                      {"bytes",cipher.size()}}));
+    QTRY_COMPARE(alice.find("blob_ack",id).type,"blob_ack");
+    QVERIFY(send(bob,"blob_stat"));
+    QTRY_COMPARE(bob.find("error",id).fields.value("code"),"blob_unavailable");
+    QVERIFY(send(alice,"blob_chunk",{{"offset",1},{"data","YQ=="}}));
+    QTRY_COMPARE(alice.find("error",id).fields.value("code"),"blob_range");
+    QVERIFY(send(alice,"blob_finish"));
+    QTRY_COMPARE(alice.find("error",id).fields.value("code"),"blob_incomplete");
+    for (qint64 pos=0;pos<cipher.size();) {
+        const auto bytes=cipher.read(BlobStore::part);
+        QVERIFY(!bytes.isEmpty());
+        QVERIFY(send(alice,"blob_chunk",{{"offset",pos},{"data",QString::fromLatin1(bytes.toBase64())}}));
+        QTRY_COMPARE(alice.find("blob_ack",id).type,"blob_ack");
+        pos+=bytes.size();
+    }
+    QVERIFY(send(alice,"blob_finish"));
+    QTRY_COMPARE(alice.find("blob_ack",id).type,"blob_ack");
+    QVERIFY(send(outsider,"blob_read",{{"offset",0}}));
+    QTRY_COMPARE(outsider.find("error",id).fields.value("code"),"blob_unavailable");
+    QVERIFY(send(bob,"blob_stat"));
+    QTRY_COMPARE(bob.find("blob_info",id).fields.value("bytes").toInteger(),cipher.size());
+    QFile download(folder.filePath("download"));
+    QVERIFY(download.open(QIODevice::WriteOnly));
+    for (qint64 pos=0;pos<cipher.size();) {
+        QVERIFY(send(bob,"blob_read",{{"offset",pos}}));
+        QTRY_COMPARE(bob.find("blob_data",id).fields.value("offset").toInteger(-1),pos);
+        const auto data=QByteArray::fromBase64(bob.find("blob_data",id).fields.value("data").toString().toLatin1());
+        QVERIFY(!data.isEmpty());
+        QVERIFY(!data.contains(body));
+        QCOMPARE(download.write(data),data.size());
+        pos+=data.size();
+    }
+    download.close();
+    QVERIFY(download.open(QIODevice::ReadOnly));
+    const auto output=folder.filePath("verified");
+    QCOMPARE(Attachment::Codec::open(download,output,description,key),Attachment::Error::Ok);
+    QFile verified(output);
+    QVERIFY(verified.open(QIODevice::ReadOnly));
+    QCOMPARE(verified.readAll(),body);
+    QCOMPARE(accounts.relate(QUuid(bob.account()),QUuid(alice.account()),"block"),QString{});
+    QVERIFY(send(bob,"blob_stat"));
+    QTRY_COMPARE(bob.find("error",id).fields.value("code"),"blob_unavailable");
+    const auto future=QDateTime::currentSecsSinceEpoch()+BlobStore::lifetime+1;
+    QVERIFY(store.sweep(future));
+    QVERIFY(store.lookup(description.blob,future).owner.isNull());
+}
+
+void GroupProof::blobStorage() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    const auto owner=QUuid::createUuid(), outsider=QUuid::createUuid(), id=QUuid::createUuid(),
+        pending=QUuid::createUuid(), blocked=QUuid::createUuid();
+    const QByteArray data(Attachment::Codec::sealedSize(0),'z');
+    const auto root=QDir(folder.filePath("attachments"));
+    {
+        BlobStore store(folder.path());
+        QVERIFY(store.ready());
+        QCOMPARE(store.begin(owner,id,data.size(),"route",now),QString{});
+        QCOMPARE(store.begin(owner,pending,data.size(),"route",now),QString{});
+        QCOMPARE(store.begin(owner,blocked,data.size(),"route",now),"blob_quota");
+        QCOMPARE(store.append(outsider,id,0,data),"blob_unavailable");
+        QVERIFY(!store.cancel(outsider,pending));
+        QCOMPARE(store.append(owner,id,0,data),QString{});
+        QCOMPARE(store.finish(owner,id,now),QString{});
+        QVERIFY(store.cancel(owner,pending));
+        QCOMPARE(store.begin(owner,blocked,data.size(),"route",now),QString{});
+        QVERIFY(store.sweep(now+BlobStore::timeout));
+        QVERIFY(store.pending(owner,blocked,now).owner.isNull());
+    }
+    const auto orphan=root.filePath(pending.toString(QUuid::WithoutBraces)+".part");
+    QFile leftover(orphan);
+    QVERIFY(leftover.open(QIODevice::WriteOnly));
+    QCOMPARE(leftover.write(data),data.size());
+    leftover.close();
+    BlobStore restored(folder.path());
+    QVERIFY(restored.ready());
+    QVERIFY(!QFile::exists(orphan));
+    const auto row=restored.lookup(id,now);
+    QCOMPARE(row.owner,owner);
+    QCOMPARE(restored.read(id,row,0),data);
+    QCOMPARE(restored.begin(owner,id,data.size(),"route",now),"blob_conflict");
+    const auto name=QUuid::createUuid().toString();
+    auto db=QSqlDatabase::addDatabase("QSQLITE",name);
+    const auto close=qScopeGuard([&]{ db.close(); db={}; QSqlDatabase::removeDatabase(name); });
+    db.setDatabaseName(root.filePath("index.sqlite"));
+    QVERIFY(db.open());
+    QSqlQuery query(db);
+    QVERIFY(query.exec("CREATE TRIGGER deny_blob_insert BEFORE INSERT ON objects BEGIN SELECT RAISE(ABORT,'test'); END"));
+    QCOMPARE(restored.begin(owner,pending,data.size(),"route",now),QString{});
+    QCOMPARE(restored.append(owner,pending,0,data),QString{});
+    QCOMPARE(restored.finish(owner,pending,now),"blob_storage");
+    QVERIFY(!QFile::exists(root.filePath(pending.toString(QUuid::WithoutBraces)+".blob")));
+    QVERIFY(restored.lookup(pending,now).owner.isNull());
+    QVERIFY(query.exec("DROP TRIGGER deny_blob_insert"));
+    QCOMPARE(restored.begin(owner,pending,data.size(),"route",now),QString{});
+    QVERIFY(restored.cancel(owner,pending));
+    QVERIFY(restored.sweep(now+BlobStore::lifetime));
+    QVERIFY(restored.lookup(id,now+BlobStore::lifetime).owner.isNull());
 }
 
 void GroupProof::managed() {
