@@ -44,7 +44,10 @@ Messenger::Messenger(const QString &path,bool archive)
             for (const auto &id : flights.keys()) if (flights.value(id).deadline.hasExpired()) flights.remove(id);
             groupResume();
         }
-        if (!createdRoom.isEmpty() && !invitations.isEmpty() && groupQuery.id.isEmpty() &&
+        if (groupIntent && groupQuery.id.isEmpty() && inviteDelay.hasExpired()) {
+            const auto request=std::exchange(groupIntent,std::nullopt);
+            groupAction(request->room,request->action,request->target,request->name,request->avatar);
+        } else if (!createdRoom.isEmpty() && !invitations.isEmpty() && groupQuery.id.isEmpty() &&
             inviteDelay.hasExpired() && groups && groups->state(QUuid(createdRoom)))
             groupAction(createdRoom,"invite",invitations.takeFirst());
         if (!groupQuery.id.isEmpty() && groupQuery.deadline.hasExpired()) {
@@ -191,7 +194,7 @@ void Messenger::nextGroup() {
 
 void Messenger::groupAction(const QString &room,const QString &action,const QString &target,
                             const QString &name,const QString &avatar) {
-    if (phase!=4 || !groups || !groups->ready() || !groupQuery.id.isEmpty()) {
+    if (phase!=4 || !groups || !groups->ready() || groupBlocked.contains(room)) {
         emit notice("group_unavailable");
         return;
     }
@@ -212,6 +215,11 @@ void Messenger::groupAction(const QString &room,const QString &action,const QStr
         const QUuid id(target);
         event.target=action=="cancel" ? state->invites().value(id) : state->members().value(id);
         if (!event.target.valid()) { emit notice("invalid_group_request"); return; }
+    }
+    if (!groupQuery.id.isEmpty() || !inviteDelay.hasExpired()) {
+        if (action=="create" || groupIntent) return emit notice("group_unavailable");
+        groupIntent=Intent{room,action,target,name,avatar};
+        return;
     }
     const auto proof=device.sign(event.digest());
     event.signature=proof.data;
@@ -372,7 +380,7 @@ QVariantMap Messenger::groupHistory(const QString &room,qint64 before,const QStr
 }
 
 void Messenger::groupSeen(const QString &room) {
-    if (!groups || !history || phase!=4 || !flushGroups()) return;
+    if (!groups || !history || phase!=4 || groupBlocked.contains(room) || !flushGroups()) return;
     for (const auto &value : history->groupUnread(room)) {
         const auto row=value.toObject();
         const auto group=Device::Group::decode(row.value("group").toArray());
@@ -504,6 +512,7 @@ void Messenger::groupReads() {
         if (!row.contains("read") || !row.contains("group") || flights.contains(it.key())) continue;
         const auto group=Device::Group::decode(row.value("group").toArray());
         if (!group) continue;
+        if (groupBlocked.contains(token(group->room))) continue;
         const auto state=groups->state(group->room);
         if (!state) continue;
         const auto from=row.value("to").toString().section('/',0,0);
@@ -707,7 +716,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
     receipts.clear(); resumed.clear(); acknowledged.clear();
-    groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear(); groupBlocked.clear();
+    groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear(); groupBlocked.clear(); groupIntent.reset();
     flights.clear(); attempted.clear(); groupHeld.clear();
     createdRoom.clear(); invitations.clear(); groupListed=false;
     reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
@@ -748,12 +757,20 @@ bool Messenger::accept(const QString &account) {
     emit updated(); return true;
 }
 bool Messenger::replace(const QString &account) {
-    if (phase!=4 || !conflicts.contains(account) || !people.contains(account) || !flushHistory()) return false;
+    if (phase!=4 || !conflicts.contains(account) || !people.contains(account) || !flushHistory() || !flushGroups())
+        return false;
     const auto row=people.value(account);
     const auto previous=device.pending();
-    if (accountSession) for (auto it=previous.begin(); it!=previous.end(); ++it)
-        if (it.value().toObject().value("to").toString().startsWith(account+"/") &&
-            !terminal(account,it.key(),"device_replaced")) return false;
+    if (accountSession) for (auto it=previous.begin(); it!=previous.end(); ++it) {
+        const auto old=it.value().toObject();
+        if (!old.value("to").toString().startsWith(account+"/")) continue;
+        if (old.contains("group")) {
+            if (old.contains("read")) continue;
+            const auto group=Device::Group::decode(old.value("group").toArray());
+            if (!history || !group || !history->groupProgress(*group,it.key(),account,-2)) return false;
+            emit groupHistoryChanged(token(group->room));
+        } else if (!terminal(account,it.key(),"device_replaced")) return false;
+    }
     if (!device.replace(endpoint(account),unpack(row.value("key")))) return false;
     for (auto it=previous.begin(); it!=previous.end(); ++it)
         if (it.value().toObject().value("to").toString().startsWith(account+"/")) pending.remove(it.key());

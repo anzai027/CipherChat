@@ -39,6 +39,7 @@ public:
     bool groupClear(const QString &room);
 private:
     bool prepareGroups();
+    bool groupScrub(const QString &room,const QString &message = {});
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;
     QByteArray decrypt(const QByteArray &cipher,const QByteArray &context) const;
     QByteArray aad(const QString &peer,const QString &id,bool mine) const;

@@ -14,6 +14,7 @@
 #include <QProcess>
 #include <QSqlQuery>
 #include <QScopeGuard>
+#include <QPointer>
 
 namespace {
 struct Client {
@@ -291,6 +292,33 @@ void GroupProof::ledger() {
 }
 
 namespace {
+class GroupWire final : public MessageRouter {
+public:
+    GroupWire(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &ledger)
+        : router(path,&accounts,&spool,&ledger) {}
+    void route(ClientSession &session,const Message &message) override {
+        const auto &fields=message.fields;
+        if (session.name==hold && message.type=="group_send" && fields.value("receipt")==false) {
+            waiting.append({&session,message});
+            return;
+        }
+        if (session.name==rollback && message.type=="group_page" && fields.value("after").toInteger()>0) {
+            Protocol::write(*session.socket,{"group_page",{{"id",fields.value("id")},{"room",fields.value("room")},
+                           {"events",QJsonArray{}},{"upto",fields.value("after").toInteger()-1}}});
+            return;
+        }
+        router.route(session,message);
+    }
+    void remove(ClientSession &session) override { router.remove(session); }
+    void release() {
+        hold.clear();
+        for (const auto &row : std::exchange(waiting,{})) if (row.first) router.route(*row.first,row.second);
+    }
+    SecureRouter router;
+    QString hold,rollback;
+    QList<QPair<QPointer<ClientSession>,Message>> waiting;
+};
+
 struct Wire {
     QSslSocket socket;
     Protocol protocol;
@@ -466,7 +494,7 @@ void GroupProof::messaging() {
     Accounts accounts(path);
     Spool spool(path);
     GroupLedger ledger(path);
-    SecureRouter router(path,&accounts,&spool,&ledger);
+    GroupWire router(path,accounts,spool,ledger);
     ChatServer server(&router);
     QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
     QVERIFY(accounts.ready() && spool.ready() && ledger.ready());
@@ -585,6 +613,9 @@ void GroupProof::messaging() {
     QTRY_COMPARE(queued().size(),1);
     QCOMPARE(queued().first().id,QUuid(retry));
     QCOMPARE(queued().first().cipher.toBase64(),saved.toLatin1());
+    QTRY_COMPARE(target(2,carolId).value("progress").toInt(),1);
+    QVERIFY(alice.retryGroup(retry));
+    QTRY_COMPARE(queued().size(),1);
     QCOMPARE(rows(bob).size(),3);
     Messenger restored(folder.filePath("carol"),true);
     QSignalSpy connected(&restored,&Messenger::online);
@@ -612,7 +643,7 @@ void GroupProof::messaging() {
     query.addBindValue(QUuid(expiry).toRfc4122());
     query.addBindValue(QUuid(carolId).toRfc4122());
     QVERIFY(query.exec() && query.numRowsAffected()==1);
-    QVERIFY(router.sweep(QDateTime::currentSecsSinceEpoch()));
+    QVERIFY(router.router.sweep(QDateTime::currentSecsSinceEpoch()));
     QTRY_COMPARE(target(3,carolId).value("progress").toInt(),-1);
     QTRY_COMPARE(target(3,bob.address()).value("progress").toInt(),2);
     QVERIFY(!alice.retryGroup(expiry));
@@ -620,25 +651,69 @@ void GroupProof::messaging() {
     QVERIFY(!alice.sendGroup(room,"离群后不可再交给旧目标").isEmpty());
     QTRY_COMPARE(target(4,carolId).value("progress").toInt(),1);
     const auto revoked=target(4,carolId).value("id").toString();
+    router.hold="Bob";
+    QSignalSpy stale(&bob,&Messenger::notice);
+    const auto raced=bob.sendGroup(room,"与成员变更同时发送的旧版本");
+    QVERIFY(!raced.isEmpty());
+    QTRY_COMPARE(router.waiting.size(),2);
     alice.groupAction(room,"remove",carolId);
     QTRY_COMPARE(current(ga).value("members").toArray().size(),2);
+    router.release();
+    QTRY_VERIFY(std::any_of(stale.cbegin(),stale.cend(),[](const auto &row) {
+        return row.first()=="group_epoch_mismatch";
+    }));
     QTRY_COMPARE(target(4,carolId).value("progress").toInt(),-3);
     QCOMPARE(spool.status(QUuid(alice.address()),QUuid(carolId),QUuid(revoked)).value,"group_revoked");
     QVERIFY(spool.fetch(QUuid(carolId),QDateTime::currentSecsSinceEpoch()).isEmpty());
     QCOMPARE(rows(restored).size(),3);
     QSignalSpy direct(&bob,&Messenger::received);
     QVERIFY(!alice.sendGroup(room,"成员变更后").isEmpty());
-    QTRY_COMPARE(rows(bob).size(),6);
+    QTRY_COMPARE(rows(bob).size(),7);
     QCOMPARE(rows(alice).last().toMap().value("targets").toList().size(),1);
     QCOMPARE(direct.size(),0);
     alice.send(bob.address(),"private regression");
     QTRY_COMPARE(direct.size(),1);
-    QCOMPARE(rows(bob).size(),6);
+    QCOMPARE(rows(bob).size(),7);
     const auto simultaneousA=alice.sendGroup(room,"Alice 发起并行消息");
     const auto simultaneousB=bob.sendGroup(room,"Bob 同时发出");
     QVERIFY(!simultaneousA.isEmpty() && !simultaneousB.isEmpty());
     QTRY_COMPARE(rows(alice).size(),8);
-    QTRY_COMPARE(rows(bob).size(),8);
+    QTRY_COMPARE(rows(bob).size(),9);
+    const auto oldBob=bob.address();
+    QSignalSpy oldClosed(&bob,&Messenger::stopped);
+    bob.logout();
+    QTRY_COMPARE(oldClosed.size(),1);
+    const auto code=accounts.recovery("bob");
+    QVERIFY(!code.isEmpty());
+    Messenger replacement(folder.filePath("bob-new"),true);
+    QSignalSpy newLogin(&replacement,&Messenger::online), newRooms(&replacement,&Messenger::groupsChanged);
+    replacement.recoverAccount("localhost",server.port(),cert+"/ca.pem","bob",password,QString::fromLatin1(code.toBase64()));
+    QTRY_COMPARE(newLogin.size(),1);
+    QCOMPARE(replacement.address(),oldBob);
+    QTRY_COMPARE(alice.trust(oldBob),"changed");
+    QVERIFY(alice.sendGroup(room,"禁止静默使用新设备").isEmpty());
+    QVERIFY(alice.replace(oldBob));
+    QTRY_VERIFY(replacement.accept(alice.address()));
+    const auto newNumber=alice.number(oldBob);
+    QVERIFY(!newNumber.isEmpty());
+    QCOMPARE(replacement.number(alice.address()),newNumber);
+    QVERIFY(replacement.verify(alice.address(),newNumber));
+    QVERIFY(alice.verify(oldBob,newNumber));
+    alice.groupAction(room,"replace",oldBob);
+    QTRY_VERIFY(current(newRooms).value("joined").toBool());
+    QVERIFY(rows(replacement).isEmpty());
+    const auto afterRecovery=alice.sendGroup(room,"新身份核验后的第一条群消息");
+    QVERIFY(!afterRecovery.isEmpty());
+    QTRY_COMPARE(rows(replacement).size(),1);
+    QCOMPARE(rows(replacement).first().toMap().value("id").toString(),afterRecovery);
+    bob.loginAccount("localhost",server.port(),cert+"/ca.pem","Bob","bob",password,false);
+    QTRY_COMPARE(oldClosed.size(),2);
+    QVERIFY(bob.sendGroup(room,"已被替换的旧设备").isEmpty());
+    router.rollback="Alice";
+    alice.syncGroup(room);
+    QTRY_VERIFY(current(ga).value("blocked").toBool());
+    QVERIFY(alice.sendGroup(room,"收到回滚信息后不能发出").isEmpty());
+    QCOMPARE(rows(alice).size(),9);
 }
 
 void GroupProof::migration() {
@@ -697,6 +772,27 @@ void GroupProof::migration() {
         QCOMPARE(page.value("rows").toList().size(),60);
         QCOMPARE(history.groupPage(label,page.value("next").toLongLong()).value("rows").toList().size(),1);
         QVERIFY(history.groupSettings(label,true,true));
+        Client client;
+        const Device::Group outgoing{room,QUuid::createUuid(),1,QByteArray(32,'f')};
+        const auto delivery=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QVERIFY(history.groupCreate(outgoing,"clear outgoing fixture",{},
+                                    QJsonArray{QJsonValue(QJsonArray{delivery,client.identity.encode()})}));
+        QVERIFY(history.groupClear(label));
+        QCOMPARE(history.groupPending().size(),1);
+        QVERIFY(history.groupOriginal(outgoing,delivery,client.identity));
+        QVERIFY(history.groupProgress(outgoing,delivery,client.identity.account.toString(QUuid::WithoutBraces),2));
+        QVERIFY(history.groupOriginal(outgoing,delivery,client.identity));
+        QVERIFY(history.groupPending().isEmpty());
+        QVERIFY(query.exec("SELECT hidden,length(cipher) FROM room_history WHERE sender='"+owner.toString(QUuid::WithoutBraces)+"'"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(),2);
+        QVERIFY(query.value(1).toInt()>0);
+        query.finish();
+        for (int i=0;i<61;++i) {
+            const Device::Group group{room,QUuid::createUuid(),1,QByteArray(32,'t')};
+            QVERIFY(history.groupPut(group,peer,QUuid::createUuid().toString(QUuid::WithoutBraces),
+                                     "group synthetic "+QString::number(i),id));
+        }
     }
     {
         History history(path,owner);

@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSqlQuery>
+#include <QSqlError>
 #include <QScopeGuard>
 #include <sodium.h>
 #include <limits>
@@ -304,13 +305,20 @@ bool History::groupPut(const Device::Group &group,const QString &sender,const QS
 
 bool History::groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state) {
     if (!active || !group.valid() || !uuid(id) || !uuid(peer) || state<-4 || state>3) return false;
+    const bool terminal=state<0 || state>=2;
+    if (terminal && !db.transaction()) return false;
+    auto rollback=qScopeGuard([&] { if (terminal) db.rollback(); });
     QSqlQuery query(db);
     query.prepare(R"sql(UPDATE room_delivery SET state=CASE WHEN ?>=2 THEN MAX(state,?)
                   WHEN state>=2 OR state<0 THEN state ELSE ? END WHERE id=? AND peer=? AND seq IN
                   (SELECT seq FROM room_history WHERE room=? AND message=? AND sender=?))sql");
     for (const auto &value : QList<QVariant>{state,state,state,id,peer,token(group.room),token(group.message),token(owner)})
         query.addBindValue(value);
-    return query.exec() && query.numRowsAffected()==1;
+    if (!query.exec() || query.numRowsAffected()!=1) return false;
+    query.finish();
+    if (terminal && (!groupScrub(token(group.room),token(group.message)) || !db.commit())) return false;
+    rollback.dismiss();
+    return true;
 }
 
 QJsonArray History::groupPending() {
@@ -442,11 +450,34 @@ bool History::groupClear(const QString &room) {
     query.addBindValue(room); query.addBindValue(token(owner));
     bool ok=query.exec();
     query.finish();
-    query.prepare("UPDATE room_history SET hidden=1 WHERE room=? AND sender=?");
+    query.prepare("UPDATE room_history SET hidden=1 WHERE room=? AND sender=? AND hidden=0");
     query.addBindValue(room); query.addBindValue(token(owner));
     ok=ok && query.exec();
     query.finish();
-    if (ok && db.commit()) return true;
+    if (ok && groupScrub(room) && db.commit()) return true;
     db.rollback();
     return false;
+}
+
+bool History::groupScrub(const QString &room,const QString &message) {
+    const auto sender=token(owner);
+    QSqlQuery find(db), update(db);
+    find.prepare(R"sql(SELECT seq,message,cipher FROM room_history h
+        WHERE h.room=? AND h.sender=? AND h.hidden=1 AND (COALESCE(?,'')='' OR h.message=?)
+        AND NOT EXISTS(SELECT 1 FROM room_delivery d WHERE d.seq=h.seq AND d.state IN (0,1)))sql");
+    for (const auto &value : {room,sender,message,message}) find.addBindValue(value);
+    update.prepare("UPDATE room_history SET cipher=?,hidden=2 WHERE seq=?");
+    if (!find.exec()) return false;
+    while (find.next()) {
+        const auto id=find.value(1).toString();
+        const auto context=roomContext(owner,room,id,sender,id);
+        auto body=QJsonDocument::fromJson(decrypt(find.value(2).toByteArray(),context)).object();
+        body.remove("body");
+        body.remove("reply");
+        const auto cipher=encrypt(QJsonDocument(body).toJson(QJsonDocument::Compact),context);
+        if (cipher.isEmpty()) return false;
+        update.bindValue(0,cipher); update.bindValue(1,find.value(0));
+        if (!update.exec()) return false;
+    }
+    return !find.lastError().isValid();
 }

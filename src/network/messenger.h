@@ -101,6 +101,8 @@ private:
     GroupRequest groupQuery;
     QStringList groupQueue;
     QSet<QString> groupBlocked;
+    struct Intent { QString room,action,target,name,avatar; };
+    std::optional<Intent> groupIntent;
     QString createdRoom;
     QStringList invitations;
     QDeadlineTimer inviteDelay;

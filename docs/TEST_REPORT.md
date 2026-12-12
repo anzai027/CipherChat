@@ -687,3 +687,5 @@ ctest --test-dir build/v051-dev -R '^cipherchat[.](groups_state|auth)$' --output
 Windows x64、MSVC 19.51、Qt 6.12.1、Release。在正式账号 TLS 路径使用三个独立状态的客户端。测试覆盖两人双向群发送、成员独立回执、SQLite 入队故障、保持原密文重试、离线重登、群消息到期及撤销。阶段完整构建的 17/17 耗时 167.52 秒。较新的 `cipherchat.groups_state`、`cipherchat.panel` 联合专项通过 2/2，共 28.18 秒。带发布版 v0.5.1 历史库生成的合成数据库再次通过迁移，SQLite 持锁时迁移失败，释放后恢复旧私聊记录。群专项现有 10 个业务方法，加初始化和清理共 12 个 Qt Test 通过条目。
 
 构建采用 `cmake --build build/v060-dev`。专项使用 `ctest --test-dir build/v060-dev -R "^cipherchat[.](groups_state|panel)$" --output-on-failure --no-tests=error`。群组容量测量四档均退出 0。[场景及截图](v0.6.0-acceptance.md) · [四档原始数据](v0.6.0-performance.md)
+
+隔离提交 `d086c2c` 在全新构建目录完成 146/146 步。CTest 为 16/17，232.04 秒。失败项是群同步与桌面接受邀请竞态。修复后，联合专项通过 2/2，31.54 秒。群专项同时运行正式账号恢复、旧设备拒绝、数据库保护历史删除、旧版本帧在成员变更之后到达、以及服务端回滚分页注入。正式账号百人功能回归另计，100 账号各发送 10 条，1,000 条全部解密及已读，退出 0。此轮保留 v0.5.1 的 10,000 条基准作为历史口径。[详细验收](v0.6.0-acceptance.md) · [本轮百人原始数据](evidence/v060/account-100.jsonl)
