@@ -3,6 +3,7 @@
 #include "vault.h"
 #include <QJsonObject>
 #include <functional>
+#include <optional>
 
 class Device final {
 public:
@@ -35,11 +36,12 @@ public:
         QByteArray head;
         bool valid() const;
         QJsonArray encode() const;
+        static std::optional<Group> decode(const QJsonArray &row);
     };
     Result sealGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
                      const QByteArray &body, const QString &reply = {});
     Result openGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
-                     const QByteArray &cipher, Receipt &receipt);
+                     const QByteArray &cipher, Receipt &receipt, bool confirmation = false);
     QByteArray retryGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group) const;
     QJsonObject archived() const;
     QJsonObject groupArchive() const;
@@ -54,7 +56,7 @@ private:
     Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
                 bool archive, const QString &reply, const Group *group);
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
-                Receipt *receipt, bool archive, const Group *group);
+                Receipt *receipt, bool archive, const Group *group, bool confirmation = false);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group *group) const;
     void recordGroup(const CryptoEngine::Endpoint &peer,const QUuid &id,const Group &group,
                      const QByteArray &body,const QString &reply);

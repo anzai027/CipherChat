@@ -69,12 +69,30 @@ void SecureRouter::dispatch(ClientSession &s) {
     auto &entry=entries[&s];
     const QUuid owner(entry.profile.value("account").toString());
     if (owner.isNull() || entry.offered.size()>=8) return;
-    for (const auto &row : spool->fetch(owner,QDateTime::currentSecsSinceEpoch())) {
+    const auto now=QDateTime::currentSecsSinceEpoch();
+    for (const auto &row : spool->fetch(owner,now)) {
         if (entry.offered.size()>=8) return;
         const QPair pair(row.from,row.id);
-        if (entry.offered.contains(pair) || !accounts->friends(owner,row.from)) continue;
-        if (!write(s,"sealed",{{"from",token(row.from)},{"id",token(row.id)},
-                               {"cipher",QString::fromLatin1(row.cipher.toBase64())}})) return;
+        if (entry.offered.contains(pair)) continue;
+        QJsonObject fields{{"from",token(row.from)},{"id",token(row.id)},
+                           {"cipher",QString::fromLatin1(row.cipher.toBase64())}};
+        if (!row.route.isEmpty()) {
+            const auto group=Device::Group::decode(row.route.value("group").toArray());
+            const auto from=GroupMember::decode(row.route.value("sender").toArray());
+            const auto to=GroupMember::decode(row.route.value("target").toArray());
+            const auto receipt=row.route.value("receipt").toBool();
+            const auto issue=group && from && to && groups && from->account==row.from &&
+                *to==binding(entry.profile) && *to==binding(accounts->profile(owner)) ?
+                groups->authorize(*group,*from,*to,true,receipt) : QStringLiteral("group_forbidden");
+            if (!issue.isEmpty()) {
+                if (issue=="group_forbidden") spool->retireGroup(owner,row.from,row.id,now);
+                continue;
+            }
+            fields.insert("group",group->encode());
+            fields.insert("receipt",receipt);
+            if (!write(s,"group_cipher",fields)) return;
+        } else if (!accounts->friends(owner,row.from)) continue;
+        else if (!write(s,"sealed",fields)) return;
         entry.offered.insert(pair);
     }
 }
@@ -217,6 +235,47 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     if (groups && accounts && msg.type.startsWith("group_")) {
         const auto actor = binding(entry.profile);
         if (!actor.valid() || actor != binding(accounts->profile(owner))) return error("group_forbidden");
+        if (spool && (msg.type=="group_claim" || msg.type=="group_send")) {
+            const bool claim=msg.type=="group_claim";
+            const auto group=Device::Group::decode(f.value("group").toArray());
+            const auto to=uuid(f.value("to")), serial=uuid(f.value("id"));
+            const auto generation=f.value("generation").toInteger();
+            const auto peer=binding(accounts->profile(to));
+            if (!group || to.isNull() || to==owner || serial.isNull() || f.size()!=(claim ? 4 : 6) ||
+                (!claim && !f.value("receipt").isBool())) return error("invalid_group_request");
+            if (!peer.valid() || peer.generation!=generation) return error("group_forbidden");
+            const auto target=devices.value(token(to));
+            if (claim) {
+                const auto issue=groups->authorize(*group,actor,peer,false,false);
+                if (!issue.isEmpty()) return error(issue);
+                if (target && !entries.value(target).listed) return error("prekey_not_ready");
+                const auto bundle=directory.claim(to,owner,serial,peer.key);
+                if (!bundle.error.isEmpty()) return error(bundle.error);
+                write(s,"group_bundle",{{"id",id},{"from",token(to)},{"group",group->encode()},
+                      {"material",QString::fromLatin1(bundle.data.toBase64())},{"generation",generation}});
+                return;
+            }
+            const auto bytes=decode(f.value("cipher"));
+            if (bytes.size()<2 || bytes.size()>45000 || (bytes.front()!=2 && bytes.front()!=3))
+                return error("invalid_envelope");
+            const bool receipt=f.value("receipt").toBool();
+            const QJsonObject route{{"group",group->encode()},{"sender",actor.encode()},
+                                    {"target",peer.encode()},{"receipt",receipt}};
+            const auto issue=spool->saveGroup(owner,to,serial,bytes,QDateTime::currentSecsSinceEpoch(),route,
+                [&](const QSqlDatabase &db) { return groups->authorize(*group,actor,peer,false,receipt,db); });
+            if (!issue.isEmpty()) return error(issue);
+            write(s,"group_ack",{{"id",id},{"to",token(to)},{"state",target ? "stored" : "queued"}});
+            if (target) dispatch(*target);
+            return;
+        }
+        if (spool && msg.type=="group_status" && f.size()==2 && !uuid(f.value("id")).isNull()) {
+            const auto to=uuid(f.value("to"));
+            if (to.isNull()) return error("invalid_group_request");
+            const auto state=spool->status(owner,to,uuid(f.value("id")));
+            if (!state.error.isEmpty()) return error(state.error);
+            write(s,"group_status",{{"id",id},{"to",token(to)},{"state",state.value}});
+            return;
+        }
         if (msg.type=="group_list" && f.size()==1 && !uuid(f.value("id")).isNull()) {
             const auto found = groups->list(actor);
             if (!found.error.isEmpty()) return error(found.error);
@@ -246,6 +305,12 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         });
         if (!issue.isEmpty()) return error(issue);
         write(s,"group_saved",{{"id",id},{"room",token(event->group)},{"epoch",event->epoch}});
+        if (spool) for (auto *client : devices.values()) {
+            if (client==&s) continue;
+            const auto page=groups->page(binding(entries.value(client).profile),event->group,event->epoch);
+            if (page.error.isEmpty() && page.upto==event->epoch)
+                write(*client,"group_changed",{{"room",token(event->group)}});
+        }
         return;
     }
     if (accounts && msg.type=="logout" && f.isEmpty()) {

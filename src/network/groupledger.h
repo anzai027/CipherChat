@@ -1,6 +1,7 @@
 #pragma once
 
 #include "groups.h"
+#include "device.h"
 
 #include <QSqlDatabase>
 
@@ -14,8 +15,11 @@ public:
     struct Page { QJsonArray rows; qint64 upto = 0; QString error; };
     Page page(const GroupMember &member,const QUuid &group,qint64 after);
     Page list(const GroupMember &member);
+    QString authorize(const Device::Group &group,const GroupMember &from,const GroupMember &to,
+                      bool historical,bool receipt,const QSqlDatabase &source = {});
 private:
-    bool load(const QUuid &group,GroupState &state);
+    bool load(const QUuid &group,GroupState &state,const QSqlDatabase &source,
+              const std::function<void(const GroupState &)> &visit = {});
     QSqlDatabase db;
     bool active = false;
 };

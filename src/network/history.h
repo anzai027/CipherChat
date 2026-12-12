@@ -1,6 +1,8 @@
 #pragma once
 
 #include "vault.h"
+#include "device.h"
+#include "groups.h"
 #include <QJsonArray>
 #include <QSqlDatabase>
 #include <QUuid>
@@ -23,6 +25,12 @@ public:
     QVariantMap summary();
     bool cache(const QJsonArray &contacts);
     QJsonArray contacts();
+    bool groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets);
+    bool groupPut(const Device::Group &group,const QString &sender,const QString &id,const QString &text,
+                  const QString &reply);
+    bool groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state);
+    QJsonArray groupPending();
+    QVariantMap groupPage(const QString &room,qint64 before,const QString &search={});
 private:
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;
     QByteArray decrypt(const QByteArray &cipher,const QByteArray &context) const;

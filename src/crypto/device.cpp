@@ -143,6 +143,12 @@ QJsonArray Device::Group::encode() const {
     return {"cipherchat/group/message/1", token(room), token(message), epoch,
             QString::fromLatin1(head.toHex())};
 }
+std::optional<Device::Group> Device::Group::decode(const QJsonArray &row) {
+    if (row.size()!=5) return {};
+    Group group{QUuid(row.at(1).toString()),QUuid(row.at(2).toString()),row.at(3).toInteger(),
+                QByteArray::fromHex(row.at(4).toString().toLatin1())};
+    return group.valid() && group.encode()==row ? std::optional{group} : std::nullopt;
+}
 QJsonObject Device::archived() const {
     QJsonObject rows;
     if (active) for (auto row = journal.constBegin(); row != journal.constEnd(); ++row) {
@@ -265,13 +271,13 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
 }
 
 Device::Result Device::openGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
-                                 const QByteArray &cipher, Receipt &receipt) {
+                                 const QByteArray &cipher, Receipt &receipt, bool confirmation) {
     receipt = {};
-    return group.valid() ? open(peer,id,cipher,&receipt,false,&group) : failed();
+    return group.valid() ? open(peer,id,cipher,&receipt,false,&group,confirmation) : failed();
 }
 
 Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
-                            Receipt *receipt,bool archive,const Group *group) {
+                            Receipt *receipt,bool archive,const Group *group,bool expected) {
     if (receipt) *receipt = {};
     if (id.isNull() || cipher.isEmpty() || cipher.size() > 49152 ||
         ((archive || group) && journal.size()>=8)) return failed();
@@ -280,9 +286,12 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
     const auto hash = QString::fromLatin1(QCryptographicHash::hash(cipher,QCryptographicHash::Sha256).toHex());
     if (active && receipt && receipts.contains(cache)) {
         const auto row = receipts.value(cache).toObject();
-        if (row.value("hash") != hash || row.value("group") != context) return failed();
+        if (row.value("hash") != hash || row.value("group") != context ||
+            (group && row.value("confirmation").toBool()!=expected)) return failed();
         receipt->id = QUuid(row.value("id").toString());
         receipt->cipher = QByteArray::fromBase64(row.value("cipher").toString().toLatin1());
+        receipt->delivered = row.value("confirmation").toBool();
+        receipt->original = QUuid(row.value("original").toString());
         return failed(Error::Duplicate);
     }
     Receipt candidate;
@@ -302,7 +311,7 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         const bool quoted=content.contains("reply");
         const auto reply=content.value("reply").toString();
         if (content.size() != 6 + int(quoted) + int(group != nullptr) || content.value("group") != context ||
-            (group && read) ||
+            (group && (read || confirmation!=expected)) ||
             (quoted && (confirmation || QUuid(reply).isNull() || token(QUuid(reply))!=reply)) ||
             content.value("v") != 1 || (!confirmation && content.value("type") != "chat") ||
             content.value("id") != token(id) || content.value("from") != label(peer) ||
@@ -325,6 +334,14 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             candidate.read=read;
             candidate.original = original;
             if (archive) recordProgress(peer,original,read ? 3 : 2);
+            if (group) {
+                if (order.size() >= 128) receipts.remove(order.takeFirst());
+                order.append(cache);
+                receipts.insert(cache,QJsonObject{{"hash",hash},{"group",context},{"confirmation",true},
+                                                   {"original",token(original)}});
+                journal.insert(cache+"/group",QJsonObject{{"group",context},{"peer",label(peer)},
+                                                           {"id",token(original)},{"progress",2}});
+            }
             return Result{Error::Ok, {}};
         }
         if (receipt) {

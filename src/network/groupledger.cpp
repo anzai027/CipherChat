@@ -56,8 +56,9 @@ GroupLedger::~GroupLedger() {
     QSqlDatabase::removeDatabase(name);
 }
 
-bool GroupLedger::load(const QUuid &group,GroupState &state) {
-    QSqlQuery query(db);
+bool GroupLedger::load(const QUuid &group,GroupState &state,const QSqlDatabase &source,
+                       const std::function<void(const GroupState &)> &visit) {
+    QSqlQuery query(source);
     query.prepare("SELECT epoch,event FROM group_event WHERE room=? ORDER BY epoch");
     query.addBindValue(token(group));
     if (!query.exec()) return false;
@@ -67,8 +68,29 @@ bool GroupLedger::load(const QUuid &group,GroupState &state) {
         if (!event || event->group != group || event->epoch != query.value(0).toLongLong() ||
             state.apply(*event,[](const GroupMember &) { return true; }) != GroupState::Result::Applied)
             return false;
+        if (visit) visit(state);
     }
     return !query.lastError().isValid();
+}
+
+QString GroupLedger::authorize(const Device::Group &group,const GroupMember &from,const GroupMember &to,
+                               bool historical,bool receipt,const QSqlDatabase &source) {
+    if (!active) return "group_storage";
+    if (!group.valid() || !from.valid() || !to.valid() || from.account==to.account) return "group_forbidden";
+    GroupState state;
+    bool permitted=false;
+    const auto visit=[&](const GroupState &version) {
+        if (version.epoch()<group.epoch) return;
+        const auto people=version.members();
+        if (version.epoch()==group.epoch)
+            permitted=group.head==version.head() && people.value(from.account)==from && people.value(to.account)==to;
+        else if (people.value(to.account)!=to || (receipt && people.value(from.account)!=from))
+            permitted=false;
+    };
+    if (!load(group.room,state,source.isValid() ? source : db,visit)) return "group_storage";
+    if (!state.contains(to.account) || (!historical && !state.contains(from.account))) return "group_forbidden";
+    if (!historical && !receipt && state.epoch()!=group.epoch) return "group_epoch_mismatch";
+    return permitted ? QString{} : QStringLiteral("group_forbidden");
 }
 
 QString GroupLedger::append(const GroupEvent &event,const GroupState::Pin &pin) {
@@ -77,11 +99,12 @@ QString GroupLedger::append(const GroupEvent &event,const GroupState::Pin &pin) 
     if (!query.exec("BEGIN IMMEDIATE")) return "group_storage";
     auto rollback = qScopeGuard([&] { QSqlQuery(db).exec("ROLLBACK"); });
     GroupState state;
-    if (!load(event.group,state)) return "group_storage";
+    if (!load(event.group,state,db)) return "group_storage";
     const auto before = audience(state);
     const auto result = state.apply(event,pin);
     if (result != GroupState::Result::Applied) return reason(result);
     const auto after = audience(state);
+    if (event.action=="invite" && after.size()>std::max<qsizetype>(20,before.size())) return "group_capacity";
     const auto room = token(event.group);
     query.prepare("INSERT INTO group_event(room,epoch,event) VALUES(?,?,?)");
     query.addBindValue(room);

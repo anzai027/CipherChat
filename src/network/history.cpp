@@ -50,6 +50,17 @@ History::History(const QString &path,const QUuid &owner)
         ))sql") || !query.exec("CREATE INDEX IF NOT EXISTS history_peer ON history(peer,seq)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS settings(peer TEXT PRIMARY KEY, pinned INTEGER, muted INTEGER)") ||
         !query.exec("CREATE TABLE IF NOT EXISTS contacts(id INTEGER PRIMARY KEY CHECK(id=1), cipher BLOB NOT NULL)") ||
+        !query.exec(R"sql(CREATE TABLE IF NOT EXISTS room_history(
+            seq INTEGER PRIMARY KEY, room TEXT NOT NULL, message TEXT NOT NULL, sender TEXT NOT NULL,
+            delivery TEXT NOT NULL, time INTEGER NOT NULL, seen INTEGER NOT NULL, cipher BLOB NOT NULL,
+            UNIQUE(room,message,sender)
+        ))sql") ||
+        !query.exec("CREATE INDEX IF NOT EXISTS room_history_page ON room_history(room,seq)") ||
+        !query.exec(R"sql(CREATE TABLE IF NOT EXISTS room_delivery(
+            id TEXT PRIMARY KEY, seq INTEGER NOT NULL, peer TEXT NOT NULL,
+            state INTEGER NOT NULL DEFAULT 0, UNIQUE(seq,peer)
+        ))sql") ||
+        !query.exec("CREATE INDEX IF NOT EXISTS room_delivery_pending ON room_delivery(state,seq)") ||
         !query.exec("SELECT value FROM marker WHERE id=1")) return;
     const auto context=QByteArray("cipherchat/history/1/")+owner.toRfc4122();
     if (query.next()) {
@@ -213,4 +224,132 @@ QJsonArray History::contacts() {
     if (!active || !query.exec("SELECT cipher FROM contacts WHERE id=1") || !query.next()) return {};
     return QJsonDocument::fromJson(decrypt(query.value(0).toByteArray(),
             QByteArray("cipherchat/history/contacts/1/")+owner.toRfc4122())).array();
+}
+
+namespace {
+QString token(const QUuid &id) { return id.toString(QUuid::WithoutBraces); }
+QByteArray roomContext(const QUuid &owner,const QString &room,const QString &message,const QString &sender,
+                       const QString &delivery) {
+    return QJsonDocument(QJsonArray{"cipherchat/history/group/1",token(owner),room,message,sender,delivery})
+        .toJson(QJsonDocument::Compact);
+}
+}
+
+bool History::groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets) {
+    if (!active || !group.valid() || text.isEmpty() || text.toUtf8().size()>8192 ||
+        (!reply.isEmpty() && !uuid(reply)) || targets.isEmpty() || targets.size()>=GroupState::limit) return false;
+    const auto room=token(group.room), message=token(group.message), sender=token(owner);
+    const auto body=QJsonDocument(QJsonObject{{"body",text},{"reply",reply},{"group",group.encode()},{"targets",targets}})
+        .toJson(QJsonDocument::Compact);
+    const auto cipher=encrypt(body,roomContext(owner,room,message,sender,message));
+    if (cipher.isEmpty() || !db.transaction()) return false;
+    QSqlQuery query(db);
+    auto fail=[&] { query.finish(); db.rollback(); return false; };
+    if (!query.exec("SELECT COUNT(*) FROM room_delivery WHERE state IN (0,1)") || !query.next() ||
+        query.value(0).toInt()+targets.size()>128) return fail();
+    query.finish();
+    query.prepare("INSERT INTO room_history(room,message,sender,delivery,time,seen,cipher) VALUES(?,?,?,?,?,1,?)");
+    for (const auto &value : QList<QVariant>{room,message,sender,message,QDateTime::currentMSecsSinceEpoch(),cipher})
+        query.addBindValue(value);
+    if (!query.exec()) return fail();
+    const auto seq=query.lastInsertId();
+    query.prepare("INSERT INTO room_delivery(id,seq,peer) VALUES(?,?,?)");
+    for (const auto &value : targets) {
+        const auto row=value.toArray();
+        const auto id=row.at(0).toString();
+        const auto member=GroupMember::decode(row.at(1).toArray());
+        if (row.size()!=2 || !uuid(id) || !member || member->account==owner) return fail();
+        query.bindValue(0,id); query.bindValue(1,seq); query.bindValue(2,token(member->account));
+        if (!query.exec()) return fail();
+    }
+    query.finish();
+    return db.commit() || fail();
+}
+
+bool History::groupPut(const Device::Group &group,const QString &sender,const QString &id,const QString &text,
+                       const QString &reply) {
+    if (!active || !group.valid() || !uuid(sender) || sender==token(owner) || !uuid(id) ||
+        text.isEmpty() || text.toUtf8().size()>8192 || (!reply.isEmpty() && !uuid(reply))) return false;
+    const auto room=token(group.room), message=token(group.message);
+    const auto body=QJsonDocument(QJsonObject{{"body",text},{"reply",reply},{"group",group.encode()}})
+        .toJson(QJsonDocument::Compact);
+    const auto cipher=encrypt(body,roomContext(owner,room,message,sender,id));
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO room_history(room,message,sender,delivery,time,seen,cipher) VALUES(?,?,?,?,?,0,?) "
+                  "ON CONFLICT(room,message,sender) DO NOTHING");
+    for (const auto &value : QList<QVariant>{room,message,sender,id,QDateTime::currentMSecsSinceEpoch(),cipher})
+        query.addBindValue(value);
+    return !cipher.isEmpty() && query.exec();
+}
+
+bool History::groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state) {
+    if (!active || !group.valid() || !uuid(id) || !uuid(peer) || state<-4 || state>3) return false;
+    QSqlQuery query(db);
+    query.prepare(R"sql(UPDATE room_delivery SET state=CASE WHEN ?>=2 THEN MAX(state,?)
+                  WHEN state>=2 OR state<0 THEN state ELSE ? END WHERE id=? AND peer=? AND seq IN
+                  (SELECT seq FROM room_history WHERE room=? AND message=? AND sender=?))sql");
+    for (const auto &value : QList<QVariant>{state,state,state,id,peer,token(group.room),token(group.message),token(owner)})
+        query.addBindValue(value);
+    return query.exec() && query.numRowsAffected()==1;
+}
+
+QJsonArray History::groupPending() {
+    QJsonArray rows;
+    QSqlQuery query(db);
+    if (!active || !query.exec(R"sql(SELECT d.id,d.peer,d.state,h.room,h.message,h.sender,h.cipher,h.time
+        FROM room_delivery d JOIN room_history h ON h.seq=d.seq WHERE d.state IN (0,1) ORDER BY h.seq,d.id LIMIT 128)sql"))
+        return rows;
+    while (query.next()) {
+        const auto id=query.value(0).toString(), peer=query.value(1).toString(), room=query.value(3).toString(),
+            message=query.value(4).toString(), sender=query.value(5).toString();
+        const auto body=QJsonDocument::fromJson(decrypt(query.value(6).toByteArray(),
+                                                roomContext(owner,room,message,sender,message))).object();
+        for (const auto &value : body.value("targets").toArray()) {
+            const auto row=value.toArray();
+            const auto member=GroupMember::decode(row.at(1).toArray());
+            if (row.at(0)==id && member && token(member->account)==peer)
+                rows.append(QJsonObject{{"id",id},{"target",row.at(1)},{"state",query.value(2).toInt()},
+                    {"group",body.value("group")},{"body",body.value("body")},{"reply",body.value("reply")},
+                    {"time",query.value(7).toLongLong()}});
+        }
+    }
+    return rows;
+}
+
+QVariantMap History::groupPage(const QString &room,qint64 before,const QString &search) {
+    if (!active || !uuid(room) || search.size()>256) return {{"error",true}};
+    QSqlQuery query(db);
+    query.prepare("SELECT seq,message,sender,delivery,time,cipher FROM room_history "
+                  "WHERE room=? AND seq<? ORDER BY seq DESC LIMIT ?");
+    query.addBindValue(room);
+    query.addBindValue(before>0 ? before : std::numeric_limits<qint64>::max());
+    const int limit=search.isEmpty() ? 60 : 128;
+    query.addBindValue(limit);
+    if (!query.exec()) return {{"error",true}};
+    QVariantList rows;
+    int scanned=0;
+    qint64 cursor=0;
+    while (query.next()) {
+        ++scanned;
+        cursor=query.value(0).toLongLong();
+        const auto message=query.value(1).toString(), sender=query.value(2).toString();
+        const auto body=QJsonDocument::fromJson(decrypt(query.value(5).toByteArray(),
+            roomContext(owner,room,message,sender,query.value(3).toString()))).object();
+        const auto text=body.value("body").toString();
+        if (text.isEmpty()) return {{"error",true}};
+        if (!search.isEmpty() && !text.contains(search,Qt::CaseInsensitive)) continue;
+        QVariantList states;
+        if (sender==token(owner)) {
+            QSqlQuery details(db);
+            details.prepare("SELECT id,peer,state FROM room_delivery WHERE seq=? ORDER BY peer");
+            details.addBindValue(cursor);
+            if (!details.exec()) return {{"error",true}};
+            while (details.next()) states.append(QVariantMap{{"id",details.value(0)},{"account",details.value(1)},
+                                                             {"progress",details.value(2)}});
+        }
+        rows.prepend(QVariantMap{{"account",room},{"id",message},{"sender",sender},{"mine",sender==token(owner)},
+             {"body",text},{"reply",body.value("reply").toString()},{"targets",states},
+             {"time",QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong()).toString("MM-dd HH:mm")}});
+    }
+    return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
 }

@@ -21,6 +21,9 @@ public:
     void syncGroup(const QString &room);
     void groupAction(const QString &room,const QString &action,const QString &target={},
                      const QString &name={},const QString &avatar={});
+    QString sendGroup(const QString &room,const QString &text,const QString &reply={});
+    bool retryGroup(const QString &id);
+    QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={});
     void logout();
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
@@ -41,6 +44,7 @@ signals:
     void signedIn(QJsonObject profile);
     void accountEvent(QString type, QJsonObject fields);
     void groupsChanged(QJsonArray rooms);
+    void groupHistoryChanged(QString room);
     void roster(QJsonArray people);
     void notice(QString reason);
     void stopped(QString reason);
@@ -66,6 +70,13 @@ private:
     bool groupRequest(const QString &type,QJsonObject fields);
     void nextGroup();
     bool groupPin(const GroupMember &member);
+    bool flushGroups();
+    void groupIncoming(const Message &message,bool buffer);
+    bool groupTransfer(const QJsonObject &row,bool retry);
+    void groupResume();
+    bool groupWrite(const QString &type,const GroupMember &target,const QString &id,const Device::Group &group,
+                    QJsonObject fields={});
+    void groupTerminal(const QString &id,const QString &code);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
     Device device;
     const QString historyPath;
@@ -81,6 +92,15 @@ private:
     };
     GroupRequest groupQuery;
     QStringList groupQueue;
+    struct Flight {
+        Device::Group group;
+        QString peer,type,original;
+        QDeadlineTimer deadline;
+    };
+    QMap<QString,Flight> flights;
+    QSet<QString> attempted;
+    QList<Message> groupHeld;
+    QDeadlineTimer groupPoll;
     QSslSocket socket;
     QTimer timer;
     QTimer reconnect;

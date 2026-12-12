@@ -43,6 +43,19 @@ const GroupState *GroupBook::state(const QUuid &group) const {
     return active && row != groups.cend() ? &row->state : nullptr;
 }
 
+std::optional<GroupState> GroupBook::at(const QUuid &group,qint64 epoch) const {
+    const auto row=groups.constFind(group);
+    if (!active || row==groups.cend() || epoch<1 || epoch>row->events.size()) return {};
+    if (epoch==row->state.epoch()) return row->state;
+    GroupState version;
+    for (qint64 i=0;i<epoch;++i) {
+        const auto event=GroupEvent::decode(row->events.at(i).toArray());
+        if (!event || version.apply(*event,[](const GroupMember &) { return true; })!=GroupState::Result::Applied)
+            return {};
+    }
+    return version;
+}
+
 QJsonArray GroupBook::rooms() const {
     QJsonArray list;
     if (!active) return list;
