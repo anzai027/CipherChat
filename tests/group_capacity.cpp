@@ -1,0 +1,387 @@
+#include "accounts.h"
+#include "directory.h"
+#include "groupledger.h"
+#include "messenger.h"
+#include "secure.h"
+#include "spool.h"
+#include "timing.h"
+
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QProcess>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <QTest>
+#include <windows.h>
+#include <psapi.h>
+#include <array>
+#include <cstdio>
+#include <QScopeGuard>
+
+namespace {
+constexpr int size=20;
+constexpr int senders=3;
+constexpr int total=100;
+constexpr int burst=7;
+constexpr int deadline=150000;
+
+bool wait(const std::function<bool()> &ready,int timeout=deadline) {
+    return QTest::qWaitFor(ready,timeout);
+}
+
+class Meter final : public MessageRouter {
+public:
+    Meter(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &groups)
+        : router(path,&accounts,&spool,&groups) {}
+
+    void route(ClientSession &session,const Message &message) override {
+        if (message.type=="hello") ++hellos;
+        if (message.type=="proof") ++proofs;
+        if (message.type=="group_send" && message.fields.value("receipt").toBool() &&
+            session.name==fault && waiting.isEmpty()) {
+            waiting=message.fields;
+            return;
+        }
+        if (message.type=="group_send" && message.fields.value("receipt").toBool() &&
+            !waiting.isEmpty() && message.fields.value("id")==waiting.value("id")) {
+            ++receiptRetries;
+            if (message.fields!=waiting) ++changed;
+        }
+        if (message.type=="group_send" && !message.fields.value("receipt").toBool()) {
+            const auto id=message.fields.value("id").toString();
+            const auto hash=QCryptographicHash::hash(QJsonDocument(message.fields).toJson(QJsonDocument::Compact),
+                                                     QCryptographicHash::Sha256);
+            if (frames.contains(id)) {
+                ++retries;
+                if (frames.value(id)!=hash) ++changed;
+            } else frames.insert(id,hash);
+        }
+        router.route(session,message);
+        if (observe) observe();
+    }
+
+    void remove(ClientSession &session) override { router.remove(session); }
+    QHash<QString,QByteArray> frames;
+    int retries=0, changed=0, hellos=0, proofs=0, receiptRetries=0;
+    QString fault;
+    QJsonObject waiting;
+    std::function<void()> observe;
+
+private:
+    SecureRouter router;
+};
+
+struct Client {
+    std::unique_ptr<Messenger> wire;
+    QString name;
+    QString id;
+    QString reason;
+    QJsonObject room;
+    bool online=false;
+};
+
+struct Sample {
+    QString id;
+    QString body;
+    int sender=0;
+};
+
+QVariantList targets(Client &client,const QString &room,const Sample &sample) {
+    const auto rows=client.wire->groupHistory(room,0,sample.body.first(10)).value("rows").toList();
+    for (const auto &value : rows) {
+        const auto row=value.toMap();
+        if (row.value("id")==sample.id) return row.value("targets").toList();
+    }
+    return {};
+}
+
+void output(const QJsonObject &row) {
+    puts(QJsonDocument(row).toJson(QJsonDocument::Compact).constData());
+    fflush(stdout);
+}
+}
+
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    if (!SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)) return 2;
+    const auto awake=qScopeGuard([]{ SetThreadExecutionState(ES_CONTINUOUS); });
+    qputenv("CIPHERCHAT_TIMING","1");
+    QTemporaryDir temp;
+    if (!temp.isValid()) return 2;
+    const auto cert=temp.filePath("cert"), path=temp.filePath("accounts.sqlite");
+    QProcess certs;
+    certs.start(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert});
+    if (!certs.waitForFinished(30000) || certs.exitStatus()!=QProcess::NormalExit || certs.exitCode()!=0) return 2;
+    Accounts accounts(path);
+    Spool spool(path);
+    Directory directory(path);
+    GroupLedger groups(path);
+    Meter meter(path,accounts,spool,groups);
+    ChatServer server(&meter);
+    if (!accounts.ready() || !spool.ready() || !directory.ready() || !groups.ready() ||
+        !server.start(cert+"/server.pem",cert+"/server.key",0).isEmpty()) return 2;
+
+    std::array<Client,size> clients;
+    QJsonObject notices;
+    QElapsedTimer clock;
+    clock.start();
+    const auto fail=[&](const QString &stage) {
+        output({{"failure",stage},{"wire_ids",meter.frames.size()},{"wire_retries",meter.retries},
+                {"tls_hellos",meter.hellos},{"login_proofs",meter.proofs},
+                {"notices",notices},{"elapsed_ms",clock.elapsed()}});
+        return 1;
+    };
+    const auto login=[&](Client &client,bool create) {
+        client.online=false;
+        client.room={};
+        client.reason.clear();
+        client.wire=std::make_unique<Messenger>(temp.filePath(client.name),true);
+        QObject::connect(client.wire.get(),&Messenger::online,[&client]{ client.online=true; });
+        QObject::connect(client.wire.get(),&Messenger::stopped,[&client](const QString &reason){
+            client.online=false;
+            client.reason=reason;
+        });
+        QObject::connect(client.wire.get(),&Messenger::groupsChanged,[&client](const QJsonArray &rows) {
+            client.room=rows.isEmpty() ? QJsonObject{} : rows.first().toObject();
+        });
+        QObject::connect(client.wire.get(),&Messenger::notice,[&](const QString &code){
+            notices.insert(code,notices.value(code).toInt()+1);
+        });
+        QDeadlineTimer rate(205);
+        client.wire->loginAccount("127.0.0.1",server.port(),cert+"/ca.pem",client.name,client.name,
+                                  "synthetic-capacity-test-123",create);
+        if (!wait([&]{return !client.reason.isEmpty() || (client.online && rate.hasExpired());},30000) ||
+            !client.online) return false;
+        client.id=client.wire->address();
+        return !client.id.isEmpty();
+    };
+    for (int i=0;i<size;++i) {
+        clients[i].name="member"+QString::number(i);
+        if (!login(clients[i],true)) return fail(QString("register %1 %2").arg(i).arg(clients[i].reason));
+    }
+    const auto trust=[&](Client &one,Client &two) {
+        one.wire->accountAction("contact",{{"to",two.id},{"action","request"}});
+        if (!wait([&]{return !accounts.relations(QUuid(two.id)).value("requests").toArray().isEmpty();},5000))
+            return false;
+        two.wire->accountAction("contact",{{"to",one.id},{"action","accept"}});
+        if (!wait([&]{return accounts.friends(QUuid(one.id),QUuid(two.id));},5000) ||
+            !wait([&]{return one.wire->accept(two.id) && two.wire->accept(one.id);},5000)) return false;
+        const auto number=one.wire->number(two.id);
+        return !number.isEmpty() && number==two.wire->number(one.id) &&
+            one.wire->verify(two.id,number) && two.wire->verify(one.id,number);
+    };
+    for (int i=0;i<senders;++i)
+        for (int j=i+1;j<size;++j)
+            if (!trust(clients[i],clients[j])) return fail(QString("trust %1 %2").arg(i).arg(j));
+
+    auto &owner=clients.front();
+    owner.wire->groupAction({},"create",{},"Capacity fixture");
+    if (!wait([&]{return owner.room.value("epoch")==1;},10000)) return fail("create");
+    const auto room=owner.room.value("room").toString();
+    for (int i=1;i<size;++i) {
+        QDeadlineTimer rate(260);
+        if (!wait([&]{return rate.hasExpired();})) return fail("event pacing");
+        owner.wire->groupAction(room,"invite",clients[i].id);
+        if (!wait([&]{return clients[i].room.value("invited").toBool() &&
+                             owner.room.value("epoch")==i*2;},10000)) return fail("invite "+QString::number(i));
+        clients[i].wire->groupAction(room,"accept");
+        if (!wait([&]{return owner.room.value("epoch")==i*2+1;},10000)) return fail("join "+QString::number(i));
+    }
+    const auto current=[&](const Client &client){return client.room.value("epoch")==size*2-1;};
+    if (!wait([&]{return std::all_of(clients.cbegin(),clients.cend(),current);},15000))
+        return fail("sync");
+    const auto stock=[&](const QString &stage) {
+        QJsonArray values;
+        for (const auto &client : clients) values.append(directory.available(QUuid(client.id)));
+        output({{"stage",stage},{"prekeys_by_member",values},{"elapsed_ms",clock.elapsed()}});
+        return values;
+    };
+    QJsonArray initial;
+    if (!wait([&]{
+        return std::all_of(clients.cbegin(),clients.cend(),[&](const auto &client) {
+            return directory.available(QUuid(client.id))>=2;
+        });
+    },10000)) return fail("initial stock");
+    initial=stock("ready");
+    meter.fault=clients.back().name;
+    for (int i=senders;i<size;++i) {
+        auto &client=clients[i];
+        client.wire->logout();
+        if (!wait([&]{return !client.online;},10000)) return fail("offline");
+        client.wire.reset();
+    }
+    const auto count=[&]{
+        int pending=0;
+        for (int i=senders;i<size;++i)
+            pending+=int(spool.fetch(QUuid(clients[i].id),QDateTime::currentSecsSinceEpoch()).size());
+        return pending;
+    };
+    const auto writes=timing::calls(timing::Step::Persist), protect=timing::calls(timing::Step::Protect);
+    const auto encrypt=timing::calls(timing::Step::Encrypt), decrypt=timing::calls(timing::Step::Decrypt);
+    const auto start=clock.elapsed();
+    QList<Sample> samples;
+    int peak=0;
+    int offlinePeak=0;
+    const auto connection=QUuid::createUuid().toString();
+    auto db=QSqlDatabase::addDatabase("QSQLITE",connection);
+    const auto close=qScopeGuard([&]{ db.close(); db={}; QSqlDatabase::removeDatabase(connection); });
+    db.setDatabaseName(path);
+    if (!db.open()) return fail("queue monitor");
+    const auto pending=[&] {
+        QSqlQuery query(db);
+        return query.exec("SELECT count(*) FROM envelopes WHERE cipher IS NOT NULL") && query.next() ?
+            query.value(0).toInt() : -1;
+    };
+    bool monitor=true;
+    meter.observe=[&] {
+        QSqlQuery query(db);
+        query.prepare("SELECT count(*) FROM envelopes WHERE sender=? AND cipher IS NOT NULL");
+        query.addBindValue(QUuid(owner.id).toRfc4122());
+        if (!query.exec() || !query.next()) { monitor=false; return; }
+        peak=qMax(peak,query.value(0).toInt());
+        offlinePeak=qMax(offlinePeak,count());
+    };
+    const auto stop=qScopeGuard([&]{meter.observe={};});
+    const auto send=[&](int sender,int index) {
+        const auto body="CAP-"+QString::number(index).rightJustified(4,'0')+"-:"+QString(1014,'x');
+        const auto id=clients[sender].wire->sendGroup(room,body);
+        if (id.isEmpty()) return false;
+        samples.append({id,body,sender});
+        return true;
+    };
+    const auto progress=[&](const Sample &sample,int state,bool offline) {
+        const auto rows=targets(clients[sample.sender],room,sample);
+        if (rows.size()!=size-1) return false;
+        for (const auto &value : rows) {
+            const auto row=value.toMap();
+            bool present=true;
+            if (offline)
+                for (int i=senders;i<size;++i) present &= row.value("account")!=clients[i].id;
+            if (present && row.value("progress").toInt()<state) return false;
+        }
+        return true;
+    };
+    for (int i=0;i<burst;++i) {
+        if (i==burst-1) {
+            const auto recipient=QString::fromLatin1(QUuid(clients.back().id).toRfc4122().toHex());
+            const auto trigger="CREATE TRIGGER reject_capacity_delivery BEFORE INSERT ON envelopes "
+                "WHEN NEW.recipient=X'"+recipient+"' BEGIN SELECT RAISE(ABORT,'synthetic queue failure'); END";
+            if (!QSqlQuery(db).exec(trigger)) return fail("install synthetic fault");
+        }
+        if (!send(0,i)) return fail("offline send "+QString::number(i));
+        if (!wait([&]{return meter.frames.size()==(i+1)*(size-1);}))
+            return fail("offline frames "+QString::number(i));
+        const int expected=(i+1)*(size-senders)-(i==burst-1 ? 1 : 0);
+        if (!wait([&]{return count()==expected && progress(samples.last(),2,true);}))
+            return fail("offline wave "+QString::number(i));
+    }
+    meter.observe={};
+    const auto queued=stock("offline_saturated");
+    if (!monitor || offlinePeak!=burst*(size-senders)-1 || notices.value("spool_storage").toInt()!=1 ||
+        queued.at(size-1).toInt()>=initial.at(size-1).toInt()) return fail("capacity or initial claim");
+    const auto sent=meter.frames.size();
+    if (send(0,burst) || notices.value("group_queue_full").toInt()!=1 ||
+        meter.frames.size()!=sent) return fail("client queue limit");
+    QStringList retry;
+    for (const auto &sample : std::as_const(samples))
+        for (const auto &value : targets(owner,room,sample)) {
+            const auto row=value.toMap();
+            if (row.value("progress").toInt()==0) retry.append(row.value("id").toString());
+        }
+    if (retry.size()!=1 || !QSqlQuery(db).exec("DROP TRIGGER reject_capacity_delivery"))
+        return fail("partial target count or clear synthetic fault");
+    output({{"stage","saturation"},{"offline_pending_peak",offlinePeak},{"sender_queue_peak",peak},
+            {"local_group_queue_full",notices.value("group_queue_full").toInt()},{"retry_targets",retry.size()}});
+
+    for (int i=senders;i<size;++i) {
+        if (!login(clients[i],false)) return fail(QString("reconnect login %1 %2").arg(i).arg(clients[i].reason));
+        if (!wait([&]{return current(clients[i]);},20000))
+            return fail(QString("reconnect group sync %1 %2").arg(i).arg(clients[i].reason));
+    }
+    for (const auto &id : retry)
+        if (!wait([&]{return owner.wire->retryGroup(id);},20000)) return fail("resubmit exact ciphertext");
+    if (!wait([&]{return std::all_of(samples.cbegin(),samples.cend(),[&](const auto &sample){
+        return progress(sample,2,false);
+    });})) return fail("offline replay");
+    if (meter.receiptRetries<1 || meter.changed ||
+        !wait([&]{return count()==0;},30000)) {
+        output({{"stage","offered_after_reconnect"},{"remaining",count()},
+                {"same_receipt_retries",meter.receiptRetries},{"changed_originals",meter.changed}});
+        return fail("offline queue consumption");
+    }
+    if (!wait([&]{return directory.available(QUuid(clients.back().id))>queued.at(size-1).toInt();},10000))
+        return fail("replenishment");
+    stock("reconnected");
+    for (int i=1;i<size;++i) {
+        auto &client=clients[i];
+        client.wire->groupSeen(room);
+        if (!wait([&]{return std::all_of(samples.cbegin(),samples.cend(),[&](const auto &sample){
+            const auto rows=targets(owner,room,sample);
+            return std::any_of(rows.cbegin(),rows.cend(),[&](const auto &value){
+                const auto row=value.toMap();
+                return row.value("account")==client.id && row.value("progress").toInt()==3;
+            });
+        });})) return fail("offline read "+QString::number(i));
+    }
+
+    for (int i=burst;i<total;) {
+        const auto next=qMin(total,i+senders);
+        for (int j=i;j<next;++j) if (!send(j%senders,j)) return fail("online send "+QString::number(j));
+        const auto ready=[&](int state){
+            for (int j=i;j<next;++j) if (!progress(samples.at(j),state,false)) return false;
+            return true;
+        };
+        if (!wait([&]{return ready(2);})) return fail("online wave "+QString::number(i));
+        for (auto &client : clients) client.wire->groupSeen(room);
+        if (!wait([&]{return ready(3);})) return fail("online read "+QString::number(i));
+        i=next;
+        output({{"stage","delivery"},{"logical",i},{"elapsed_ms",clock.elapsed()-start}});
+    }
+    if (!wait([&]{return std::all_of(samples.cbegin(),samples.cend(),[&](const auto &sample){
+        return progress(sample,3,false);
+    });})) return fail("authenticated read receipts");
+
+    for (auto &client : clients) {
+        QSet<QString> seen;
+        qint64 cursor=0;
+        do {
+            const auto page=client.wire->groupHistory(room,cursor);
+            if (page.value("error").toBool()) return fail("history page");
+            for (const auto &value : page.value("rows").toList()) {
+                const auto row=value.toMap();
+                bool parsed=false;
+                const auto index=row.value("body").toString().mid(4,4).toInt(&parsed);
+                if (!parsed || index<0 || index>=samples.size()) return fail("history message index");
+                const auto id=row.value("id").toString();
+                const auto &sample=samples.at(index);
+                if (seen.contains(id) || id!=sample.id || row.value("body")!=sample.body ||
+                    row.value("sender")!=clients[sample.sender].id) return fail("history accounting");
+                seen.insert(id);
+            }
+            cursor=page.value("next").toLongLong();
+        } while (cursor);
+        if (seen.size()!=total) return fail("lost logical history");
+    }
+    if (meter.frames.size()!=total*(size-1) || meter.retries<retry.size() || meter.changed!=0 ||
+        !wait([&]{return pending()==0;},30000)) {
+        output({{"stage","final_accounting"},{"remaining",pending()},
+                {"exact_body_retries",meter.retries},{"changed_originals",meter.changed}});
+        return fail("wire accounting");
+    }
+    PROCESS_MEMORY_COUNTERS mem{};
+    if (!GetProcessMemoryInfo(GetCurrentProcess(),&mem,sizeof(mem))) return fail("process memory");
+    stock("final_inventory");
+    output({{"result","pass"},{"members",size},{"senders",senders},{"logical",total},{"bytes",1024},
+            {"independent_ciphertexts",meter.frames.size()},{"authenticated_deliveries",total*(size-1)},
+            {"authenticated_reads",total*(size-1)},{"queue_peak",peak},{"offline_queue_peak",offlinePeak},
+            {"queue_final",pending()},
+            {"lost",0},{"duplicate_history_rows",0},{"exact_retries",meter.retries},
+            {"exact_receipt_retries",meter.receiptRetries},
+            {"device_persist",qint64(timing::calls(timing::Step::Persist)-writes)},
+            {"dpapi_protect",qint64(timing::calls(timing::Step::Protect)-protect)},
+            {"signal_encrypt",qint64(timing::calls(timing::Step::Encrypt)-encrypt)},
+            {"signal_decrypt",qint64(timing::calls(timing::Step::Decrypt)-decrypt)},
+            {"peak_working_set_bytes",qint64(mem.PeakWorkingSetSize)},{"elapsed_ms",clock.elapsed()-start},
+            {"notices",notices}});
+    return 0;
+}
