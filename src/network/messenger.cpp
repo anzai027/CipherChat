@@ -11,7 +11,7 @@ QByteArray unpack(const QJsonValue &v) {
 }
 
 Messenger::Messenger(const QString &path,bool archive)
-    : device(path), historyPath(archive ? path+".history.sqlite" : QString{}) {
+    : device(path), historyPath(archive ? path+".history.sqlite" : QString{}), groupsPath(path+".groups") {
     if (!historyPath.isEmpty() && QFileInfo::exists(historyPath))
         history=std::make_unique<History>(historyPath,device.address().account);
     connect(&socket,&QSslSocket::encrypted,this,[this] {
@@ -40,6 +40,11 @@ Messenger::Messenger(const QString &path,bool archive)
     connect(&timer,&QTimer::timeout,this,[this] {
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
         if (queueStatus && lookup.hasExpired()) statuses();
+        if (!groupQuery.id.isEmpty() && groupQuery.deadline.hasExpired()) {
+            groupQuery={};
+            groupQueue.clear();
+            emit notice("group_request_timeout");
+        }
         for (const auto &id : pending.keys()) if (pending.value(id).hasExpired()) {
             pending.remove(id); emit result(id,false,reliable ? "delivery_unknown" : "ack_timeout");
         }
@@ -96,9 +101,159 @@ void Messenger::changePassword(QString previous, QString password) {
 void Messenger::accountAction(QString type,QJsonObject fields) {
     if (phase!=4 || !write(type,fields)) emit notice("account_unavailable");
 }
+bool Messenger::groupPin(const GroupMember &member) {
+    if (member.account==groupLocal.account) return member==groupLocal;
+    const auto account=token(member.account);
+    const auto row=people.value(account);
+    const auto peer=endpoint(account);
+    return !conflicts.contains(account) && peer.device==member.device &&
+           row.value("generation")==member.generation && unpack(row.value("key"))==member.key &&
+           device.check(peer,member.key)=="known" && device.verified(peer);
+}
+
+bool Messenger::groupRequest(const QString &type,QJsonObject fields) {
+    if (phase!=4 || !groups || !groups->ready() || !groupQuery.id.isEmpty()) return false;
+    const auto id=token(QUuid::createUuid());
+    fields.insert("id",id);
+    if (!write(type,fields)) return false;
+    groupQuery.id=id;
+    groupQuery.type=type;
+    groupQuery.deadline=QDeadlineTimer(5000);
+    return true;
+}
+
+void Messenger::listGroups() {
+    if (!groupRequest("group_list",{})) emit notice("group_unavailable");
+}
+
+void Messenger::syncGroup(const QString &room) {
+    const QUuid id(room);
+    if (!groups || id.isNull() || token(id)!=room || groupQueue.size()>=128) {
+        emit notice("invalid_group_request");
+        return;
+    }
+    if (room!=groupQuery.room && !groupQueue.contains(room)) groupQueue.append(room);
+    nextGroup();
+}
+
+void Messenger::nextGroup() {
+    if (!groups || groupQueue.isEmpty() || !groupQuery.id.isEmpty()) return;
+    const auto room=groupQueue.takeFirst();
+    const auto state=groups->state(QUuid(room));
+    const auto after=state ? state->epoch() : 0;
+    if (!groupRequest("group_page",{{"room",room},{"after",after}})) {
+        groupQueue.clear();
+        emit notice("group_unavailable");
+        return;
+    }
+    groupQuery.room=room;
+    groupQuery.after=after;
+}
+
+void Messenger::groupAction(const QString &room,const QString &action,const QString &target,
+                            const QString &name,const QString &avatar) {
+    if (phase!=4 || !groups || !groups->ready() || !groupQuery.id.isEmpty()) {
+        emit notice("group_unavailable");
+        return;
+    }
+    const auto state=groups->state(QUuid(room));
+    if (action!="create" && !state) { emit notice("group_unknown"); return; }
+    if (action=="create" && !room.isEmpty()) { emit notice("invalid_group_request"); return; }
+    GroupEvent event{state ? state->group() : QUuid::createUuid(),state ? state->epoch()+1 : 1,
+                     state ? state->head() : QByteArray{},groupLocal,action,{},name,avatar,{}};
+    if (action=="invite" || action=="replace") {
+        const auto row=people.value(target);
+        event.target={QUuid(target),row.value("device").toInt(),row.value("generation").toInteger(),
+                      unpack(row.value("key"))};
+        if (!event.target.valid() || !groupPin(event.target)) {
+            emit notice("group_identity_unverified");
+            return;
+        }
+    } else if (state && !target.isEmpty()) {
+        const QUuid id(target);
+        event.target=action=="cancel" ? state->invites().value(id) : state->members().value(id);
+        if (!event.target.valid()) { emit notice("invalid_group_request"); return; }
+    }
+    const auto proof=device.sign(event.digest());
+    event.signature=proof.data;
+    GroupState preview=state ? *state : GroupState{};
+    if (!proof.ok() || preview.apply(event,[this](const GroupMember &row) { return groupPin(row); })!=
+                      GroupState::Result::Applied) {
+        emit notice("group_forbidden");
+        return;
+    }
+    if (!groupRequest("group_event",{{"event",event.encode()}})) { emit notice("group_unavailable"); return; }
+    groupQuery.room=token(event.group);
+    groupQuery.upto=event.epoch;
+}
+
+void Messenger::groupFrame(const Message &message) {
+    const auto &fields=message.fields;
+    if (!groups || groupQuery.id.isEmpty() || fields.value("id")!=groupQuery.id) return;
+    auto request=std::exchange(groupQuery,{});
+    const auto invalid=[&] {
+        groupQueue.clear();
+        emit notice("invalid_group_response");
+    };
+    if (message.type=="group_list" && request.type=="group_list") {
+        const auto rooms=fields.value("rooms").toArray();
+        if (!fields.value("rooms").isArray() || rooms.size()>128) return invalid();
+        QSet<QString> listed;
+        for (const auto &row : rooms) {
+            const auto room=row.toString();
+            if (QUuid(room).isNull() || token(QUuid(room))!=room || listed.contains(room)) return invalid();
+            listed.insert(room);
+        }
+        for (const auto &row : groups->rooms()) {
+            const auto room=row.toObject();
+            if (room.value("joined")==true || room.value("invited")==true) listed.insert(room.value("room").toString());
+        }
+        if (listed.size()>128) return invalid();
+        groupQueue=listed.values();
+        emit groupsChanged(groups->rooms());
+        nextGroup();
+        return;
+    }
+    if (fields.value("room")!=request.room) return invalid();
+    if (message.type=="group_saved" && request.type=="group_event" && fields.value("epoch")==request.upto) {
+        syncGroup(request.room);
+        return;
+    }
+    if (message.type!="group_page" || request.type!="group_page" || !fields.value("events").isArray())
+        return invalid();
+    const auto events=fields.value("events").toArray();
+    const auto upto=fields.value("upto").toInteger(-1);
+    if (events.size()>32 || upto<request.after || upto<request.upto || upto>GroupState::revisions ||
+        request.after+events.size()>upto || (events.isEmpty() && request.after!=upto)) return invalid();
+    for (const auto &row : events) {
+        const auto event=GroupEvent::decode(row.toArray());
+        if (!event || event->epoch!=request.after+1 || token(event->group)!=request.room) return invalid();
+        request.events.append(row);
+        ++request.after;
+    }
+    if (request.after<upto) {
+        if (!groupRequest("group_page",{{"room",request.room},{"after",request.after}})) return invalid();
+        groupQuery.room=request.room;
+        groupQuery.after=request.after;
+        groupQuery.upto=upto;
+        groupQuery.events=request.events;
+        return;
+    }
+    if (!request.events.isEmpty()) {
+        const auto outcome=groups->receive(QUuid(request.room),request.events,
+                                            [this](const GroupMember &row) { return groupPin(row); });
+        if (outcome==GroupBook::Outcome::Rejected) emit notice("group_identity_or_history_conflict");
+        if (outcome==GroupBook::Outcome::Storage) emit notice("group_storage_unavailable");
+    }
+    emit groupsChanged(groups->rooms());
+    nextGroup();
+}
+
 QJsonObject Messenger::pendingMessages() const {
     auto rows=device.pending();
-    for (const auto &id : rows.keys()) if (device.isRead(id)) rows.remove(id);
+    for (const auto &id : rows.keys()) {
+        if (device.isRead(id) || rows.value(id).toObject().contains("group")) rows.remove(id);
+    }
     return rows;
 }
 bool Messenger::flushHistory() {
@@ -129,7 +284,9 @@ void Messenger::statuses() {
     QJsonArray rows;
     const auto queue=device.pending();
     for (auto it=queue.begin(); it!=queue.end(); ++it) {
-        const auto peer=it.value().toObject().value("to").toString().section('/',0,0);
+        const auto item=it.value().toObject();
+        if (item.contains("group")) continue;
+        const auto peer=item.value("to").toString().section('/',0,0);
         if (people.contains(peer)) rows.append(QJsonObject{{"to",peer},{"id",it.key()}});
     }
     lookup=QDeadlineTimer(rows.isEmpty() ? 500 : 15000);
@@ -210,6 +367,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
     credentials = {};
     receipts.clear(); resumed.clear(); acknowledged.clear();
+    groups.reset(); groupLocal={}; groupQuery={}; groupQueue.clear();
     reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
     closing=false;
     if (again) {
@@ -273,6 +431,12 @@ void Messenger::frame(const Message &message) {
     if (message.type == "error") {
         const auto code = f.value("code").toString();
         if (phase != 4) return stop(code);
+        if (!groupQuery.id.isEmpty() && groupQuery.id==id) {
+            groupQuery={};
+            emit notice(code);
+            nextGroup();
+            return;
+        }
         if (code=="message_expired" || code=="device_replaced") {
             const auto peer=device.pending().value(id).toObject().value("to").toString().section('/',0,0);
             terminal(peer,id,code);
@@ -330,6 +494,18 @@ void Messenger::frame(const Message &message) {
             if (!history && !historyPath.isEmpty())
                 history=std::make_unique<History>(historyPath,device.address().account);
             if (!flushHistory()) return stop("history_storage_unavailable");
+            if (f.value("groups")==true) {
+                const auto local=f.value("profile").toObject();
+                const auto key=device.identity();
+                groupLocal={device.address().account,device.address().device,
+                            local.value("generation").toInteger(),key.data};
+                if (key.ok() && local.value("device")==device.address().device &&
+                    unpack(local.value("key"))==key.data) {
+                    auto book=std::make_unique<GroupBook>(groupsPath,groupLocal);
+                    if (book->ready()) groups=std::move(book);
+                }
+                if (!groups) emit notice("group_storage_unavailable");
+            }
         }
         phase = 4;
         ticket=unpack(f.value("session")); attempts=0;
@@ -347,6 +523,7 @@ void Messenger::frame(const Message &message) {
         return;
     }
     if (phase != 4) return stop("invalid_response");
+    if (message.type.startsWith("group_")) { groupFrame(message); return; }
     if (message.type == "account_result") {
         if (f.contains("session")) ticket=unpack(f.value("session"));
         emit notice(f.value("code").toString()); return;

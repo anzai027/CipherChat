@@ -1,11 +1,13 @@
 #include "groupbook.h"
 #include "groupledger.h"
 #include "accounts.h"
+#include "messenger.h"
 #include "secure.h"
 #include "engine.h"
 #include "device.h"
 
 #include <QTest>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QProcess>
@@ -42,6 +44,7 @@ private slots:
     void fanout();
     void ledger();
     void authorization();
+    void managed();
 };
 
 void GroupProof::roles() {
@@ -376,6 +379,62 @@ void GroupProof::authorization() {
     QCOMPARE(state.apply(invite,alice.client.pin()),Result::Applied);
     id = bob.request("group_page",{{"room",room},{"after",0}});
     QTRY_COMPARE(bob.find("group_page",id).fields.value("events").toArray().size(),2);
+}
+
+void GroupProof::managed() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const auto cert = folder.filePath("cert");
+    QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),
+                               {qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+    const auto path = folder.filePath("accounts.sqlite");
+    Accounts accounts(path);
+    GroupLedger ledger(path);
+    SecureRouter router(path,&accounts,nullptr,&ledger);
+    ChatServer server(&router);
+    QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
+    Messenger alice(folder.filePath("alice")), bob(folder.filePath("bob"));
+    QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online);
+    QSignalSpy ga(&alice,&Messenger::groupsChanged), gb(&bob,&Messenger::groupsChanged);
+    QSignalSpy notes(&alice,&Messenger::notice);
+    alice.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Alice","alice","group-local-test-123",true);
+    bob.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Bob","bob","group-local-test-123",true);
+    QTRY_COMPARE(a.size(),1);
+    QTRY_COMPARE(b.size(),1);
+    alice.accountAction("contact",{{"to",bob.address()},{"action","request"}});
+    QTRY_VERIFY(accounts.relations(QUuid(bob.address())).value("requests").toArray().size()==1);
+    bob.accountAction("contact",{{"to",alice.address()},{"action","accept"}});
+    QTRY_VERIFY(accounts.friends(QUuid(alice.address()),QUuid(bob.address())));
+    const auto current=[](const QSignalSpy &spy) {
+        if (spy.isEmpty()) return QJsonObject{};
+        return spy.last().first().toJsonArray().at(0).toObject();
+    };
+    alice.groupAction({},"create",{},"成员验证");
+    QTRY_VERIFY(current(ga).value("joined")==true);
+    const auto room = current(ga).value("room").toString();
+    alice.groupAction(room,"invite",bob.address());
+    QCOMPARE(notes.last().first().toString(),"group_identity_unverified");
+    QVERIFY(alice.accept(bob.address()));
+    QVERIFY(bob.accept(alice.address()));
+    const auto number=alice.number(bob.address());
+    QVERIFY(!number.isEmpty());
+    QCOMPARE(number,bob.number(alice.address()));
+    QVERIFY(alice.verify(bob.address(),number));
+
+    const QDeadlineTimer throttle(250);
+    QTRY_VERIFY(throttle.hasExpired());
+    alice.groupAction(room,"invite",bob.address());
+    QTRY_COMPARE(current(ga).value("epoch"),2);
+    bob.listGroups();
+    QTRY_VERIFY(gb.size()>=2);
+    QVERIFY(current(gb).isEmpty());
+    QVERIFY(bob.verify(alice.address(),number));
+    bob.syncGroup(room);
+    QTRY_COMPARE(current(gb).value("invited"),true);
+    bob.groupAction(room,"accept");
+    QTRY_COMPARE(current(gb).value("joined"),true);
+    alice.syncGroup(room);
+    QTRY_COMPARE(current(ga).value("members").toArray().size(),2);
 }
 
 QTEST_GUILESS_MAIN(GroupProof)

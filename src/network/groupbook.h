@@ -9,6 +9,7 @@ public:
     explicit GroupBook(const QString &path, const GroupMember &local);
     bool ready() const { return active; }
     const GroupState *state(const QUuid &group) const;
+    QJsonArray rooms() const;
     Outcome receive(const QUuid &group, const QJsonArray &events, const GroupState::Pin &pin);
 private:
     struct Journal { GroupState state; QJsonArray events; };

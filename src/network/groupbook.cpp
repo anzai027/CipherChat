@@ -3,6 +3,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+namespace {
+QString token(const QUuid &id) { return id.toString(QUuid::WithoutBraces); }
+}
+
 GroupBook::GroupBook(const QString &path, const GroupMember &local) : local(local), vault(path) {
     if (!local.valid()) return;
     QByteArray bytes;
@@ -37,6 +41,28 @@ GroupBook::GroupBook(const QString &path, const GroupMember &local) : local(loca
 const GroupState *GroupBook::state(const QUuid &group) const {
     const auto row = groups.constFind(group);
     return active && row != groups.cend() ? &row->state : nullptr;
+}
+
+QJsonArray GroupBook::rooms() const {
+    QJsonArray list;
+    if (!active) return list;
+    for (auto row = groups.cbegin(); row != groups.cend(); ++row) {
+        const auto &state = row->state;
+        const auto members = state.members();
+        const bool joined = members.value(local.account) == local;
+        const bool invited = state.invites().value(local.account) == local;
+        QJsonArray people;
+        for (auto member = members.cbegin(); member != members.cend(); ++member) {
+            const auto role = state.role(member.key());
+            const QString name = role == GroupState::Role::Owner ? "owner" :
+                                 role == GroupState::Role::Admin ? "admin" : "member";
+            people.append(QJsonObject{{"account",token(member.key())},{"role",name}});
+        }
+        list.append(QJsonObject{{"room",token(row.key())},{"epoch",state.epoch()},
+            {"name",state.name()},{"avatar",state.avatar()},{"members",people},
+            {"joined",joined},{"invited",invited},{"dissolved",state.closed()}});
+    }
+    return list;
 }
 
 GroupBook::Outcome GroupBook::receive(const QUuid &group, const QJsonArray &events,

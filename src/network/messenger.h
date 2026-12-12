@@ -1,6 +1,7 @@
 #pragma once
 #include "device.h"
 #include "history.h"
+#include "groupbook.h"
 #include "network.h"
 #include <memory>
 
@@ -16,6 +17,10 @@ public:
     void recoverAccount(QString host,quint16 port,QString ca,QString user,QString password,QString code);
     void changePassword(QString previous, QString password);
     void accountAction(QString type, QJsonObject fields);
+    void listGroups();
+    void syncGroup(const QString &room);
+    void groupAction(const QString &room,const QString &action,const QString &target={},
+                     const QString &name={},const QString &avatar={});
     void logout();
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
@@ -35,6 +40,7 @@ signals:
     void online();
     void signedIn(QJsonObject profile);
     void accountEvent(QString type, QJsonObject fields);
+    void groupsChanged(QJsonArray rooms);
     void roster(QJsonArray people);
     void notice(QString reason);
     void stopped(QString reason);
@@ -56,10 +62,25 @@ private:
     void confirmed(const QString &id,const QString &state);
     bool terminal(const QString &account,const QString &id,const QString &reason);
     void transmit(const QString &account, const QString &id, const QString &body,const QString &reply);
+    void groupFrame(const Message &message);
+    bool groupRequest(const QString &type,QJsonObject fields);
+    void nextGroup();
+    bool groupPin(const GroupMember &member);
     CryptoEngine::Endpoint endpoint(const QString &account) const;
     Device device;
     const QString historyPath;
+    const QString groupsPath;
     std::unique_ptr<History> history;
+    std::unique_ptr<GroupBook> groups;
+    GroupMember groupLocal;
+    struct GroupRequest {
+        QString id,type,room;
+        qint64 after=0,upto=0;
+        QDeadlineTimer deadline;
+        QJsonArray events;
+    };
+    GroupRequest groupQuery;
+    QStringList groupQueue;
     QSslSocket socket;
     QTimer timer;
     QTimer reconnect;
