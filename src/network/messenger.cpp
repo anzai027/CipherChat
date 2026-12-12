@@ -39,6 +39,10 @@ Messenger::Messenger(const QString &path,bool archive)
     });
     connect(&timer,&QTimer::timeout,this,[this] {
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
+        if (!blobId.isEmpty() && blobDeadline.hasExpired()) {
+            const auto id=std::exchange(blobId,{});
+            emit blobResult("error",{{"id",id},{"code","blob_timeout"}});
+        }
         if (queueStatus && lookup.hasExpired()) statuses();
         if (groups && groupPoll.hasExpired()) {
             groupResume();
@@ -109,6 +113,17 @@ void Messenger::changePassword(QString previous, QString password) {
 }
 void Messenger::accountAction(QString type,QJsonObject fields) {
     if (phase!=4 || !write(type,fields)) emit notice("account_unavailable");
+}
+bool Messenger::blobRequest(QString type,QJsonObject fields) {
+    const auto id=fields.value("id").toString();
+    const auto request=token(QUuid::createUuid());
+    fields.insert("req",request);
+    if (!blobsReady || !accountSession || phase!=4 || !blobId.isEmpty() || QUuid(id).isNull() ||
+        !type.startsWith("blob_") || !write(type,fields)) return false;
+    blobId=id;
+    blobRequestId=request;
+    blobDeadline=QDeadlineTimer(15000);
+    return true;
 }
 bool Messenger::groupPin(const GroupMember &member) {
     if (member.account==groupLocal.account) return member==groupLocal;
@@ -737,6 +752,9 @@ void Messenger::stop(const QString &reason,bool transient) {
     if (!phase) return;
     const bool again=transient && !closing && !ticket.isEmpty() && attempts<6;
     phase = 0;
+    blobsReady=false;
+    const auto blob=std::exchange(blobId,{});
+    if (!blob.isEmpty()) emit blobResult("error",{{"id",blob},{"code","blob_disconnected"}});
     timer.stop();
     socket.abort();
     for (const auto &id : pending.keys()) emit result(id,false,reliable ? "delivery_unknown" : reason);
@@ -816,6 +834,12 @@ void Messenger::stock() {
 void Messenger::frame(const Message &message) {
     const auto &f = message.fields;
     const auto id = f.value("id").toString(), from = f.value("from").toString();
+    if (phase==4 && !blobId.isEmpty() && id==blobId && f.value("req")==blobRequestId &&
+        (message.type=="error" || message.type=="blob_ack" || message.type=="blob_info" || message.type=="blob_data")) {
+        blobId.clear();
+        emit blobResult(message.type,f);
+        return;
+    }
     if (message.type == "error") {
         const auto code = f.value("code").toString();
         if (phase != 4) return stop(code);
@@ -879,6 +903,7 @@ void Messenger::frame(const Message &message) {
         if (available < 0) return stop("invalid_inventory");
         credentials={};
         accountSession=f.value("profile").isObject();
+        blobsReady=accountSession && f.value("attachments")==true;
         if (recoveryStock && (available<2 || !accountSession)) return stop("prekey_not_ready");
         recoveryStock=false;
         if (accountSession) {

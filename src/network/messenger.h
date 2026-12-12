@@ -17,6 +17,7 @@ public:
     void recoverAccount(QString host,quint16 port,QString ca,QString user,QString password,QString code);
     void changePassword(QString previous, QString password);
     void accountAction(QString type, QJsonObject fields);
+    bool blobRequest(QString type,QJsonObject fields);
     void listGroups();
     void syncGroup(const QString &room);
     void groupAction(const QString &room,const QString &action,const QString &target={},
@@ -48,6 +49,7 @@ signals:
     void online();
     void signedIn(QJsonObject profile);
     void accountEvent(QString type, QJsonObject fields);
+    void blobResult(QString type,QJsonObject fields);
     void groupsChanged(QJsonArray rooms);
     void groupHistoryChanged(QString room);
     void groupSummaryChanged(QVariantMap summary);
@@ -143,5 +145,8 @@ private:
     bool queueStatus = false;
     bool recoveryStock = false;
     bool groupListed = false;
+    QString blobId,blobRequestId;
+    QDeadlineTimer blobDeadline;
+    bool blobsReady = false;
     int phase = 0;
 };

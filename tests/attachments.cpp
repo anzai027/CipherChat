@@ -1,6 +1,7 @@
 #include "attachment.h"
 
 #include <QFile>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QtEndian>
@@ -75,13 +76,19 @@ void AttachmentsTest::roundtrip() {
     QVERIFY(source.open(QIODevice::ReadOnly));
     Key key;
     const auto description=describe(size);
+    QElapsedTimer clock;
+    clock.start();
     QCOMPARE(Codec::seal(source,cipher.fileName(),description,key),Error::Ok);
+    const auto seal=clock.nsecsElapsed();
     QCOMPARE(cipher.size(),Codec::sealedSize(size));
     QVERIFY(cipher.open(QIODevice::ReadOnly));
     Key other;
     QVERIFY(other.import(key.view()));
+    clock.restart();
     QCOMPARE(Codec::open(cipher,output,description,other),Error::Ok);
+    const auto open=clock.nsecsElapsed();
     QVERIFY(same(source.fileName(),output));
+    qInfo()<<"attachment-format bytes"<<size<<"cipher"<<cipher.size()<<"seal-ns"<<seal<<"open-ns"<<open;
 }
 
 void AttachmentsTest::reject_data() {

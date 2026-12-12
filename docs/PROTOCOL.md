@@ -87,3 +87,9 @@ Signal 保护的内层消息类型包括正文、解密回执和已读回执。�
 | `group_event {id,event}` | `group_saved {id,room,epoch}` | 核对会话身份与签名者一致，邀请另查好友关系。事件与访问权限在同一 SQLite 事务提交 |
 
 失败使用既有 `error {id,code}`。这些帧用于群成员管理。群消息投递帧仍待实现。[路由代码](../src/network/secure.cpp)
+
+## v0.6.1 附件密文传输
+
+支持附件的服务器在正式账号欢迎帧中声明 `attachments`。请求携带密文对象 `id`。客户端可传 `req` 对单次请求进行关联，服务器将该值随回复返回。上传发送 `blob_begin`，字段为密文字节数 `bytes`、账号数组 `peers`、群上下文数组 `group`，私聊的群上下文为空。逐块发送 `blob_chunk`，附带明确信任的整数 `offset` 和 Base64 `data`。每块最多 24 KiB 原始密文。服务器按顺序接受分块，响应 `blob_ack`。完整上传后发送 `blob_finish`，未提交上传可以用 `blob_cancel` 撤销。
+
+下载使用 `blob_stat` 获取 `blob_info` 与密文字节数，再按偏移发送 `blob_read` 并核对返回的 `blob_data`。只有经过授权的设备可以查询或读取已提交对象。成功传输状态只表示密文已提交或下载，附件完整认证由接收客户端执行。

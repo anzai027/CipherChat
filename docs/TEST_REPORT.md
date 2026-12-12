@@ -722,3 +722,5 @@ ctest --test-dir <Release 构建目录> -j 1 --output-on-failure --no-tests=erro
 ## v0.6.1 附件格式专项
 
 在 Windows x64 Release 调用 `cmake --build build/v060-dev --target attachments_test` 后，`ctest --test-dir build/v060-dev -R "^cipherchat[.]attachments_format$" --output-on-failure --no-tests=error` 通过 1/1。Qt Test 的 44 个通过条目包含 42 个数据及业务场景和两项测试框架生命周期。0 至 100 MiB 的合成文件逐字节一致。测试包含密文篡改、长度与顺序错误、错误密钥、错误附件描述、缺失最终标记、取消及 I/O 失败。历史回归与附件传输验收由后续阶段执行。
+
+Windows x64 Release 的附件格式与仓库专项复跑通过 2/2，6.00 秒。仓库专项包括三个 TLS 客户端的权限检查、重开与 SQLite 故障注入、两个正式账号的私聊传输。发送端上传 70,070 字节密文，通过实际 Signal 会话交付测试附件描述，接收端下载后逐字节还原 70,000 字节。记录开发构建期间一次 LNK1104，当时前一轮 CTest 正在使用 groups_test.exe。待测试退出后串行重建通过。此前定向回归 6/6，包括设备恢复、账号认证、群状态及进程崩溃专项，96.74 秒。
