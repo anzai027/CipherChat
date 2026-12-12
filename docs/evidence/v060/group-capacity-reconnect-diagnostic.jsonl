@@ -1,0 +1,4 @@
+{"elapsed_ms":86103,"prekeys_by_member":[2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2],"stage":"ready"}
+{"elapsed_ms":129274,"prekeys_by_member":[2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"stage":"offline_saturated"}
+{"local_group_queue_full":1,"offline_pending_peak":118,"retry_targets":1,"sender_queue_peak":120,"stage":"saturation"}
+{"elapsed_ms":134508,"failure":"reconnect login 3 connection_timeout","notices":{"contact_updated":108,"group_queue_full":1,"spool_storage":1},"wire_ids":133,"wire_retries":0}

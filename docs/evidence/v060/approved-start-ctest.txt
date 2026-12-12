@@ -1,0 +1,22 @@
+commit 503819372742276e7c308de3e0bac59c0d60fb09
+Windows x64 Release: complete build 146/146
+ 1/18 Test  #1: cipherchat.startup ...............   Passed    0.22 sec
+ 2/18 Test  #2: cipherchat.storage ...............   Passed    0.51 sec
+ 3/18 Test  #3: cipherchat.crypto ................   Passed    0.14 sec
+ 4/18 Test  #4: cipherchat.ffi ...................   Passed   10.96 sec
+ 5/18 Test  #5: cipherchat.network ...............   Passed   18.24 sec
+ 6/18 Test  #6: cipherchat.desktop ...............   Passed    5.88 sec
+ 7/18 Test  #7: cipherchat.accounts ..............   Passed    1.20 sec
+ 8/18 Test  #8: cipherchat.directory .............   Passed    0.20 sec
+ 9/18 Test  #9: cipherchat.history ...............   Passed    1.74 sec
+10/18 Test #10: cipherchat.offline ...............   Passed   23.57 sec
+11/18 Test #11: cipherchat.device_recovery .......   Passed   26.42 sec
+12/18 Test #12: cipherchat.profile_workload ......   Passed   19.93 sec
+13/18 Test #13: cipherchat.expiry ................   Passed   20.33 sec
+14/18 Test #14: cipherchat.auth ..................   Passed   28.20 sec
+15/18 Test #15: cipherchat.sealed ................   Passed    5.44 sec
+16/18 Test #16: cipherchat.panel .................   Passed   13.74 sec
+17/18 Test #17: cipherchat.groups_state ..........   Passed   19.38 sec
+18/18 Test #18: cipherchat.groups_crash ..........   Passed   13.70 sec
+100% tests passed, 0 tests failed out of 18
+Total Test time (real) = 210.13 sec

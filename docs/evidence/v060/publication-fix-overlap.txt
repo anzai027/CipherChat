@@ -1,0 +1,10 @@
+Test project C:/Users/anzai/Documents/ChatGPT/CPPFNLPROJ_SECUREMESSAGING/build/v060-dev
+    Start 16: cipherchat.panel
+1/3 Test #16: cipherchat.panel .................   Passed   19.39 sec
+    Start 18: cipherchat.groups_state
+2/3 Test #18: cipherchat.groups_state ..........***Timeout  29.98 sec
+    Start 19: cipherchat.groups_crash
+3/3 Test #19: cipherchat.groups_crash ..........   Passed   15.88 sec
+67% tests passed, 1 tests failed out of 3
+Total Test time (real) =  65.52 sec
+	 18 - cipherchat.groups_state (Timeout)
