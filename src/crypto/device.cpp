@@ -136,6 +136,34 @@ void Device::record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine
                    QJsonObject{{"peer",account},{"id",message},{"mine",mine},{"body",QString::fromUtf8(body)},{"reply",reply}});
 }
 
+bool Device::Group::valid() const {
+    return !room.isNull() && !message.isNull() && epoch > 0 && epoch <= 4096 && head.size() == 32;
+}
+QJsonArray Device::Group::encode() const {
+    return {"cipherchat/group/message/1", token(room), token(message), epoch,
+            QString::fromLatin1(head.toHex())};
+}
+QJsonObject Device::archived() const {
+    QJsonObject rows;
+    if (active) for (auto row = journal.constBegin(); row != journal.constEnd(); ++row) {
+        if (!row.value().toObject().contains("group")) rows.insert(row.key(), row.value());
+    }
+    return rows;
+}
+QJsonObject Device::groupArchive() const {
+    QJsonObject rows;
+    if (active) for (auto row = journal.constBegin(); row != journal.constEnd(); ++row) {
+        if (row.value().toObject().contains("group")) rows.insert(row.key(), row.value());
+    }
+    return rows;
+}
+void Device::recordGroup(const CryptoEngine::Endpoint &peer,const QUuid &id,const Group &group,
+                         const QByteArray &body,const QString &reply) {
+    journal.insert(label(peer)+"/"+token(id)+"/group",
+        QJsonObject{{"group",group.encode()},{"peer",label(peer)},{"id",token(id)},
+                    {"body",QString::fromUtf8(body)},{"reply",reply}});
+}
+
 void Device::forget(const QString &entry) {
     const timing::Scope measure(timing::Step::RetireJournal);
     journal.remove(entry);
@@ -180,6 +208,7 @@ bool Device::retireRead(const QString &id) {
 
 bool Device::discard(const QString &id,int progress,bool archive) {
     const auto row=queue.value(id).toObject();
+    if (row.contains("group")) return false;
     const auto target=row.value("to").toString();
     const auto peer=CryptoEngine::Endpoint{QUuid(target.section('/',0,0)),quint8(target.section('/',1,1).toInt())};
     if (peer.account.isNull() || (archive && journal.size()>=8)) return false;
@@ -198,6 +227,16 @@ bool Device::discard(const QString &id,int progress,bool archive) {
 
 Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
                             bool archive,const QString &reply) {
+    return seal(peer,id,body,archive,reply,nullptr);
+}
+
+Device::Result Device::sealGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
+                                 const QByteArray &body, const QString &reply) {
+    return group.valid() ? seal(peer,id,body,false,reply,&group) : failed();
+}
+
+Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
+                            bool archive,const QString &reply,const Group *group) {
     if (id.isNull() || queue.contains(token(id)) || queue.size() >= 128 ||
         body.isEmpty() || body.size() > 8192 || (archive && journal.size()>=8) ||
         (!reply.isEmpty() && (QUuid(reply).isNull() || token(QUuid(reply))!=reply))) return failed();
@@ -206,11 +245,14 @@ Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id,
         if (!result.ok()) return result;
         QJsonObject content{{"v",1},{"type","chat"},{"id",token(id)},{"from",label(local)},
                             {"to",label(peer)},{"body",QString::fromLatin1(body.toBase64())}};
+        if (group) content.insert("group",group->encode());
         if (!reply.isEmpty()) content.insert("reply",reply);
         result = engine.encrypt(QJsonDocument(content).toJson(QJsonDocument::Compact));
         if (result.ok()) {
-            queue.insert(token(id), QJsonObject{{"to",label(peer)},{"cipher",QString::fromLatin1(result.data.toBase64())},
-                                                {"created",QDateTime::currentSecsSinceEpoch()}});
+            QJsonObject row{{"to",label(peer)},{"cipher",QString::fromLatin1(result.data.toBase64())},
+                            {"created",QDateTime::currentSecsSinceEpoch()}};
+            if (group) row.insert("group",group->encode());
+            queue.insert(token(id), row);
             if (archive) record(peer,id,true,body,reply);
         }
         return result;
@@ -219,13 +261,26 @@ Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id,
 
 Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
                             Receipt *receipt,bool archive) {
+    return open(peer,id,cipher,receipt,archive,nullptr);
+}
+
+Device::Result Device::openGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
+                                 const QByteArray &cipher, Receipt &receipt) {
+    receipt = {};
+    return group.valid() ? open(peer,id,cipher,&receipt,false,&group) : failed();
+}
+
+Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
+                            Receipt *receipt,bool archive,const Group *group) {
     if (receipt) *receipt = {};
-    if (id.isNull() || cipher.isEmpty() || cipher.size() > 49152 || (archive && journal.size()>=8)) return failed();
+    if (id.isNull() || cipher.isEmpty() || cipher.size() > 49152 ||
+        ((archive || group) && journal.size()>=8)) return failed();
+    const QJsonValue context = group ? QJsonValue(group->encode()) : QJsonValue(QJsonValue::Undefined);
     const auto cache = label(peer) + "/" + token(id);
     const auto hash = QString::fromLatin1(QCryptographicHash::hash(cipher,QCryptographicHash::Sha256).toHex());
     if (active && receipt && receipts.contains(cache)) {
         const auto row = receipts.value(cache).toObject();
-        if (row.value("hash") != hash) return failed();
+        if (row.value("hash") != hash || row.value("group") != context) return failed();
         receipt->id = QUuid(row.value("id").toString());
         receipt->cipher = QByteArray::fromBase64(row.value("cipher").toString().toLatin1());
         return failed(Error::Duplicate);
@@ -246,7 +301,8 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         const bool confirmation=delivery || read;
         const bool quoted=content.contains("reply");
         const auto reply=content.value("reply").toString();
-        if (content.size() != (quoted ? 7 : 6) ||
+        if (content.size() != 6 + int(quoted) + int(group != nullptr) || content.value("group") != context ||
+            (group && read) ||
             (quoted && (confirmation || QUuid(reply).isNull() || token(QUuid(reply))!=reply)) ||
             content.value("v") != 1 || (!confirmation && content.value("type") != "chat") ||
             content.value("id") != token(id) || content.value("from") != label(peer) ||
@@ -257,9 +313,10 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         if (confirmation) {
             const timing::Scope measure(timing::Step::Receipt);
             const auto original = QUuid::fromRfc4122(body.decoded);
+            const auto row = queue.value(token(original)).toObject();
             if (!receipt || original.isNull() ||
-                (delivery && queue.value(token(original)).toObject().value("to") != label(peer) &&
-                 invalidated.value(token(original)) != label(peer))) {
+                (delivery && (row.value("group") != context ||
+                 (row.value("to") != label(peer) && (group || invalidated.value(token(original)) != label(peer)))))) {
                 if (!engine.restore(before.data).ok()) active = false;
                 return failed();
             }
@@ -274,9 +331,10 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             const timing::Scope measure(timing::Step::Receipt);
             candidate.reply=reply;
             candidate.id = QUuid::createUuid();
-            const QJsonObject envelope{{"v",1},{"type","receipt"},{"id",token(candidate.id)},
-                                       {"from",label(local)},{"to",label(peer)},
-                                       {"body",QString::fromLatin1(id.toRfc4122().toBase64())}};
+            QJsonObject envelope{{"v",1},{"type","receipt"},{"id",token(candidate.id)},
+                                 {"from",label(local)},{"to",label(peer)},
+                                 {"body",QString::fromLatin1(id.toRfc4122().toBase64())}};
+            if (group) envelope.insert("group",context);
             auto sealed = engine.encrypt(QJsonDocument(envelope).toJson(QJsonDocument::Compact));
             if (!sealed.ok()) {
                 if (!engine.restore(before.data).ok()) active = false;
@@ -285,10 +343,13 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
             candidate.cipher = sealed.data;
             if (order.size() >= 128) receipts.remove(order.takeFirst());
             order.append(cache);
-            receipts.insert(cache,QJsonObject{{"hash",hash},{"id",token(candidate.id)},
-                            {"cipher",QString::fromLatin1(candidate.cipher.toBase64())}});
+            QJsonObject row{{"hash",hash},{"id",token(candidate.id)},
+                            {"cipher",QString::fromLatin1(candidate.cipher.toBase64())}};
+            if (group) row.insert("group",context);
+            receipts.insert(cache,row);
         }
         if (archive) record(peer,id,false,body.decoded,reply);
+        if (group) recordGroup(peer,id,*group,body.decoded,reply);
         return Result{Error::Ok, body.decoded};
     });
     if (opened.ok() && receipt) *receipt = candidate;
@@ -296,8 +357,16 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
 }
 
 QByteArray Device::retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const {
+    return retry(peer,id,nullptr);
+}
+QByteArray Device::retryGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group) const {
+    return group.valid() ? retry(peer,id,&group) : QByteArray{};
+}
+QByteArray Device::retry(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group *group) const {
     const auto item = queue.value(token(id)).toObject();
     if (!active || item.value("to") != label(peer)) return {};
+    const QJsonValue context = group ? QJsonValue(group->encode()) : QJsonValue(QJsonValue::Undefined);
+    if (item.value("group") != context) return {};
     return QByteArray::fromBase64(item.value("cipher").toString().toLatin1());
 }
 

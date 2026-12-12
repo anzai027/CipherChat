@@ -29,7 +29,20 @@ public:
     struct Receipt { QUuid id; QByteArray cipher; bool delivered = false, read = false; QUuid original; QString reply; };
     Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
                 Receipt *receipt = nullptr, bool archive = false);
-    QJsonObject archived() const { return active ? journal : QJsonObject{}; }
+    struct Group {
+        QUuid room, message;
+        qint64 epoch = 0;
+        QByteArray head;
+        bool valid() const;
+        QJsonArray encode() const;
+    };
+    Result sealGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
+                     const QByteArray &body, const QString &reply = {});
+    Result openGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group,
+                     const QByteArray &cipher, Receipt &receipt);
+    QByteArray retryGroup(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group &group) const;
+    QJsonObject archived() const;
+    QJsonObject groupArchive() const;
     void forget(const QString &entry);
     bool checkpoint();
     QUuid markRead(const CryptoEngine::Endpoint &peer,const QUuid &original);
@@ -38,6 +51,13 @@ public:
     bool discard(const QString &id,int progress,bool archive);
     QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id) const;
 private:
+    Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,
+                bool archive, const QString &reply, const Group *group);
+    Result open(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &cipher,
+                Receipt *receipt, bool archive, const Group *group);
+    QByteArray retry(const CryptoEngine::Endpoint &peer, const QUuid &id, const Group *group) const;
+    void recordGroup(const CryptoEngine::Endpoint &peer,const QUuid &id,const Group &group,
+                     const QByteArray &body,const QString &reply);
     Result change(const std::function<Result()> &operation);
     bool persist();
     Result select(const CryptoEngine::Endpoint &peer);
