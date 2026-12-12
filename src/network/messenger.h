@@ -110,6 +110,7 @@ private:
         Device::Group group;
         QString peer,type,original;
         QDeadlineTimer deadline;
+        QByteArray cipher;
     };
     QMap<QString,Flight> flights;
     QSet<QString> attempted;

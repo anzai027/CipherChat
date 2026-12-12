@@ -41,7 +41,6 @@ Messenger::Messenger(const QString &path,bool archive)
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
         if (queueStatus && lookup.hasExpired()) statuses();
         if (groups && groupPoll.hasExpired()) {
-            for (const auto &id : flights.keys()) if (flights.value(id).deadline.hasExpired()) flights.remove(id);
             groupResume();
         }
         if (groupIntent && groupQuery.id.isEmpty() && inviteDelay.hasExpired()) {
@@ -502,6 +501,27 @@ bool Messenger::retryGroup(const QString &id) {
 void Messenger::groupResume() {
     groupPoll=QDeadlineTimer(3000);
     if (!groups || !history || !flushGroups()) return;
+    for (const auto &id : flights.keys()) {
+        auto flight=flights.find(id);
+        if (!flight->deadline.hasExpired()) continue;
+        if (flight->type!="receipt") {
+            flights.erase(flight);
+            continue;
+        }
+        const auto room=token(flight->group.room);
+        const auto state=groups->state(flight->group.room);
+        const auto previous=groups->at(flight->group.room,flight->group.epoch,groupLocal.account);
+        const auto peer=previous ? previous->members().value(QUuid(flight->peer)) : GroupMember{};
+        if (state && (!peer.valid() || state->members().value(peer.account)!=peer ||
+                      state->members().value(groupLocal.account)!=groupLocal ||
+                      !groups->at(flight->group.room,flight->group.epoch,peer.account))) {
+            flights.erase(flight);
+            continue;
+        }
+        if (state && !groupBlocked.contains(room) && groupPin(peer))
+            groupWrite("group_send",peer,id,flight->group,{{"cipher",pack(flight->cipher)},{"receipt",true}});
+        flight->deadline=QDeadlineTimer(5000);
+    }
     groupReads();
     for (const auto &value : history->groupPending()) groupTransfer(value.toObject(),false);
 }
@@ -533,6 +553,10 @@ void Messenger::groupReads() {
 }
 
 void Messenger::groupTerminal(const QString &id,const QString &code) {
+    if (flights.value(id).type=="receipt" && (code=="spool_storage" || code=="queue_full")) {
+        flights[id].deadline=QDeadlineTimer(5000);
+        return emit notice(code);
+    }
     const auto flight=flights.take(id);
     const int state=code=="message_expired" ? -1 : code=="device_replaced" ? -2 :
                     code=="group_revoked" ? -3 : code=="group_epoch_mismatch" ? -4 : 0;
@@ -586,6 +610,9 @@ void Messenger::groupIncoming(const Message &message,bool buffer) {
         state->members().value(groupLocal.account)!=groupLocal || !member.valid() || !groupPin(member) ||
         !groups->at(group->room,group->epoch,sender))
         return emit notice("group_identity_or_history_conflict");
+    if (!fields.value("receipt").toBool() &&
+        std::count_if(flights.cbegin(),flights.cend(),[](const auto &item){return item.type=="receipt";})>=32)
+        return stop("group_receipt_capacity",true);
     if (!flushGroups()) return emit notice("group_history_unavailable");
     Device::Receipt receipt;
     const auto result=device.openGroup(endpoint(from),serial,*group,cipher,receipt,fields.value("receipt").toBool(),
@@ -597,9 +624,9 @@ void Messenger::groupIncoming(const Message &message,bool buffer) {
     }
     if (receipt.cipher.isEmpty()) return emit notice("group_decrypt_failed");
     const auto answer=token(receipt.id);
-    if (groupWrite("group_send",member,answer,*group,{{"cipher",pack(receipt.cipher)},{"receipt",true}}))
-        flights.insert(answer,{*group,from,"receipt",id,QDeadlineTimer(5000)});
-    else emit notice("receipt_pending");
+    const auto sent=groupWrite("group_send",member,answer,*group,{{"cipher",pack(receipt.cipher)},{"receipt",true}});
+    flights.insert(answer,{*group,from,"receipt",id,QDeadlineTimer(5000),receipt.cipher});
+    if (!sent) emit notice("receipt_pending");
     const auto key=from+"/"+id;
     if (result.ok() && cipher.front()==3 && replenished.size()<512 && !replenished.contains(key)) {
         replenished.insert(key);
