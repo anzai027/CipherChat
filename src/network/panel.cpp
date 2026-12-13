@@ -1,4 +1,20 @@
 #include "panel.h"
+#include "attachment.h"
+
+namespace {
+void fileRow(QVariantMap &row) {
+    const auto body=row.value("body").toString();
+    if (!Attachment::encoded(body)) return;
+    Attachment::Description file;
+    const auto valid=Attachment::inspect(body,file);
+    row["body"]=valid ? file.name : QStringLiteral("附件描述无法识别");
+    row["file"]=valid;
+    row["bytes"]=file.size;
+    row["media"]=file.media;
+    row["fileEnvelope"]=true;
+    row["resend"]=false;
+}
+}
 
 Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountMode(accounts) {
     worker->moveToThread(&thread);
@@ -9,7 +25,10 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         wire->setParent(worker);
         connect(wire,&Messenger::online,worker,[this]{
             const auto ready=wire->groupsReady();
-            QMetaObject::invokeMethod(this,[this,ready]{state="online"; roomsAvailable=ready; emit changed();});
+            const auto files=wire->attachmentsReady();
+            QMetaObject::invokeMethod(this,[this,ready,files]{
+                state="online"; roomsAvailable=ready; filesAvailable=files; emit changed();
+            });
         });
         connect(wire,&Messenger::groupsChanged,this,[this](const QJsonArray &rows){
             rooms.clear();
@@ -39,9 +58,50 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             notice=why=="closed" ? QString{} : why=="reconnecting" ? QStringLiteral("网络中断，正在重连") : why;
             online.clear(); details.clear();
             roomsAvailable=false;
+            filesAvailable=false;
             match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
+        connect(wire,&Messenger::fileQueued,this,[this](QString peer,QString id,QString name,QString media,qint64 bytes){
+            append(peer,{{"mine",true},{"sender",nick},{"body",name},{"file",true},{"media",media},
+                         {"bytes",bytes},{"fileEnvelope",true},{"id",id},{"pending",true},{"status","等待确认"}});
+        });
+        connect(wire,&Messenger::fileProgress,this,[this](const QString &stage,qint64 bytes,qint64 total){
+            fileBusy=true;
+            fileRetry=false;
+            if (stage=="encrypt") fileStatus="正在加密附件";
+            else if (stage=="authenticate") fileStatus="正在认证并导出文件";
+            else fileStatus=QStringLiteral("%1 %2%").arg(stage=="upload" ? QStringLiteral("上传") : QStringLiteral("下载"))
+                .arg(total>0 ? bytes*100/total : 0);
+            emit changed();
+        });
+        connect(wire,&Messenger::fileComplete,this,[this](const QString &stage,const QString &error){
+            fileBusy=false;
+            fileRetry=stage=="retry";
+            if (fileRetry) {
+                fileStatus="传输中断 · 连接恢复后可重试原密文";
+                emit changed();
+                return;
+            }
+            if (stage=="authenticated") {
+                if (authenticatedFiles.size()>=256) authenticatedFiles.erase(authenticatedFiles.begin());
+                authenticatedFiles.insert(fileMessage);
+                fileStatus="已认证解密并保存";
+            } else if (stage=="envelope_attempted") {
+                fileStatus="密文已上传 · 正在发送附件描述";
+
+            } else if (error=="blob_cancelled") fileStatus="传输已取消";
+            else if (error=="blob_unavailable") fileStatus="附件不可用，可能已过期或权限已变化";
+            else if (error=="blob_export") fileStatus="导出失败，请选择一个尚不存在的本地文件";
+            else fileStatus=QStringLiteral("附件操作失败 · ")+error;
+            fileMessage.clear();
+            refresh();
+        });
+        connect(wire,&Messenger::filePreview,this,[this](const QByteArray &image){
+            if (fileMessage.isEmpty()) return;
+            if (filePreviews.size()>=24) filePreviews.erase(filePreviews.begin());
+            filePreviews.insert(fileMessage,QStringLiteral("data:image/png;base64,")+QString::fromLatin1(image.toBase64()));
+        });
         connect(wire,&Messenger::roster,this,[this](QJsonArray list){
             online.clear(); details.clear();
             for (const auto &v : list) {
@@ -85,7 +145,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                     why=="stored" ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("服务器已确认转发 · 等待对方解密");
                 else if (why=="message_expired" || why=="device_replaced") {
                     row["status"]=why=="message_expired" ? QStringLiteral("服务器密文已过期") : QStringLiteral("对方设备已更换 · 旧密文失效");
-                    row["pending"]=false; row["retry"]=false; row["resend"]=true;
+                    row["pending"]=false; row["retry"]=false; row["resend"]=!row.value("fileEnvelope").toBool();
                     break;
                 } else row["status"]=why=="delivery_unknown" ? QStringLiteral("送达结果未知 · 可重试") : QStringLiteral("发送失败 · ")+why;
                 row["pending"]=true; row["retry"]=!ok;
@@ -94,6 +154,10 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                                       why=="prekey_device_replaced" || why=="prekey_invalid_material" ||
                                       why=="identity_version_mismatch" ||
                                       why=="session_timeout" || why=="trust_or_connection_required" || why=="draft_not_sent");
+                if (row.value("fileEnvelope").toBool() && row.value("draft").toBool()) {
+                    row["pending"]=false; row["retry"]=false; row["draft"]=false;
+                    row["status"]="描述未能加密发送，请检查身份后重新选取文件";
+                }
                 break;
             }
             refresh(); inspect();
@@ -260,12 +324,16 @@ void Panel::load(qint64 before) {
             QList<QVariantMap> older;
             for (const auto &value : page.value("rows").toList()) {
                 auto row=value.toMap();
+                fileRow(row);
                 const auto mine=row.value("mine").toBool();
                 const auto found=std::find_if(history.begin(),history.end(),[&](const auto &item) {
                     return item.value("account")==id && item.value("id")==row.value("id") && item.value("mine")==mine;
                 });
                 if (found!=history.end()) {
-                    if (found->value("body")=="已保存的密文") (*found)["body"]=row.value("body");
+                    if (found->value("body")=="已保存的密文") {
+                        for (const auto &key : {"body","file","bytes","media","fileEnvelope"})
+                            (*found)[key]=row.value(key);
+                    }
                     continue;
                 }
                 row["sender"]=mine ? nick : names.value(id,id);
@@ -275,7 +343,7 @@ void Panel::load(qint64 before) {
                         progress==1 ? QStringLiteral("服务器已保存 · 等待对方解密") :
                         progress==-1 ? QStringLiteral("服务器密文已过期") :
                         progress==-2 ? QStringLiteral("对方设备已更换 · 旧密文失效") : QStringLiteral("等待确认");
-                    row["resend"]=progress<0;
+                    row["resend"]=progress<0 && !row.value("fileEnvelope").toBool();
                 }
                 older.append(row);
             }
@@ -304,6 +372,7 @@ void Panel::loadGroup(qint64 before) {
             QList<QVariantMap> rows;
             for (const auto &value : page.value("rows").toList()) {
                 auto row=value.toMap();
+                fileRow(row);
                 const auto sender=row.value("sender").toString();
                 row["sender"]=row.value("mine").toBool() ? nick : names.value(sender,sender);
                 row["avatar"]=details.value(sender).value("avatar");
@@ -320,6 +389,7 @@ void Panel::loadGroup(qint64 before) {
                         progress==-1 ? QStringLiteral("密文已过期") : progress==-2 ? QStringLiteral("设备已更换") :
                         progress==-3 ? QStringLiteral("群权限已撤销") : progress==-4 ? QStringLiteral("成员版本已变化") :
                         QStringLiteral("未确认");
+                    if (row.value("fileEnvelope").toBool()) item["state"]=QStringLiteral("附件描述 · ")+item.value("state").toString();
                     value=item;
                 }
                 if (row.value("mine").toBool()) {
@@ -328,7 +398,7 @@ void Panel::loadGroup(qint64 before) {
                     if (saved) status.append(QStringLiteral("%1 待送达").arg(saved));
                     if (failed) status.append(QStringLiteral("%1 失效").arg(failed));
                     row["status"]=status.join(QStringLiteral(" · "));
-                    row["resend"]=failed>0;
+                    row["resend"]=failed>0 && !row.value("fileEnvelope").toBool();
                 }
                 row["targets"]=entries;
                 rows.append(row);
@@ -354,7 +424,15 @@ void Panel::searchHistory(QString search,bool more) {
         QMetaObject::invokeMethod(this,[this,id,search,page,group]{
             if (id!=peer || search!=term || roomSelected!=group) return;
             if (page.value("error").toBool()) notice="历史记录无法读取";
-            else { matches=page.value("rows").toList(); searchCursor=page.value("next").toLongLong(); }
+            else {
+                matches.clear();
+                for (const auto &value : page.value("rows").toList()) {
+                    auto row=value.toMap();
+                    fileRow(row);
+                    matches.append(row);
+                }
+                searchCursor=page.value("next").toLongLong();
+            }
             emit changed();
         });
     });
@@ -426,7 +504,7 @@ void Panel::verify(QString digits) {
 void Panel::retry(QString id) {
     for (const auto &row : std::as_const(history)) if (row.value("id")==id && row.value("account")==peer) {
         const auto body=row.value("body").toString();
-        const bool draft=row.value("draft").toBool();
+        const bool draft=row.value("draft").toBool() && !row.value("fileEnvelope").toBool();
         const auto reply=row.value("reply").toString();
         QMetaObject::invokeMethod(worker,[this,account=peer,id,body,draft,reply]{
             if (wire->retry(account,id)) return;
@@ -445,10 +523,12 @@ bool Panel::room() {
 }
 void Panel::append(QString account,QVariantMap row) {
     if (!room()) return;
+    fileRow(row);
     row["account"]=account; row["time"]=QTime::currentTime().toString("HH:mm:ss");
     history.append(row); refresh();
 }
 bool Panel::send(QString body) {
+    if (Attachment::encoded(body)) return false;
     if (roomSelected) {
         if (groupSubmitting || !group().value("canSend").toBool() || body.trimmed().isEmpty()) return false;
         groupSubmitting=true;
@@ -464,6 +544,38 @@ bool Panel::send(QString body) {
     }
     if (!submit(body,quoted)) return false;
     quote.clear(); quoted.clear(); emit changed(); return true;
+}
+
+void Panel::sendFile(const QUrl &source) {
+    if (!filesAvailable || fileBusy || fileRetry || peer.isEmpty() || !source.isLocalFile()) return;
+    fileBusy=true;
+    fileStatus="正在准备附件";
+    emit changed();
+    QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected,path=source.toLocalFile()]{
+        if (!wire->sendFile(id,group,path)) emit wire->fileComplete({},"blob_unavailable");
+    });
+}
+
+void Panel::saveFile(QString id,const QUrl &target) {
+    if (!filesAvailable || fileBusy || fileRetry || peer.isEmpty() || !target.isLocalFile()) return;
+    fileBusy=true;
+    fileMessage=peer+"/"+id;
+    fileStatus="正在准备下载";
+    emit changed();
+    QMetaObject::invokeMethod(worker,[this,id=std::move(id),room=peer,group=roomSelected,path=target.toLocalFile()]{
+        if (!wire->saveFile(room,group,id,path)) emit wire->fileComplete({},"blob_export");
+    });
+}
+
+void Panel::cancelFile() {
+    QMetaObject::invokeMethod(worker,[this]{ wire->cancelFile(); });
+}
+
+void Panel::retryFile() {
+    if (!fileRetry || !filesAvailable || fileBusy) return;
+    QMetaObject::invokeMethod(worker,[this]{
+        if (!wire->retryFile()) emit wire->fileComplete("retry","blob_unavailable");
+    });
 }
 bool Panel::resend(QString id) {
     if (roomSelected) {
@@ -515,5 +627,12 @@ void Panel::refresh() {
         if (a.value("last").toLongLong()!=b.value("last").toLongLong()) return a.value("last").toLongLong()>b.value("last").toLongLong();
         return a.value("name").toString()<b.value("name").toString();
     });
-    roster.replace(people); feed.replace(roomSelected ? groupRows : visible); emit changed();
+    auto rows=roomSelected ? groupRows : visible;
+    for (auto &row : rows) if (row.value("fileEnvelope").toBool()) {
+        if (row.value("mine").toBool()) row["status"]=QStringLiteral("附件描述 · ")+row.value("status").toString();
+        const auto key=peer+"/"+row.value("id").toString();
+        row["fileVerified"]=authenticatedFiles.contains(key);
+        row["filePreview"]=filePreviews.value(key);
+    }
+    roster.replace(people); feed.replace(rows); emit changed();
 }

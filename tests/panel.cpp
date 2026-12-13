@@ -3,10 +3,12 @@
 #include "secure.h"
 #include "spool.h"
 #include "groupledger.h"
+#include "blobstore.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QQuickItem>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -43,7 +45,8 @@ private slots:
         Accounts accounts(path);
         Spool spool(path);
         GroupLedger groups(path);
-        SecureRouter router(path,&accounts,&spool,&groups);
+        BlobStore blobs(temp.path());
+        SecureRouter router(path,&accounts,&spool,&groups,&blobs);
         ChatServer server(&router);
         QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
         Panel alice(temp.filePath("alice"),true), bob(temp.filePath("bob"),true), carol(temp.filePath("carol"),true);
@@ -120,6 +123,40 @@ private slots:
         c->setProperty("night",true);
         c->setWidth(740);
         shot(c,"group-compact-dark","V060_EVIDENCE");
+
+        const auto source=temp.filePath(QStringLiteral("课程封面.png")), saved=temp.filePath("saved.png");
+        QImage illustration(640,400,QImage::Format_RGB32);
+        illustration.fill(QColor("#103c38"));
+        {
+            QPainter painter(&illustration);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setBrush(QColor("#a5e5c3"));
+            painter.setPen(Qt::NoPen);
+            painter.drawRoundedRect(QRectF(72,56,496,288),28,28);
+            painter.setPen(QColor("#103c38"));
+            painter.setFont(QFont("Microsoft YaHei UI",30,QFont::Bold));
+            painter.drawText(QRect(72,56,496,288),Qt::AlignCenter,QStringLiteral("CipherChat\n课程项目"));
+        }
+        QVERIFY(illustration.save(source));
+        QTRY_VERIFY(alice.property("attachments").toBool());
+        alice.sendFile(QUrl::fromLocalFile(source));
+        QTRY_COMPARE_WITH_TIMEOUT(bob.messages()->rowCount(),2,15000);
+        const auto last=[](Panel &panel){
+            auto *rows=panel.messages();
+            return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap();
+        };
+        QTRY_VERIFY(last(bob).value("file").toBool());
+        QCOMPARE(last(bob).value("body").toString(),QStringLiteral("课程封面.png"));
+        bob.saveFile(last(bob).value("id").toString(),QUrl::fromLocalFile(saved));
+        QTRY_VERIFY_WITH_TIMEOUT(last(bob).value("fileVerified").toBool(),15000);
+        QVERIFY(last(bob).value("filePreview").toString().startsWith("data:image/png;base64,"));
+        QFile actual(saved), original(source);
+        QVERIFY(actual.open(QIODevice::ReadOnly));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(actual.readAll(),original.readAll());
+        auto *stream=b->findChild<QObject*>("conversationMessages");
+        if (stream) QMetaObject::invokeMethod(stream,"positionViewAtEnd");
+        shot(b,"group-attachment","V061_EVIDENCE");
     }
     void accounts() {
         QTemporaryDir temp;

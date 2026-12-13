@@ -32,6 +32,10 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
     Q_PROPERTY(QVariantList groupFriends READ groupFriends NOTIFY changed)
     Q_PROPERTY(QVariantList targetDetails MEMBER targets NOTIFY changed)
+    Q_PROPERTY(bool attachments MEMBER filesAvailable NOTIFY changed)
+    Q_PROPERTY(bool fileBusy MEMBER fileBusy NOTIFY changed)
+    Q_PROPERTY(bool fileRetry MEMBER fileRetry NOTIFY changed)
+    Q_PROPERTY(QString fileStatus MEMBER fileStatus NOTIFY changed)
 public:
     explicit Panel(const QString &path, bool accounts = false);
     ~Panel() override;
@@ -75,6 +79,10 @@ public:
     Q_INVOKABLE void accept();
     Q_INVOKABLE void verify(QString digits);
     Q_INVOKABLE void retry(QString id);
+    Q_INVOKABLE void sendFile(const QUrl &source);
+    Q_INVOKABLE void saveFile(QString id,const QUrl &target);
+    Q_INVOKABLE void cancelFile();
+    Q_INVOKABLE void retryFile();
 signals:
     void endpoint(QString address,int port,QString ca,QString nick);
     void changed();
@@ -93,6 +101,10 @@ private:
     QObject *worker;
     Messenger *wire = nullptr;
     Rows roster,feed;
+    bool filesAvailable=false,fileBusy=false,fileRetry=false;
+    QString fileStatus,fileMessage;
+    QSet<QString> authenticatedFiles;
+    QMap<QString,QString> filePreviews;
     QList<QVariantMap> history;
     QMap<QString,QString> names;
     QMap<QString,QVariantMap> details;

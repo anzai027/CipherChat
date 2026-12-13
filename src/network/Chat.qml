@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtCore
+import QtQuick.Dialogs as Native
 
 ApplicationWindow {
     id: win
@@ -21,6 +22,21 @@ ApplicationWindow {
     property string page: "chat"
     property bool showGroups: false
     readonly property bool inGroup: chat.accounts && chat.groupSelected
+    readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
+                                      (win.inGroup ? chat.group.canSend : chat.trust==="verified")
+    Native.FileDialog {
+        id: attachmentPicker
+        title: "选择要加密发送的文件"
+        fileMode: Native.FileDialog.OpenFile
+        onAccepted: chat.sendFile(selectedFile)
+    }
+    Native.FileDialog {
+        id: attachmentExport
+        property string message
+        title: "另存为 · 导出文件不受本地加密历史保护"
+        fileMode: Native.FileDialog.SaveFile
+        onAccepted: chat.saveFile(message,selectedFile)
+    }
     function showDelivery(id) {
         chat.groupDetails(id)
         deliveryDialog.open()
@@ -522,7 +538,7 @@ ApplicationWindow {
                         }
                     }
                     ListView {
-                        id:stream; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
+                        id:stream; objectName:"conversationMessages"; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
                         model:chat.messages
                         onCountChanged:Qt.callLater(positionViewAtEnd)
                         delegate: Item {
@@ -530,7 +546,7 @@ ApplicationWindow {
                             width:ListView.view.width; height:bubble.height
                             Rectangle {
                                 id:bubble; anchors.right:entry.mine ? parent.right : undefined
-                                width:Math.min(parent.width*0.84, Math.max(150,words.implicitWidth+32))
+                                width:Math.min(parent.width*0.84, Math.max(entry.file ? 340 : 150,words.implicitWidth+32))
                                 height:inside.implicitHeight+22; color:entry.mine ? t.wash : t.panel; radius:14
                                 ColumnLayout {
                                     id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14; y:10; spacing:4
@@ -542,6 +558,12 @@ ApplicationWindow {
                                     Caption { visible:!win.inGroup; text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
                                     Caption { visible:chat.accounts && !!entry.reply; text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                     Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
+                                    Caption { visible:!!entry.file; text:visible ?
+                                        entry.bytes+" 字节 · "+entry.media+(entry.fileVerified ? " · 已认证保存" : "") : ""
+                                        wrapMode:Text.Wrap; Layout.fillWidth:true }
+                                    Image { visible:!!entry.file && !!entry.filePreview; source:visible ? entry.filePreview : ""
+                                        cache:false; fillMode:Image.PreserveAspectFit
+                                        Layout.preferredWidth:248; Layout.preferredHeight:visible ? 156 : 0 }
                                     RowLayout {
                                         visible:(chat.accounts && !!entry.id) || (chat.secure && !!entry.retry)
                                         Action { visible:chat.accounts && !!entry.id; text:"回复"; onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
@@ -549,6 +571,8 @@ ApplicationWindow {
                                         Action { visible:chat.accounts && !!entry.resend; text:win.inGroup ? "作为新消息发出" : "重新发送"
                                             onClicked:{ if (win.inGroup) { resendGroup.message=entry.id; resendGroup.open() } else chat.resend(entry.id) } }
                                         Action { visible:win.inGroup && entry.mine; text:"送达详情"; onClicked:win.showDelivery(entry.id) }
+                                        Action { visible:chat.accounts && !!entry.file; enabled:visible && chat.attachments && !chat.fileBusy && !chat.fileRetry
+                                            text:"另存为"; onClicked:{ attachmentExport.message=entry.id; attachmentExport.open() } }
                                     }
                                     Caption { visible:entry.mine; text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
@@ -564,7 +588,15 @@ ApplicationWindow {
                     Action { visible:!!chat.quote; text:"取消"; onClicked:chat.quoteMessage("","") }
                 }
                 RowLayout {
+                    visible:chat.accounts && !!chat.fileStatus; Layout.fillWidth:true; Layout.leftMargin:16
+                    Caption { Layout.fillWidth:true; text:visible ? chat.fileStatus : ""; wrapMode:Text.Wrap }
+                    Action { visible:chat.accounts && chat.fileRetry; enabled:chat.attachments; text:"重试传输"; onClicked:chat.retryFile() }
+                    Action { visible:chat.accounts && (chat.fileBusy || chat.fileRetry); text:"取消传输"; onClicked:chat.cancelFile() }
+                }
+                RowLayout {
                     visible:!!chat.peer && (!win.inGroup || chat.group.joined); Layout.fillWidth:true; Layout.margins:16
+                    Action { visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
+                        enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:attachmentPicker.open() }
                     ScrollView {
                         Layout.fillWidth:true; Layout.preferredHeight:Math.min(104,Math.max(44,body.contentHeight+20)); clip:true
                         TextArea {
@@ -572,6 +604,15 @@ ApplicationWindow {
                             Keys.onPressed: event => {
                                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                     event.accepted=true; if (send.enabled) send.clicked()
+                                }
+                            }
+                        }
+                        DropArea {
+                            anchors.fill:parent
+                            enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry
+                            onDropped: drop => {
+                                if (drop.hasUrls && drop.urls.length===1) {
+                                    chat.sendFile(drop.urls[0]); drop.acceptProposedAction()
                                 }
                             }
                         }
