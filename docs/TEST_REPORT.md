@@ -734,3 +734,11 @@ Windows x64 Release 的附件格式与仓库专项复跑通过 2/2，6.00 秒。
 Windows 11 x64、MSVC 2022 ABI、Qt 6.12.1，Release，合成数据。见 [矩阵](v0.6.1-refinement.md) 与 [性能](v0.6.1-performance.md)。在 VS x64 环境执行 cmake --build build/refine-dev --target panel_test desktop_test、ctest --test-dir build/refine-dev -R "panel|desktop" -j 1 --output-on-failure，2/2，27.66 秒。设置 CIPHERCHAT_NATIVE=1、CIPHERCHAT_MOSAIC=1 测试真实 Windows 对话框及默认群头像。V061_EVIDENCE、V060_EVIDENCE、V05_EVIDENCE、V051_EVIDENCE 和 E2EE_EVIDENCE 指向已创建的截图目录。格式及存储 2/2，17.47 秒。独立 filebench 1/1，24.74 秒。并行负载与故障详见性能记录。最终候选另在隔离工作树串行复跑，原始输出随验收单提供。本条不预记最终结果。
 
 隔离候选 aa861d4 曾在 panel 的拖入断言失败，原始日志保留在 build/refine-final.log。e0c63cf 修正测试与弹窗生命周期的同步。无截图复现和复测见 [矩阵](v0.6.1-refinement.md)。正式候选的逐项结果见随附的独立构建日志 build/refine-verified.log。
+
+## v0.6.1 · 2026-12-13 发布前证据
+
+- e03666d 独立工作树 v061-verified，Windows x64、MSVC、Ninja、Release。cmake --build build/v061-release -j 6 后执行 ctest --test-dir build/v061-release -j 1 --output-on-failure --no-tests=error，24/24，1171.09 秒。下述结果对应代码候选，文档提交后的运行单独保存日志。
+- attachments_format 覆盖原 42 个场景。attachments_storage 覆盖授权、换绑、重试与重启导出。panel 覆盖会话混排、置顶、未读与回执。filebench 两轮 100 MiB 上传 6247/7821 ms，认证下载 9563/10098 ms。进程写入计数不能代表物理磁盘写入量。
+- group_capacity 的 20 人 100 条逻辑消息对应 1900 份密文、1900 次认证解密和 1900 次已读，丢失和重复历史均为零。attachments_capacity 一份 1 MiB 文件，19 份信封，19 次认证导出。
+- 另核 build/refine-load/results.jsonl 开发阶段正式账号路径，100 人各 100 条，发送、解密、送达、已读均为 10000，丢失及重复均为零。此负载不计入上述 24 项。
+- 保留并行 21/23、串行 23/23、aa861d4 首次隔离 23/24 及 e0c63cf 等待弹窗实际开闭事件后连跑 3/3 的[故障与视觉记录](v0.6.1-refinement.md)。串行成功不能排除并行负载下的超时。
