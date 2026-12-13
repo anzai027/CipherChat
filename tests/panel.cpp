@@ -237,9 +237,14 @@ private slots:
         if (stream) QMetaObject::invokeMethod(stream,"positionViewAtEnd");
         shot(b,"group-attachment","V061_EVIDENCE");
         auto *members=b->findChild<QObject*>("members");
-        QVERIFY(members && QMetaObject::invokeMethod(members,"open"));
+        QVERIFY(members);
+        QSignalSpy opened(members,SIGNAL(opened()));
+        QSignalSpy closed(members,SIGNAL(closed()));
+        QVERIFY(QMetaObject::invokeMethod(members,"open"));
+        QTRY_COMPARE(opened.size(),1);
         shot(b,"members","V061_EVIDENCE");
         QVERIFY(QMetaObject::invokeMethod(members,"close"));
+        QTRY_COMPARE(closed.size(),1);
         b->setProperty("page","settings");
         shot(b,"preferences","V061_EVIDENCE");
         b->setProperty("page","servers");
@@ -265,6 +270,17 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(alice.messages()->rowCount(),2,15000);
         QCOMPARE(last(alice).value("body").toString(),QStringLiteral("saved.png"));
         QTRY_VERIFY(!bob.property("fileBusy").toBool());
+        auto top=[&] { return inbox->data(inbox->index(0),Qt::UserRole).toMap(); };
+        QTRY_COMPARE(top().value("account").toString(),id(bob));
+        QVERIFY(top().value("preview").toString().startsWith("[图片]"));
+        alice.setReading(true);
+        QTRY_COMPARE(last(bob).value("mark").toString(),"read");
+        alice.selectGroup(room);
+        alice.settings(true,true);
+        QTRY_COMPARE(top().value("room").toString(),room);
+        QVERIFY(top().value("pinned").toBool());
+        QVERIFY(top().value("muted").toBool());
+        QVERIFY(top().value("selected").toBool());
     }
     void accounts() {
         QTemporaryDir temp;
@@ -319,6 +335,11 @@ private slots:
         QVERIFY(alice.send("你好！这条消息已经在服务器安全排队。"));
         const auto status=[&]{auto *rows=alice.messages(); return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("status").toString();};
         QTRY_COMPARE(status(),"服务器已保存 · 待送达");
+        const auto mark=[&] {
+            auto *rows=alice.messages();
+            return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("mark").toString();
+        };
+        QCOMPARE(mark(),"saved");
         shot(view,"offline","V05_EVIDENCE");
         QVERIFY(router.sweep(QDateTime::currentSecsSinceEpoch()+Spool::lifetime+1));
         QTRY_COMPARE(status(),"服务器密文已过期");
@@ -326,6 +347,7 @@ private slots:
             auto *rows=alice.messages();
             return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("id").toString();
         }();
+        QCOMPARE(mark(),"expired");
         shot(view,"expired","V051_EVIDENCE");
         QVERIFY(alice.resend(expired));
         QTRY_COMPARE(status(),"服务器已保存 · 待送达");

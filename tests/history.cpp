@@ -84,6 +84,7 @@ private slots:
             QCOMPARE(search.value("rows").toList().size(),0);
             search=history.page(peer,search.value("next").toLongLong(),"history-only-marker");
             QCOMPARE(search.value("rows").toList().first().toMap().value("body").toString(),text);
+            QCOMPARE(history.summary().value(peer).toMap().value("preview").toString(),"139");
             QVERIFY(history.summary().value(peer).toMap().value("pinned").toBool());
             QVERIFY(history.summary().value(peer).toMap().value("muted").toBool());
             QVERIFY(history.seen(peer));
