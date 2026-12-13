@@ -20,6 +20,8 @@ public:
     struct Endpoint { QUuid account; quint8 device; };
     Result select(const Endpoint &local, const Endpoint &remote);
     Result fingerprint();
+    Result scan() { return call(16); }
+    Result compare(const QByteArray &bytes) { return call(17,bytes); }
     Result session() { return call(13); }
     Result identity();
     Result reset() { return call(14); }

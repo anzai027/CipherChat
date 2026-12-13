@@ -82,6 +82,8 @@ public:
     Q_INVOKABLE bool resend(QString id);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void verify(QString digits);
+    Q_INVOKABLE void fingerprint(QString account,QString digits);
+    Q_INVOKABLE void compare(QString account,QString digits,QUrl path,bool independent);
     Q_INVOKABLE void retry(QString id);
     Q_INVOKABLE QVariantMap suggestion(const QString &name) const;
     Q_INVOKABLE QString destination() const;
@@ -92,6 +94,8 @@ public:
     Q_INVOKABLE void cancelFile();
     Q_INVOKABLE void retryFile();
 signals:
+    void codeReady(QString account,QString digits,QString image);
+    void compared(QString account,QString digits,bool matched);
     void endpoint(QString address,int port,QString ca,QString nick);
     void changed();
     void groupSent(QString room,QString text,bool accepted);

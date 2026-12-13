@@ -801,6 +801,14 @@ void Messenger::stop(const QString &reason,bool transient) {
 CryptoEngine::Endpoint Messenger::endpoint(const QString &account) const {
     return {QUuid(account),quint8(people.value(account).value("device").toInt())};
 }
+QByteArray Messenger::scan(const QString &account,const QString &digits) {
+    if (digits.size()!=60 || number(account)!=digits) return {};
+    return device.scan(endpoint(account)).data;
+}
+bool Messenger::compare(const QString &account,const QString &digits,const QByteArray &bytes) {
+    return !bytes.isEmpty() && digits.size()==60 && number(account)==digits &&
+        device.scan(endpoint(account),bytes).ok() && verify(account,digits);
+}
 QString Messenger::number(const QString &account) {
     if (conflicts.contains(account) || !people.contains(account)) return {};
     return QString::fromLatin1(device.number(endpoint(account)).data);

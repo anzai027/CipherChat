@@ -421,7 +421,7 @@ impl State {
                     .map_err(|_| Error::Internal)?
                     .into());
             }
-            10 => {
+            10 | 16 | 17 => {
                 let local = self.local.as_ref().ok_or(Error::Invalid)?.key();
                 let remote = self.remote.as_ref().ok_or(Error::Invalid)?.key();
                 let pin = IdentityKey::decode(self.trusted.as_deref().ok_or(Error::Identity)?)?;
@@ -434,6 +434,15 @@ impl State {
                     &pin,
                 )
                 .map_err(|_| Error::Protocol)?;
+                if op == 16 {
+                    return fingerprint.scannable.serialize().map_err(|_| Error::Protocol);
+                }
+                if op == 17 {
+                    if data.len() > 128 || !fingerprint.scannable.compare(data).map_err(|_| Error::Invalid)? {
+                        return Err(Error::Identity);
+                    }
+                    return Ok(vec![]);
+                }
                 return Ok(fingerprint
                     .display_string()
                     .map_err(|_| Error::Protocol)?

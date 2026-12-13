@@ -5,6 +5,18 @@
 class PrivacyTest : public QObject {
     Q_OBJECT
 private slots:
+    void qr() {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("code.png"));
+        const QByteArray bytes(65,'A');
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(Privacy::code(bytes))>0);
+        file.close();
+        QCOMPARE(Privacy::decode(file.fileName()),bytes);
+        QVERIFY(file.resize(30));
+        QVERIFY(Privacy::decode(file.fileName()).isEmpty());
+        QVERIFY(Privacy::code(QByteArray(129,'a')).isEmpty());
+    }
     void delivery() {
         QTemporaryDir dir;
         QFile source(dir.filePath("verified")), output(dir.filePath("export"));

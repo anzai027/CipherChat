@@ -295,6 +295,11 @@ ApplicationWindow {
                         Caption { text:({"owner":"群主","admin":"管理员","member":"成员"}[modelData.role])+" · "+
                                 (modelData.trust==="verified" ? "设备已核验" : modelData.trust==="changed" ? "设备已变化" : "身份未核验") }
                     }
+                    Action {
+                        visible:modelData.account!==chat.profile.account
+                        text:"安全号码"
+                        onClicked:{ memberDialog.close(); chat.select(modelData.account); win.page="chat" }
+                    }
                     ComboBox {
                         id: operation
                         visible:win.inGroup && chat.group.joined && modelData.account!==chat.profile.account &&
@@ -469,19 +474,54 @@ ApplicationWindow {
                 onClicked:{ chat.changePassword(oldPassword.text,newPassword.text); passwordDialog.close() } }
         }
     }
+    Native.FileDialog {
+        id:scanFile
+        title:"导入独立渠道取得的对方二维码"
+        nameFilters:["图片 (*.png *.jpg *.jpeg)"]
+        onAccepted:chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
+    }
+    Connections {
+        target:chat
+        ignoreUnknownSignals:true
+        function onCodeReady(account,digits,image) {
+            if (account===safety.account && digits===safety.digits) safety.picture=image
+        }
+        function onCompared(account,digits,matched) {
+            if (account===safety.account && digits===safety.digits)
+                safety.report=matched ? "核验成功，已保存当前设备身份" : "核验失败，请重新确认联系人和图片来源"
+        }
+    }
     Sheet {
         id:safety; objectName:"safetyDialog"; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
         property string digits: ""
         property string account: ""
-        onAboutToShow: { digits=chat.number; account=chat.peer }
+        property string picture:""
+        property string report:""
+        readonly property bool current:!!digits && chat.number===digits && chat.peer===account && chat.state==="online"
+        onAboutToShow: {
+            digits=chat.number; account=chat.peer; picture=""; report=""; channel.checked=false
+            if (current) chat.fingerprint(account,digits)
+        }
         background:Rectangle { color:t.panel; radius:12; border.color:t.line }
         header:Label { padding:16; color:t.ink; font.bold:true; font.pixelSize:19; text:"核验联系人身份" }
         footer:Item { implicitHeight:50; Action { anchors.right:parent.right; anchors.rightMargin:14; text:"关闭"; onClicked:safety.close() } }
         ColumnLayout {
             width:parent.width
             Caption { text:"账号  " + safety.account; wrapMode:Text.WrapAnywhere; Layout.fillWidth:true }
-            Caption { text:"通过见面或电话逐组比对双方显示的号码。"; wrapMode:Text.Wrap }
+            Image {
+                visible:safety.current && !!safety.picture
+                Layout.alignment:Qt.AlignHCenter
+                Layout.preferredWidth:Math.min(192,win.height-405)
+                Layout.preferredHeight:Layout.preferredWidth
+                source:safety.current ? safety.picture : ""; cache:false; smooth:false
+            }
+            Caption { text:"当面核对，或通过独立可信渠道交换二维码。"; wrapMode:Text.Wrap }
             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:20; color:t.ink; text:safety.digits ? safety.digits.match(/.{1,5}/g).join("  ") : "" }
+            RowLayout {
+                CheckBox { id:channel; text:"图片来自独立可信渠道" }
+                Action { text:"导入核验"; enabled:channel.checked && safety.current; onClicked:scanFile.open() }
+            }
+            Caption { visible:!safety.current || !!safety.report; text:safety.current ? safety.report : "身份或连接已变化，请重新核验" }
             Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
         }
     }

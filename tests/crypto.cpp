@@ -64,6 +64,11 @@ private slots:
         const auto number = a.fingerprint();
         QVERIFY(number.ok());
         QCOMPARE(number.data.size(), 60);
+        const auto scan=b.scan();
+        QVERIFY(scan.ok() && !scan.data.isEmpty());
+        QVERIFY(a.compare(scan.data).ok());
+        QVERIFY(!b.compare(scan.data).ok());
+        QVERIFY(!a.compare(scan.data.left(10)).ok());
         QCOMPARE(b.fingerprint().data, number.data);
         QVERIFY(a.establish(b.bundle().data).ok());
         QCOMPARE(b.decrypt(a.encrypt("one").data).data, "one");
@@ -71,6 +76,7 @@ private slots:
         QVERIFY(!a.fingerprint().ok());
         QVERIFY(a.trust(c.identity().data).ok() && c.trust(a.identity().data).ok());
         QVERIFY(a.fingerprint().data != number.data);
+        QVERIFY(!a.compare(scan.data).ok());
         QVERIFY(a.establish(c.bundle().data).ok());
         QCOMPARE(c.decrypt(a.encrypt("two").data).data, "two");
         CryptoEngine restored(Role::Alice);

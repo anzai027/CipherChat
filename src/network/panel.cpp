@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "privacy.h"
 #include "attachment.h"
 #include <QStandardPaths>
 #include <QDir>
@@ -528,6 +529,22 @@ void Panel::inspect() {
 }
 void Panel::accept() {
     QMetaObject::invokeMethod(worker,[this,id=peer]{if (!wire->accept(id)) emit wire->notice("identity_rejected");});
+}
+void Panel::fingerprint(QString account,QString digits) {
+    if (account!=peer || number!=digits || roomSelected || state!="online") return;
+    QMetaObject::invokeMethod(worker,[this,account,digits]{
+        const auto png=Privacy::code(wire->scan(account,digits));
+        emit codeReady(account,digits,png.isEmpty() ? QString{} :
+            QStringLiteral("data:image/png;base64,")+QString::fromLatin1(png.toBase64()));
+    });
+}
+void Panel::compare(QString account,QString digits,QUrl path,bool independent) {
+    if (!independent || !path.isLocalFile() || !path.host().isEmpty() || account!=peer ||
+        number!=digits || roomSelected || state!="online") return emit compared(account,digits,false);
+    QMetaObject::invokeMethod(worker,[this,account,digits,path]{
+        const auto bytes=Privacy::decode(path.toLocalFile());
+        emit compared(account,digits,wire->compare(account,digits,bytes));
+    });
 }
 void Panel::verify(QString digits) {
     QMetaObject::invokeMethod(worker,[this,id=peer,digits]{if (!wire->verify(id,digits)) emit wire->notice("number_mismatch");});

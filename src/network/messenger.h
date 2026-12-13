@@ -49,6 +49,8 @@ public:
     bool replace(const QString &account);
     bool verify(const QString &account, const QString &number);
     bool retry(const QString &account, const QString &id);
+    QByteArray scan(const QString &account,const QString &digits);
+    bool compare(const QString &account,const QString &digits,const QByteArray &bytes);
     QString number(const QString &account);
     QString trust(const QString &account);
     bool session(const QString &account);

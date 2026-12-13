@@ -24,6 +24,7 @@ public:
     Result trust(const CryptoEngine::Endpoint &peer, const QByteArray &key);
     bool replace(const CryptoEngine::Endpoint &peer,const QByteArray &key);
     QString check(const CryptoEngine::Endpoint &peer, const QByteArray &key) const;
+    Result scan(const CryptoEngine::Endpoint &peer,const QByteArray &bytes = {});
     Result number(const CryptoEngine::Endpoint &peer);
     Result establish(const CryptoEngine::Endpoint &peer, const QByteArray &bundle);
     Result seal(const CryptoEngine::Endpoint &peer, const QUuid &id, const QByteArray &body,

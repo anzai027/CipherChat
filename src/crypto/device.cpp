@@ -133,6 +133,11 @@ bool Device::replace(const CryptoEngine::Endpoint &peer,const QByteArray &key) {
         return result;
     }).ok();
 }
+Device::Result Device::scan(const CryptoEngine::Endpoint &peer,const QByteArray &bytes) {
+    auto status=select(peer);
+    if (!status.ok()) return status;
+    return bytes.isEmpty() ? engine.scan() : engine.compare(bytes);
+}
 Device::Result Device::number(const CryptoEngine::Endpoint &peer) {
     auto r = select(peer);
     return r.ok() ? engine.fingerprint() : r;

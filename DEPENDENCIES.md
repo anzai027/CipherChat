@@ -55,3 +55,16 @@
 ## v0.5 账号和加密历史依赖
 
 正式 Windows x64 构建使用 libsodium 1.0.22 的官方 MSVC x64 Release v143 动态库。CMake 从 `CIPHERCHAT_SODIUM_ROOT` 查找头文件、导入库和运行时 DLL，默认使用 `build/libsodium-1.0.22/libsodium`。官方发布 ZIP 的 SHA-256 为 `3e03a726fac4bc09cb61d8f29d658ef7a5eca0811de59082130414f7ca2e4279`，本机下载后核对相符。许可证为 ISC。已实测 Argon2id 及 XChaCha20-Poly1305。现有 Windows DPAPI 负责保护历史随机密钥和 Signal 快照，SQLite 使用 Qt 自带的 QSQLITE。未引入 SQLCipher。[发布包](https://github.com/jedisct1/libsodium/releases/tag/1.0.22-RELEASE) · [实现与验证](docs/v0.5-design.md)
+
+## v0.7.0 二维码依赖
+
+[ZXing-C++ v2.3.0](https://github.com/zxing-cpp/zxing-cpp/tree/d6068bcebeb8fd9f0d35a99b00d202be86a14dbe)，Apache-2.0。使用 OLD 写入后端，无需 libzint。正式分发应随包保留许可证及适用声明。旧版依赖调查状态仅供历史参考。Windows x64 的 MSVC Release 实测二维码读写通过。官方 zip SHA256 为 89B70F6175C6347D72BDC72722D643C0F461DC8A0D9BBC4C927A240B32B706F2，tar 解压时 libzint 链接报错，本次构建未使用该后端。推荐使用完整 Git checkout。
+
+```bat
+git clone --depth 1 --branch v2.3.0 https://github.com/zxing-cpp/zxing-cpp.git build/zxing-2.3
+cmake -S build/zxing-2.3 -B build/qr-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DZXING_WRITERS=OLD -DZXING_EXAMPLES=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=build/qr-sdk
+cmake --build build/qr-build -j 6
+cmake --install build/qr-build
+```
+
+独立构建使用 CIPHERCHAT_DEPS 指向含 qr-sdk 的原始 build 目录，或显式指定 ZXing_DIR。
