@@ -24,6 +24,7 @@ class Panel final : public QObject {
     Q_PROPERTY(QString trust MEMBER trust NOTIFY changed)
     Q_PROPERTY(QString number MEMBER number NOTIFY changed)
     Q_PROPERTY(bool encrypted MEMBER encrypted NOTIFY changed)
+    Q_PROPERTY(Rows* conversations READ conversations CONSTANT)
     Q_PROPERTY(Rows* people READ contacts CONSTANT)
     Q_PROPERTY(Rows* messages READ messages CONSTANT)
     Q_PROPERTY(bool groupsReady MEMBER roomsAvailable NOTIFY changed)
@@ -41,6 +42,8 @@ public:
     ~Panel() override;
     bool secure() const { return true; }
     bool accounts() const { return accountMode; }
+    Rows *conversations() { return &inbox; }
+    Q_INVOKABLE void filter(QString text) { needle=text.trimmed(); refresh(); }
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return roomSelected ? group().value("name").toString() : names.value(peer,peer); }
@@ -104,7 +107,8 @@ private:
     QThread thread;
     QObject *worker;
     Messenger *wire = nullptr;
-    Rows roster,feed;
+    Rows roster,feed,inbox;
+    QString needle;
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
     QString fileStatus,fileMessage,recipient;
     QList<QUrl> queue;

@@ -40,6 +40,7 @@ public:
     QVariantMap groupSummary();
     bool groupClear(const QString &room);
 private:
+    void previews(QVariantMap &rows,bool group);
     bool prepareGroups();
     bool groupScrub(const QString &room,const QString &message = {});
     QByteArray encrypt(const QByteArray &body,const QByteArray &context) const;

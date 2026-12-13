@@ -10,6 +10,7 @@ public:
         return role == Qt::UserRole && index.isValid() && index.row() < rows.size() ? rows.at(index.row()) : QVariant{};
     }
     QHash<int,QByteArray> roleNames() const override { return {{Qt::UserRole, "entry"}}; }
+    void reconcile(const QList<QVariantMap> &items);
     void replace(const QList<QVariantMap> &items);
     void append(const QVariantMap &item);
     void update(int index, const QVariantMap &item);

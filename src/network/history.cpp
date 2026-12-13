@@ -227,6 +227,7 @@ QVariantMap History::summary() {
             rows.insert(query.value(0).toString(),QVariantMap{{"last",query.value(1)},{"unread",query.value(2)},
                         {"pinned",query.value(3).toBool()},{"muted",query.value(4).toBool()}});
     }
+    previews(rows,false);
     return rows;
 }
 
@@ -261,6 +262,36 @@ QByteArray roomContext(const QUuid &owner,const QString &room,const QString &mes
     return QJsonDocument(QJsonArray{"cipherchat/history/group/1",token(owner),room,message,sender,delivery})
         .toJson(QJsonDocument::Compact);
 }
+}
+
+void History::previews(QVariantMap &rows,bool group) {
+    QSqlQuery query(db);
+    if (!query.prepare(group ?
+        "SELECT message,sender,delivery,cipher FROM room_history WHERE room=? AND hidden=0 AND time=? ORDER BY seq DESC LIMIT 1" :
+        "SELECT message,mine,NULL,cipher FROM history WHERE peer=? AND time=? ORDER BY seq DESC LIMIT 1")) return;
+    for (auto it=rows.begin();it!=rows.end();++it) {
+        auto row=it.value().toMap();
+        if (!row.value("last").toLongLong()) continue;
+        query.bindValue(0,it.key());
+        query.bindValue(1,row.value("last"));
+        if (!query.exec() || !query.next()) continue;
+        const auto id=query.value(0).toString();
+        const auto sender=group ? query.value(1).toString() : query.value(1).toBool() ? token(owner) : it.key();
+        const auto context=group ? roomContext(owner,it.key(),id,sender,query.value(2).toString()) :
+                                  aad(it.key(),id,query.value(1).toBool());
+        const auto body=QJsonDocument::fromJson(decrypt(query.value(3).toByteArray(),context)).object();
+        auto text=body.value("body").toString();
+        if (text.isEmpty()) continue;
+        if (Attachment::encoded(text)) {
+            Attachment::Description file;
+            if (!Attachment::inspect(text,file)) continue;
+            text=(file.media.startsWith("image/") ? QStringLiteral("[图片] ") : QStringLiteral("[文件] "))+file.name;
+        }
+        if (!body.value("reply").toString().isEmpty()) text.prepend("↳ ");
+        row["preview"]=text.simplified().left(100);
+        row["author"]=sender;
+        it.value()=row;
+    }
 }
 
 History::Draft History::groupCreate(const Device::Group &group,const QString &text,const QString &reply,const QJsonArray &targets) {
@@ -470,6 +501,7 @@ QVariantMap History::groupSummary() {
         while (query.next()) rows.insert(query.value(0).toString(),QVariantMap{{"last",query.value(1)},
             {"unread",query.value(2)},{"pinned",query.value(3)},{"muted",query.value(4)}});
     }
+    previews(rows,true);
     return rows;
 }
 

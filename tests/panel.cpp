@@ -34,6 +34,18 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void incremental() {
+        Rows rows;
+        QSignalSpy resets(&rows,&Rows::modelReset);
+        QList<QVariantMap> items;
+        for (int i=0;i<400;++i) items.append({{"key",QString::number(i)}});
+        rows.reconcile(items);
+        QPersistentModelIndex index(rows.index(399));
+        items.move(399,0);
+        rows.reconcile(items);
+        QCOMPARE(index.row(),0);
+        QCOMPARE(resets.size(),0);
+    }
     void drops() {
         QTemporaryDir dir;
         Panel panel(dir.path(),true);
@@ -82,9 +94,6 @@ private slots:
         };
         auto *a=window(first,alice), *b=window(second,bob), *c=window(third,carol);
         QVERIFY(a && b && c);
-        a->setProperty("showGroups",true);
-        b->setProperty("showGroups",true);
-        c->setProperty("showGroups",true);
         const auto password=QStringLiteral("group-ui-synthetic-test");
         alice.loginAccount("localhost",server.port(),cert+"/ca.pem","林同学","alice",password,true);
         bob.loginAccount("localhost",server.port(),cert+"/ca.pem","陈同学","bob",password,true);
@@ -140,6 +149,12 @@ private slots:
         QCOMPARE(entry(bob).value("body").toString(),body);
         QCOMPARE(entry(carol).value("body").toString(),body);
         QTRY_VERIFY(entry(alice).value("status").toString().contains("2/2 已解密"));
+        QTRY_COMPARE(alice.conversations()->rowCount(),3);
+        alice.filter("课程项目");
+        QCOMPARE(alice.conversations()->rowCount(),1);
+        auto inbox=alice.conversations();
+        QTRY_VERIFY(inbox->data(inbox->index(0),Qt::UserRole).toMap()["preview"].toString().contains("今晚"));
+        alice.filter({});
         shot(a,"group-chat","V060_EVIDENCE");
         QVERIFY(QMetaObject::invokeMethod(a,"showDelivery",Q_ARG(QVariant,entry(alice).value("id"))));
         QTRY_COMPARE(alice.property("targetDetails").toList().size(),2);

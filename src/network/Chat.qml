@@ -20,7 +20,6 @@ ApplicationWindow {
     palette.base: t.panel; palette.button: t.panel; palette.highlight: t.accent
     palette.placeholderText: t.muted
     property string page: "chat"
-    property bool showGroups: false
     readonly property bool inGroup: chat.accounts && chat.groupSelected
     readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
                                       (win.inGroup ? chat.group.canSend : chat.trust==="verified")
@@ -64,7 +63,7 @@ ApplicationWindow {
         }
     }
     Dialog {
-        id:batch; anchors.centerIn:parent; modal:true
+        id:batch; anchors.centerIn:parent; modal:true; width:380
         title:"确认发送附件"
         standardButtons:Dialog.Ok | Dialog.Cancel
         contentItem:Label { textFormat:Text.PlainText; text:"向 "+landing.label+" 发送 "+landing.files.length+" 个文件？" }
@@ -119,6 +118,28 @@ ApplicationWindow {
         leftPadding: 12
         background: Rectangle { radius: 8; color: t.panel; border.color: field.activeFocus ? t.accent : t.line }
     }
+    component GroupAvatar: Rectangle {
+        id: mosaic
+        required property var faces
+        width:38; height:38; radius:10; color:t.line
+        readonly property int columns:faces.length>4 ? 3 : 2
+        readonly property int lines:Math.ceil(faces.length/columns)
+        Repeater {
+            model:mosaic.faces
+            delegate:Rectangle {
+                required property var modelData
+                required property int index
+                readonly property int line:Math.floor(index/mosaic.columns)
+                readonly property int count:Math.min(mosaic.columns,mosaic.faces.length-line*mosaic.columns)
+                width:(mosaic.width-4)/mosaic.columns-1; height:width; radius:width/4
+                x:(mosaic.width-count*(width+1))/2+index%mosaic.columns*(width+1)
+                y:(mosaic.height-mosaic.lines*(height+1))/2+(mosaic.faces.length===3 ? 1-line : line)*(height+1)
+                color:index%2 ? t.panel : t.wash
+                Label { anchors.centerIn:parent; textFormat:Text.PlainText; color:t.accent; font.pixelSize:parent.width*0.74
+                    text:parent.modelData.avatar || (parent.modelData.name || "?").slice(0,1) }
+            }
+        }
+    }
     component Avatar: Rectangle {
         property string name
         property string glyph
@@ -152,7 +173,7 @@ ApplicationWindow {
             groupAvatar.text=mode==="edit" ? chat.group.avatar : ""
         }
         onAccepted: {
-            if (mode==="create") { chat.createGroup(groupName.text,groupAvatar.text,selected); win.showGroups=true }
+            if (mode==="create") { chat.createGroup(groupName.text,groupAvatar.text,selected) }
             else if (mode==="edit") chat.groupAction("edit","",groupName.text,groupAvatar.text)
             else if (selected.length) chat.groupAction("invite",selected[0])
         }
@@ -413,56 +434,49 @@ ApplicationWindow {
         }
         Rectangle {
             visible: win.page === "chat" && chat.state === "online"
-            color:t.panel; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 174 : 244
+            color:t.panel; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 206 : 284
             ColumnLayout {
                 anchors.fill:parent; anchors.margins:16; spacing:10
-                Heading { text:"会话"; Layout.topMargin:12 }
                 RowLayout {
-                    visible:chat.accounts && chat.groupsReady
-                    Action { text:win.showGroups ? "私聊" : "群聊"; onClicked:win.showGroups=!win.showGroups }
-                    Action { text:"新建群"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
+                    Heading { text:"会话"; Layout.fillWidth:true }
+                    Action { visible:chat.accounts && chat.groupsReady; text:"+ 新建群"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
-                Caption { text:chat.nick + " · 已登录"; Layout.fillWidth:true; elide:Text.ElideRight }
+                Field { visible:chat.accounts; Layout.fillWidth:true; placeholderText:"搜索联系人和群聊"; onTextEdited:chat.filter(text) }
                 ListView {
-                    visible:!win.showGroups || !chat.accounts
-                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:4; model:chat.people
+                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:3
+                    model:chat.accounts ? chat.conversations : chat.people
                     delegate: ItemDelegate {
+                        id:tile
                         required property var entry
-                        width:ListView.view.width; height:60
-                        background: Rectangle { color:chat.peer === (entry.account || entry.name) ? t.wash : "transparent"; radius:10 }
+                        width:ListView.view.width; height:68; padding:8
+                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.wash : tile.hovered ? t.canvas : "transparent"; radius:10 }
                         contentItem: RowLayout {
-                            Avatar { name:entry.name; glyph:entry.avatar || "" }
+                            spacing:10
+                            Avatar { visible:!entry.group || !!entry.avatar; name:entry.name; glyph:entry.avatar || "" }
+                            GroupAvatar { visible:!!entry.group && !entry.avatar; faces:entry.faces || [] }
                             ColumnLayout {
-                                spacing:2
-                                Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
-                                Caption { text:(entry.online ? "在线" : "离线")+(entry.pinned ? " · 置顶" : "")+(entry.muted ? " · 静音" : "") }
-                            }
-                            Rectangle { visible:entry.unread > 0; implicitWidth:Math.max(22,badge.implicitWidth+10); implicitHeight:22; radius:11; color:entry.muted ? t.wash : t.accent
-                                Label { id:badge; anchors.centerIn:parent; text:entry.unread; color:entry.muted ? t.muted : t.panel; font.bold:true }
+                                Layout.fillWidth:true; spacing:4
+                                RowLayout {
+                                    Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
+                                    Caption { text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),"MM-dd hh:mm") : ""; font.pixelSize:10 }
+                                }
+                                RowLayout {
+                                    Caption { Layout.fillWidth:true; elide:Text.ElideRight
+                                        text:(entry.pinned ? "置顶 · " : "")+(entry.muted ? "静音 · " : "")+
+                                             (entry.invited ? "入群邀请" : entry.preview || (entry.group ? (entry.joined ? entry.members.length+" 人" : "历史群聊") : entry.online ? "在线" : "离线")) }
+                                    Rectangle { visible:entry.unread>0; implicitWidth:Math.max(19,badge.implicitWidth+8); implicitHeight:19; radius:10; color:entry.muted ? t.muted : t.accent
+                                        Label { id:badge; anchors.centerIn:parent; text:entry.unread || 0; color:t.panel; font.pixelSize:11 }
+                                    }
+                                }
                             }
                         }
-                        onClicked:{ if ((entry.account || entry.name) !== chat.peer) body.clear(); chat.select(entry.account || entry.name); body.forceActiveFocus() }
-                    }
-                }
-                ListView {
-                    visible:win.showGroups && chat.accounts
-                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:4
-                    model:chat.accounts ? chat.groups : []
-                    delegate: ItemDelegate {
-                        required property var modelData
-                        width:ListView.view.width; height:60
-                        background: Rectangle { color:win.inGroup && chat.peer===modelData.room ? t.wash : "transparent"; radius:10 }
-                        contentItem: RowLayout {
-                            Avatar { name:modelData.name; glyph:modelData.avatar || "" }
-                            ColumnLayout {
-                                Layout.fillWidth:true
-                                Label { text:modelData.name; textFormat:Text.PlainText; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight }
-                                Caption { text:(modelData.invited ? "入群邀请" : modelData.joined ? modelData.members.length+" 人" : "历史群聊")+
-                                                (modelData.pinned ? " · 置顶" : "")+(modelData.muted ? " · 静音" : "") }
-                            }
-                            Label { visible:modelData.unread>0; text:modelData.unread || 0; color:t.accent }
+                        onClicked:{
+                            if (entry.selected) return
+                            body.clear()
+                            if (entry.group) chat.selectGroup(entry.room)
+                            else chat.select(entry.account || entry.name)
+                            body.forceActiveFocus()
                         }
-                        onClicked:{ if (!win.inGroup || chat.peer!==modelData.room) body.clear(); chat.selectGroup(modelData.room) }
                     }
                 }
             }
@@ -581,7 +595,7 @@ ApplicationWindow {
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true
-                    Caption { anchors.centerIn:parent; visible:!chat.peer; text:win.showGroups ? "从左侧选择一个群聊" : "从左侧选择一位联系人开始聊天" }
+                    Caption { anchors.centerIn:parent; visible:!chat.peer; text:"选择一个会话开始聊天" }
                     Rectangle {
                         z:1; anchors.centerIn:parent; width:Math.min(parent.width-32,400); height:invite.implicitHeight+40
                         visible:win.inGroup && chat.group.invited

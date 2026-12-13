@@ -1,6 +1,31 @@
 #include "desktop.h"
 #include <QDateTime>
 
+void Rows::reconcile(const QList<QVariantMap> &items) {
+    for (int i=0;i<items.size();++i) {
+        const auto &item=items.at(i);
+        int j=i;
+        while (j<rows.size() && rows.at(j).value("key")!=item.value("key")) ++j;
+        if (j==rows.size()) {
+            beginInsertRows({},i,i);
+            rows.insert(i,item);
+            endInsertRows();
+            continue;
+        }
+        if (j!=i) {
+            beginMoveRows({},j,j,{},i);
+            rows.move(j,i);
+            endMoveRows();
+        }
+        if (rows.at(i)!=item) update(i,item);
+    }
+    if (rows.size()>items.size()) {
+        beginRemoveRows({},items.size(),rows.size()-1);
+        rows.resize(items.size());
+        endRemoveRows();
+    }
+}
+
 void Rows::replace(const QList<QVariantMap> &items) {
     if (rows == items) return;
     beginResetModel();

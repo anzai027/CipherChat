@@ -56,7 +56,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         });
         connect(wire,&Messenger::groupSummaryChanged,this,[this](const QVariantMap &value){
             groupStats=value;
-            emit changed();
+            refresh();
         });
         connect(wire,&Messenger::groupHistoryChanged,this,[this](const QString &room){
             if (roomSelected && peer==room) loadGroup(0);
@@ -512,7 +512,7 @@ void Panel::inspect() {
         const bool live=wire->session(id);
         QMetaObject::invokeMethod(this,[this,id,status,digits,live]{
             if (peer!=id || state!="online" || roomSelected) return;
-            trust=status; number=digits; encrypted=live && used.contains(id); emit changed();
+            trust=status; number=digits; encrypted=live && used.contains(id); refresh();
         });
     });
 }
@@ -699,5 +699,36 @@ void Panel::refresh() {
         row["fileVerified"]=authenticatedFiles.contains(key);
         row["filePreview"]=filePreviews.value(key);
     }
+    QList<QVariantMap> items;
+    auto include=[&](QVariantMap row,bool group) {
+        const auto id=row.value(group ? "room" : "account").toString();
+        const auto stats=(group ? groupStats : statistics).value(id).toMap();
+        if (!row.value("name").toString().contains(needle,Qt::CaseInsensitive)) return;
+        row["key"]=(group ? "g/" : "p/")+id;
+        row["group"]=group;
+        row["selected"]=roomSelected==group && peer==id;
+        row["security"]=group ? (row.value("canSend").toBool() ? "verified" : "check") :
+            (row.value("selected").toBool() ? trust : QStringLiteral("unknown"));
+        const auto author=stats.value("author").toString();
+        row["author"]=author==profile.value("account").toString() ? nick : names.value(author,author.left(8));
+        auto text=stats.value("preview").toString();
+        if (group && !text.isEmpty()) text.prepend(row.value("author").toString()+"：");
+        row["preview"]=text;
+        auto members=row.value("members").toList();
+        std::sort(members.begin(),members.end(),[](const QVariant &a,const QVariant &b){
+            return a.toMap().value("account").toString()<b.toMap().value("account").toString();
+        });
+        row["faces"]=members.mid(0,9);
+        items.append(row);
+    };
+    for (const auto &row : std::as_const(people)) include(row,false);
+    for (const auto &room : groups()) include(room.toMap(),true);
+    std::sort(items.begin(),items.end(),[](const auto &a,const auto &b){
+        if (a.value("pinned").toBool()!=b.value("pinned").toBool()) return a.value("pinned").toBool();
+        if (a.value("last").toLongLong()!=b.value("last").toLongLong())
+            return a.value("last").toLongLong()>b.value("last").toLongLong();
+        return a.value("key").toString()<b.value("key").toString();
+    });
+    inbox.reconcile(items);
     roster.replace(people); feed.replace(rows); emit changed();
 }
