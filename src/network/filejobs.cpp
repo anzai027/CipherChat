@@ -9,7 +9,8 @@
 #include <QImageReader>
 #include <QMimeDatabase>
 #include <QTemporaryDir>
-#include <QTemporaryFile>
+#include "privacy.h"
+#include <QScopeGuard>
 #include <QThreadPool>
 #include <atomic>
 #include <windows.h>
@@ -31,38 +32,72 @@ bool parents(QString path) {
     return false;
 }
 
-bool exportFile(const QString &source,const QString &target,const std::atomic_bool &cancelled) {
-    if (QFileInfo::exists(target) || !parents(target)) return false;
-    QFile input(source);
-    QTemporaryFile file(QFileInfo(target).absolutePath()+"/.cipherchat-XXXXXX");
-    if (!input.open(QIODevice::ReadOnly) || !file.open()) return false;
-    while (!input.atEnd()) {
-        auto bytes=input.read(Attachment::chunk);
-        if (cancelled || bytes.isEmpty() || file.write(bytes)!=bytes.size()) return false;
-    }
-    if (!file.flush()) return false;
-    file.close();
-    if (cancelled || !parents(target)) return false;
-    if (!file.rename(target)) return false;
-    file.setAutoRemove(false);
-    return true;
 }
 
-QByteArray preview(const QString &path,const QString &media) {
-    const QByteArray format=media=="image/png" ? QByteArray("png") :
-                            media=="image/jpeg" ? QByteArray("jpeg") : QByteArray{};
-    if (format.isEmpty()) return {};
-    QImageReader reader(path,format);
+bool Privacy::deliver(const QString &source,const QString &target,const std::atomic_bool &cancelled) {
+    if (cancelled || QFileInfo::exists(target) || !parents(target) ||
+        !parents(source) || !local(source,false)) return false;
+    const auto from=QDir::toNativeSeparators(source).toStdWString();
+    const auto to=QDir::toNativeSeparators(target).toStdWString();
+    // 同卷直接移动认证文件，禁止覆盖或隐式跨卷复制。
+    if (MoveFileExW(from.c_str(),to.c_str(),MOVEFILE_WRITE_THROUGH)) return true;
+    if (GetLastError()!=ERROR_NOT_SAME_DEVICE) return false;
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly)) return false;
+    const auto name=QFileInfo(target).absolutePath()+"/.cipherchat-"+QUuid::createUuid().toString(QUuid::Id128);
+    const auto path=QDir::toNativeSeparators(name).toStdWString();
+    const auto handle=CreateFileW(path.c_str(),GENERIC_WRITE|DELETE,0,nullptr,CREATE_NEW,
+        FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (handle==INVALID_HANDLE_VALUE) return false;
+    const auto guard=qScopeGuard([&]{ CloseHandle(handle); });
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    auto mark=[&](bool remove) {
+        disposition.DeleteFile=remove;
+        return SetFileInformationByHandle(handle,FileDispositionInfo,&disposition,sizeof(disposition));
+    };
+    if (!mark(true)) return false;
+    qint64 left=input.size();
+    while (left>0) {
+        auto bytes=input.read(qMin<qint64>(left,Attachment::chunk));
+        DWORD written=0;
+        if (cancelled || bytes.isEmpty() || !WriteFile(handle,bytes.constData(),DWORD(bytes.size()),&written,nullptr)
+            || written!=bytes.size()) return false;
+        left-=written;
+    }
+    const auto length=to.size()*sizeof(wchar_t);
+    QByteArray storage(sizeof(FILE_RENAME_INFO)+length,0);
+    auto *info=reinterpret_cast<FILE_RENAME_INFO *>(storage.data());
+    info->FileNameLength=DWORD(length);
+    std::memcpy(info->FileName,to.data(),length);
+    if (!FlushFileBuffers(handle) || !parents(target) || cancelled || !mark(false)) return false;
+    if (SetFileInformationByHandle(handle,FileRenameInfo,info,DWORD(storage.size()))) return true;
+    if (!mark(true)) qWarning("export_cleanup_failed");
+    return false;
+}
+
+QByteArray Privacy::preview(const QString &path,const QString &media,const QString &name) {
+    const bool png=media=="image/png";
+    const auto suffix=QFileInfo(name).suffix().toLower();
+    if (png ? suffix!="png" : (media!="image/jpeg" || (suffix!="jpg" && suffix!="jpeg"))) return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size()<12 || file.size()>8*1024*1024) return {};
+    const auto head=file.peek(8);
+    if (!file.seek(file.size()-(png ? 12 : 2))) return {};
+    const auto tail=file.read(12);
+    if (png) {
+        if (head!=QByteArray::fromHex("89504e470d0a1a0a") || tail!=QByteArray::fromHex("0000000049454e44ae426082")) return {};
+    } else if (!head.startsWith(QByteArray::fromHex("ffd8ff")) || tail!=QByteArray::fromHex("ffd9")) return {};
+    if (!file.seek(0)) return {};
+    QImageReader reader(&file,png ? "png" : "jpeg");
     reader.setAutoDetectImageFormat(false);
     const auto size=reader.size();
-    if (!size.isValid() || size.width()>4096 || size.height()>4096) return {};
+    if (size.isEmpty() || size.width()>4096 || size.height()>4096 || qint64(size.width())*size.height()>4194304) return {};
     reader.setScaledSize(size.scaled(248,156,Qt::KeepAspectRatio));
     const auto image=reader.read();
     if (image.isNull() || image.width()>248 || image.height()>156) return {};
     QBuffer buffer;
     if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer,"PNG") || buffer.size()>128*1024) return {};
     return buffer.data();
-}
 }
 
 void Messenger::cleanupFiles() {
@@ -76,7 +111,7 @@ void Messenger::cleanupFiles() {
         if (!job.match(name).hasMatch() || !local(dir.absolutePath(),true)) continue;
         for (const auto &file : dir.entryList(QDir::Files|QDir::Hidden|QDir::NoSymLinks)) {
             if (output.match(file).hasMatch() && local(dir.filePath(file),false) && parents(dir.filePath(file)))
-                dir.remove(file);
+                if (!dir.remove(file)) qWarning("staging_cleanup_failed");
         }
         root.rmdir(name);
     }
@@ -182,8 +217,9 @@ struct Messenger::Files {
             const auto result=input.open(QIODevice::ReadOnly) ?
                 Attachment::Codec::open(input,file,item->description,item->key,
                     [&](qint64,qint64){ return !item->cancelled; }) : Attachment::Error::Read;
-            const auto exported=result==Attachment::Error::Ok && exportFile(file,item->target,item->cancelled);
-            const auto image=exported && !item->cancelled ? preview(file,item->description.media) : QByteArray{};
+            const auto image=result==Attachment::Error::Ok && !item->cancelled ?
+                Privacy::preview(file,item->description.media,item->description.name) : QByteArray{};
+            const auto exported=result==Attachment::Error::Ok && Privacy::deliver(file,item->target,item->cancelled);
             QMetaObject::invokeMethod(&wire,[this,item,result,exported,image]{
                 if (job!=item) return;
                 if (!exported && item->cancelled) return complete("blob_cancelled");
