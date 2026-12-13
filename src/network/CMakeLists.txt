@@ -179,6 +179,14 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
 endif()
 
 if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
+    qt_add_executable(filebench ../../tests/filebench.cpp)
+    set_target_properties(filebench PROPERTIES WIN32_EXECUTABLE FALSE)
+    target_link_libraries(filebench PRIVATE cipherchat_secure Qt6::Test Psapi)
+    add_dependencies(filebench chat_server)
+    add_test(NAME cipherchat.filebench COMMAND filebench -o "${CMAKE_BINARY_DIR}/filebench-results.txt,txt")
+    set_tests_properties(cipherchat.filebench PROPERTIES TIMEOUT 1400
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};GROUP_SERVER=$<TARGET_FILE:chat_server>"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     qt_add_executable(groups_test ../../tests/groups.cpp)
     qt_add_executable(group_load ../../tests/group_load.cpp)
     set_target_properties(group_load PROPERTIES WIN32_EXECUTABLE FALSE)
