@@ -4,11 +4,23 @@
 #include "panel.h"
 #endif
 #include <QGuiApplication>
+#include <QIcon>
+#if defined(Q_OS_WIN) && !defined(CIPHERCHAT_LEGACY_TEST)
+#include <windows.h>
+#include <shobjidl.h>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 
 int main(int argc, char **argv) {
+#if defined(Q_OS_WIN) && !defined(CIPHERCHAT_LEGACY_TEST)
+    if (FAILED(SetCurrentProcessExplicitAppUserModelID(L"CipherChat.Desktop")))
+        qWarning("Cannot set application ID");
+#endif
     QGuiApplication app(argc, argv);
+    QIcon icon(":/brand.ico");
+    if (icon.isNull()) icon=QIcon(":/brand.png");
+    app.setWindowIcon(icon);
     app.setOrganizationName("CipherChat");
     app.setApplicationName("CipherChat Desktop");
     const auto args = app.arguments();

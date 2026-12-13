@@ -395,7 +395,7 @@ ApplicationWindow {
             color: "#163c34"; Layout.fillHeight: true; Layout.preferredWidth: 76
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 8; spacing: 10
-                Label { Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 12; Layout.bottomMargin: 28; text:"Cc"; font.pixelSize: 28; font.bold:true; color:"#bdedcc" }
+                Image { Layout.alignment:Qt.AlignHCenter; Layout.topMargin:12; Layout.bottomMargin:20; Layout.preferredWidth:42; Layout.preferredHeight:42; source:"qrc:/brand.png"; mipmap:true }
                 Repeater {
                     model: chat.accounts ? [{key:"chat", label:"会话"}, {key:"contacts", label:"好友"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}] :
                                            [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
@@ -475,6 +475,7 @@ ApplicationWindow {
                     anchors.fill:parent; contentWidth:availableWidth; clip:true
                     ColumnLayout {
                         width:Math.min(410,parent.width-48); x:(parent.width-width)/2; y:Math.max(24,(win.height-implicitHeight)/2); spacing:10
+                        Image { Layout.preferredWidth:48; Layout.preferredHeight:48; source:"qrc:/brand.png"; mipmap:true }
                         Heading { text:win.page === "servers" ? "服务器管理" : win.recovering ? "更换账号设备" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
                         Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
                         Label { text:"服务器地址与端口" }
