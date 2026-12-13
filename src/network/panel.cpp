@@ -108,6 +108,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
                 fileStatus="密文已上传 · 正在发送附件描述";
 
             } else if (error=="blob_cancelled") fileStatus="传输已取消";
+            else if (error=="blob_identity_changed") fileStatus="设备或群成员版本已变化，请重新核验";
             else if (error=="blob_unavailable") fileStatus="附件不可用，可能已过期或权限已变化";
             else if (error=="blob_export") fileStatus="导出失败，请选择一个尚不存在的本地文件";
             else fileStatus=QStringLiteral("附件操作失败 · ")+error;
@@ -624,7 +625,13 @@ void Panel::sendFile(const QUrl &source) {
     fileBusy=true;
     fileStatus="正在准备附件";
     emit changed();
-    QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected,path=source.toLocalFile()]{
+    QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected,path=source.toLocalFile(),target=destination()]{
+        bool matches=false;
+        if (group) {
+            const auto snapshot=wire->groupAttachment(id);
+            matches=snapshot && target=="g/"+id+"/"+QString::number(snapshot->context.epoch);
+        } else matches=wire->trust(id)=="verified" && target=="p/"+id+"/"+wire->number(id);
+        if (!matches) { emit wire->fileComplete({},"blob_identity_changed"); return; }
         if (!wire->sendFile(id,group,path)) emit wire->fileComplete({},"blob_unavailable");
     });
 }

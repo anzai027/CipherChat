@@ -236,6 +236,10 @@ private slots:
         auto *stream=b->findChild<QObject*>("conversationMessages");
         if (stream) QMetaObject::invokeMethod(stream,"positionViewAtEnd");
         shot(b,"group-attachment","V061_EVIDENCE");
+        auto *members=b->findChild<QObject*>("members");
+        QVERIFY(members && QMetaObject::invokeMethod(members,"open"));
+        shot(b,"members","V061_EVIDENCE");
+        QVERIFY(QMetaObject::invokeMethod(members,"close"));
         b->setProperty("page","settings");
         shot(b,"preferences","V061_EVIDENCE");
         b->setProperty("page","servers");
@@ -255,6 +259,12 @@ private slots:
         bob.submitFiles(data.urls(),old);
         QVERIFY(!bob.property("fileBusy").toBool());
         QVERIFY(bob.property("fileStatus").toString().contains("变化"));
+        QTRY_VERIFY(!bob.destination().isEmpty());
+        alice.select(id(bob));
+        bob.submitFiles(data.urls(),bob.destination());
+        QTRY_COMPARE_WITH_TIMEOUT(alice.messages()->rowCount(),2,15000);
+        QCOMPARE(last(alice).value("body").toString(),QStringLiteral("saved.png"));
+        QTRY_VERIFY(!bob.property("fileBusy").toBool());
     }
     void accounts() {
         QTemporaryDir temp;
@@ -277,6 +287,7 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         QVERIFY(view && view->isVisible());
+        shot(view,"login","V061_EVIDENCE");
         view->setProperty("signup",true);
         view->setProperty("page","login");
         shot(view,"registration","V05_EVIDENCE");

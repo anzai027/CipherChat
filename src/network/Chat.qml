@@ -274,7 +274,7 @@ ApplicationWindow {
         }
     }
     Sheet {
-        id: memberDialog; modal:true; anchors.centerIn:parent; width:Math.min(580,win.width-48)
+        id: memberDialog; objectName:"members"; modal:true; anchors.centerIn:parent; width:Math.min(580,win.width-48)
         background:Rectangle { color:t.panel; radius:14; border.color:t.line }
         title:"群成员和安全"; standardButtons:Dialog.Close
         header:DialogHeading { text:memberDialog.title }
