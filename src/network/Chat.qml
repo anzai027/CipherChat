@@ -9,7 +9,14 @@ ApplicationWindow {
     visible: true
     width: 1040; height: 680
     minimumWidth: 700; minimumHeight: 520
-    title: "CipherChat" + (chat.nick ? " · " + chat.nick : "")
+    title:"CipherChat"
+    readonly property var gate:typeof guard==="undefined" ? null : guard
+    readonly property bool openSession:!gate || !gate.locked
+    Connections {
+        target:win.gate
+        function onSwitched() { attachmentPicker.close(); attachmentExport.close(); scanFile.close() }
+    }
+    Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: "Microsoft YaHei UI"
     font.pixelSize: 14
     Settings { id: prefs; property bool reduced:false; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
@@ -40,7 +47,7 @@ ApplicationWindow {
     DropArea {
         id: landing
         anchors.fill: parent; z: 100
-        enabled: chat.accounts && win.page==="chat" && chat.state==="online" && !batch.visible
+        enabled: win.openSession && chat.accounts && win.page==="chat" && chat.state==="online" && !batch.visible
         property string target
         property string label
         property string issue
@@ -88,7 +95,7 @@ ApplicationWindow {
         property string target
         title: "选择要加密发送的文件"
         fileMode: Native.FileDialog.OpenFile
-        onAccepted: chat.submitFiles([selectedFile],target)
+        onAccepted: if (win.openSession) chat.submitFiles([selectedFile],target)
     }
     Native.FileDialog {
         id: attachmentExport; objectName:"exportDialog"
@@ -106,7 +113,7 @@ ApplicationWindow {
         }
         title: "另存为 · 导出文件不受本地加密历史保护"
         fileMode: Native.FileDialog.SaveFile
-        onAccepted: if (destination===chat.peer) chat.saveFile(message,selectedFile)
+        onAccepted: if (win.openSession && destination===chat.peer) chat.saveFile(message,selectedFile)
     }
     function showDelivery(id) {
         chat.groupDetails(id)
@@ -474,11 +481,33 @@ ApplicationWindow {
                 onClicked:{ chat.changePassword(oldPassword.text,newPassword.text); passwordDialog.close() } }
         }
     }
+    Sheet {
+        id:lockForm; anchors.centerIn:parent; modal:true; width:Math.min(440,win.width-48)
+        header:DialogHeading { text:"本机应用锁" }
+        background:Rectangle { color:t.panel; border.color:t.line; radius:14 }
+        onAboutToShow:duration.currentIndex=[0,1,5,15,30].indexOf(win.gate.minutes)
+        onClosed:{ previous.clear(); secret.clear(); repeat.clear() }
+        ColumnLayout {
+            width:parent.width; spacing:12
+            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"与账号密码分开设置。锁定会中断传输并退出聊天，解锁后需要重新登录。忘记口令无法在本机找回，请事先保管好账号恢复码。" }
+            Field { id:previous; visible:!!win.gate && win.gate.enabled; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"原应用锁口令" }
+            Field { id:secret; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新应用锁口令，至少 8 个字符" }
+            Field { id:repeat; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"再次输入新口令" }
+            ComboBox { id:duration; Layout.fillWidth:true; model:["关闭空闲锁定","空闲 1 分钟","空闲 5 分钟","空闲 15 分钟","空闲 30 分钟"] }
+            Caption { text:repeat.text!==secret.text ? "两次输入不一致" : win.gate ? win.gate.warning : "" }
+            RowLayout {
+                Action { text:"保存"; enabled:secret.text.length>=8 && secret.text===repeat.text
+                    onClicked:if (win.gate.configure(previous.text,secret.text,[0,1,5,15,30][duration.currentIndex],false)) lockForm.close() }
+                Action { text:"关闭应用锁"; visible:previous.visible; onClicked:if (win.gate.configure(previous.text,"",0,true)) lockForm.close() }
+                Action { text:"取消"; onClicked:lockForm.close() }
+            }
+        }
+    }
     Native.FileDialog {
         id:scanFile
         title:"导入独立渠道取得的对方二维码"
         nameFilters:["图片 (*.png *.jpg *.jpeg)"]
-        onAccepted:chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
+        onAccepted:if (win.openSession) chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
     }
     Connections {
         target:chat
@@ -827,6 +856,11 @@ ApplicationWindow {
             Item {
                 ColumnLayout { anchors.left:parent.left; anchors.top:parent.top; anchors.margins:32; spacing:16
                     Heading { text:"设置" }
+                    RowLayout {
+                        visible:!!win.gate
+                        Action { text:win.gate && win.gate.enabled ? "管理应用锁" : "启用应用锁"; onClicked:lockForm.open() }
+                        Action { visible:!!win.gate && win.gate.enabled; text:"立即锁定   Ctrl+L"; onClicked:win.gate.lock() }
+                    }
                     Action { visible:chat.accounts && chat.state==="online"; text:"个人资料"; onClicked:profileDialog.open() }
                     Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
                     Switch { text:"减少动画"; checked:prefs.reduced; onToggled:prefs.reduced=checked }

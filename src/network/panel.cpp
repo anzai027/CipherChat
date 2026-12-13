@@ -321,8 +321,14 @@ void Panel::seen() {
         else wire->historySeen(id);
     });
 }
+void Panel::suspend() {
+    suspended=true;
+    reading=false;
+    cancelFile();
+}
+
 void Panel::setReading(bool value) {
-    reading=value;
+    reading=value && !suspended;
     if (reading) seen();
 }
 void Panel::quoteMessage(QString id,QString text) {

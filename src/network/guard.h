@@ -1,0 +1,43 @@
+#pragma once
+#include "vault.h"
+#include <QAbstractNativeEventFilter>
+#include <QElapsedTimer>
+#include <QObject>
+#include <QTimer>
+
+class Guard final : public QObject, public QAbstractNativeEventFilter {
+    Q_OBJECT
+    Q_PROPERTY(bool enabled READ enabled NOTIFY changed)
+    Q_PROPERTY(bool locked READ locked NOTIFY changed)
+    Q_PROPERTY(int minutes READ interval NOTIFY changed)
+    Q_PROPERTY(QString warning READ warning NOTIFY changed)
+public:
+    explicit Guard(const QString &path);
+    ~Guard() override;
+    bool enabled() const { return !hash.isEmpty(); }
+    bool locked() const { return closed; }
+    int interval() const { return minutes; }
+    QString warning() const { return issue; }
+    Q_INVOKABLE void lock();
+    Q_INVOKABLE bool unlock(QString password);
+    Q_INVOKABLE bool configure(QString previous,QString password,int interval,bool disable);
+    bool nativeEventFilter(const QByteArray &,void *,qintptr *) override;
+    bool eventFilter(QObject *,QEvent *) override;
+    void watch(quintptr id);
+signals:
+    void changed();
+    void switched();
+private:
+    bool error(QString text);
+    bool check(const QString &password);
+    bool save();
+    Vault vault;
+    QByteArray hash;
+    QString issue;
+    int minutes=5, failures=0;
+    qint64 retry=0;
+    bool closed=true, valid=false;
+    quintptr window=0;
+    QTimer tick;
+    QElapsedTimer idle;
+};

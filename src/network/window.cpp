@@ -2,6 +2,8 @@
 #include "desktop.h"
 #else
 #include "panel.h"
+#include "guard.h"
+#include <QWindow>
 #endif
 #include <QGuiApplication>
 #include <QIcon>
@@ -37,19 +39,44 @@ int main(int argc, char **argv) {
     QString root = qEnvironmentVariable("CIPHERCHAT_PROFILE");
     if (root.isEmpty()) root = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (!QDir().mkpath(root)) return 1;
-    Panel client(QDir(root).filePath("device.vault"),true);
-#endif
-    QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty("chat", &client);
-#if defined(Q_OS_WIN) && !defined(CIPHERCHAT_LEGACY_TEST)
+    Guard guard(QDir(root).filePath("privacy.vault"));
+    std::unique_ptr<Panel> panel;
+    std::unique_ptr<QQmlApplicationEngine> view;
     BOOL effects=TRUE;
-    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0))
-        engine.rootContext()->setContextProperty("reducedMotion",!effects);
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
+    auto present=[&] {
+        guard.watch(0);
+        view.reset();
+        panel.reset();
+        view=std::make_unique<QQmlApplicationEngine>();
+        view->rootContext()->setContextProperty("guard",&guard);
+        view->rootContext()->setContextProperty("reducedMotion",!effects);
+        if (!guard.locked()) {
+            panel=std::make_unique<Panel>(QDir(root).filePath("device.vault"),true);
+            view->rootContext()->setContextProperty("chat",panel.get());
+        }
+        view->load(QUrl(guard.locked() ? "qrc:/Lock.qml" : "qrc:/Chat.qml"));
+        if (view->rootObjects().isEmpty()) return false;
+        auto *window=qobject_cast<QWindow *>(view->rootObjects().first());
+        if (!window) return false;
+        guard.watch(window->winId());
+        return true;
+    };
+    QObject::connect(&guard,&Guard::switched,&app,[&]{
+        if (panel) panel->suspend();
+        for (auto *window:app.topLevelWindows()) window->hide();
+        QTimer::singleShot(0,&app,[&]{ if (!present()) app.exit(1); });
+    });
+    if (!present()) return 1;
+    if (args.size()==5 && panel) panel->login(args[1],port,args[3],args[4]);
 #endif
-
+#ifdef CIPHERCHAT_LEGACY_TEST
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("chat",&client);
     engine.load(QUrl("qrc:/Chat.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
-    if (smoke) QTimer::singleShot(0, &app, &QCoreApplication::quit);
-    if (args.size() == 5) client.login(args[1], port, args[3], args[4]);
+    if (args.size()==5) client.login(args[1],port,args[3],args[4]);
+#endif
+    if (smoke) QTimer::singleShot(0,&app,&QCoreApplication::quit);
     return app.exec();
 }

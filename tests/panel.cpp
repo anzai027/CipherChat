@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "guard.h"
 #include "accounts.h"
 #include "secure.h"
 #include "spool.h"
@@ -38,6 +39,70 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void localLock() {
+        QCoreApplication::setOrganizationName("CipherChatTests");
+        QTemporaryDir temp;
+        Panel panel(temp.filePath("isolated"),true);
+        panel.setReading(true);
+        panel.suspend();
+        panel.setReading(true);
+        QVERIFY(!panel.isReading());
+        const auto path=temp.filePath("privacy");
+        const auto key=QUuid::createUuid().toString();
+        {
+            Guard gate(path);
+            QVERIFY(!gate.locked());
+            QVERIFY(!gate.configure({},"short",1,false));
+            QVERIFY(gate.configure({},key,1,false));
+            QVERIFY(gate.enabled());
+            QSignalSpy transitions(&gate,&Guard::switched);
+            MSG msg{};
+            msg.message=WM_WTSSESSION_CHANGE;
+            msg.wParam=WTS_SESSION_LOCK;
+            gate.nativeEventFilter({},&msg,nullptr);
+            gate.lock();
+            QCOMPARE(transitions.size(),1);
+            QVERIFY(!gate.configure(key,{},0,true));
+            QVERIFY(!gate.unlock("wrong"));
+            QVERIFY(gate.unlock(key));
+            msg.message=WM_POWERBROADCAST;
+            msg.wParam=PBT_APMRESUMEAUTOMATIC;
+            gate.nativeEventFilter({},&msg,nullptr);
+            QVERIFY(gate.locked());
+        }
+        {
+            Guard gate(path);
+            QVERIFY(gate.locked());
+            QQmlApplicationEngine view;
+            view.rootContext()->setContextProperty("guard",&gate);
+            view.load(QUrl("qrc:/Lock.qml"));
+            QVERIFY(!view.rootObjects().isEmpty());
+            auto *window=qobject_cast<QQuickWindow *>(view.rootObjects().first());
+            QVERIFY(window);
+            shot(window,"locked");
+            QVERIFY(!gate.unlock("invalid"));
+            shot(window,"locked-error");
+            QVERIFY(gate.unlock(key));
+            QVERIFY(gate.configure(key,key+"x",15,false));
+            gate.lock();
+            QVERIFY(!gate.unlock(key));
+            QVERIFY(gate.unlock(key+"x"));
+            QVERIFY(gate.configure(key+"x",{},0,true));
+            QVERIFY(!gate.enabled());
+            QVERIFY(gate.configure({},key,5,false));
+            gate.lock();
+            for (int i=0;i<3;++i) QVERIFY(!gate.unlock("wrong"));
+            QVERIFY(!gate.unlock(key));
+        }
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains(key.toUtf8()));
+        file.close();
+        QVERIFY(file.resize(2));
+        Guard broken(path);
+        QVERIFY(broken.locked());
+        QVERIFY(!broken.unlock(key));
+    }
     void incremental() {
         Rows rows;
         QSignalSpy resets(&rows,&Rows::modelReset);

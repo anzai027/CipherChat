@@ -56,6 +56,7 @@ public:
     bool moreMatches() const { return searchCursor>0; }
     bool isReading() const { return reading; }
     void setReading(bool value);
+    void suspend();
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
@@ -136,6 +137,7 @@ private:
     QString quoted, quote, term;
     qint64 cursor=0, searchCursor=0;
     QString nick, peer, notice, number, trust = "new", state = "offline";
+    bool suspended=false;
     bool reading = false, encrypted = false, accountMode;
     bool roomSelected = false, roomsAvailable = false, groupSubmitting = false;
 };
