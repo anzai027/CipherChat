@@ -668,6 +668,16 @@ void GroupProof::transfer() {
     QVERIFY(!bob.saveFile(alice.address(),false,fileMessage,exported));
     QVERIFY(!bob.saveFile(alice.address(),false,fileMessage,folder.filePath("CON.txt")));
     QVERIFY(!bob.saveFile(alice.address(),false,fileMessage,folder.filePath("name:stream")));
+    const auto occupied=folder.filePath("occupied.png");
+    QVERIFY(bob.saveFile(alice.address(),false,fileMessage,occupied));
+    QFile sentinel(occupied);
+    QVERIFY(sentinel.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QCOMPARE(sentinel.write("existing"),8);
+    sentinel.close();
+    QTRY_COMPARE(incomingFile.size(),2);
+    QCOMPARE(incomingFile.takeLast().at(1).toString(),"blob_export");
+    QVERIFY(sentinel.open(QIODevice::ReadOnly));
+    QCOMPARE(sentinel.readAll(),"existing");
     QFile damaged(folder.filePath("attachments/"+cut.id+".blob"));
     QVERIFY(damaged.open(QIODevice::ReadWrite));
     QVERIFY(damaged.seek(damaged.size()-1));

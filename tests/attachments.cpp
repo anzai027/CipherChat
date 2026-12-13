@@ -52,6 +52,19 @@ private slots:
     void names();
     void cancelled();
     void storage();
+    void outputFailure() {
+        QTemporaryDir dir;
+        QFile input(dir.filePath("input")), cipher(dir.filePath("cipher"));
+        QVERIFY(put(input.fileName(),"synthetic"));
+        QVERIFY(input.open(QIODevice::ReadOnly));
+        auto description=describe(9);
+        Key key;
+        QCOMPARE(Codec::seal(input,cipher.fileName(),description,key),Error::Ok);
+        QVERIFY(cipher.open(QIODevice::ReadOnly));
+        const auto path=dir.filePath("missing/plain");
+        QCOMPARE(Codec::open(cipher,path,description,key),Error::Write);
+        QVERIFY(!QFile::exists(path));
+    }
     void freshKeys();
 };
 
