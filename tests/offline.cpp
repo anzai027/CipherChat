@@ -43,8 +43,9 @@ public:
             proof=message;
             return;
         }
+        if (message.type=="proof") QObject::connect(&session,&ClientSession::authenticated,&session,
+            [this,&session]{wires.insert(session.name,&session);},Qt::SingleShotConnection);
         router.route(session,message);
-        if (message.type=="proof" && !session.name.isEmpty()) wires.insert(session.name,&session);
     }
     void remove(ClientSession &session) override {
         if (wires.value(session.name)==&session) wires.remove(session.name);

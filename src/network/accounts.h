@@ -32,6 +32,11 @@ public:
                     const QList<QByteArray> &bundles);
 
 private:
+    friend class SecureRouter;
+    QByteArray credential(const QString &user);
+    static QByteArray compute(const QByteArray &digest,QByteArray password,bool create);
+    QString finish(const QUuid &id,int device,const QByteArray &key,const QString &user,
+                   const QString &name,const QByteArray &digest,bool create);
     bool createRelations();
     bool createSessions();
     QSqlDatabase db;

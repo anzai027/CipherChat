@@ -22,6 +22,7 @@ private:
 };
 
 class ClientSession : public QObject {
+    Q_OBJECT
 public:
     explicit ClientSession(QSslSocket *connection, QObject *parent);
     QSslSocket *socket;
@@ -29,6 +30,8 @@ public:
     Protocol protocol;
     QTimer deadline;
     quint64 last = 0;
+signals:
+    void authenticated();
 };
 
 class MessageRouter {

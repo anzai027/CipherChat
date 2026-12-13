@@ -120,7 +120,8 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     set_property(TEST cipherchat.profile_workload APPEND PROPERTY ENVIRONMENT "CIPHERCHAT_TIMING=1")
     qt_add_executable(auth_test ../../tests/auth.cpp)
     target_link_libraries(auth_test PRIVATE cipherchat_secure Qt6::Test)
-    add_test(NAME cipherchat.auth COMMAND auth_test)
+    set_target_properties(auth_test PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME cipherchat.auth COMMAND auth_test -o "${CMAKE_BINARY_DIR}/auth-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.auth PROPERTIES TIMEOUT 90
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")

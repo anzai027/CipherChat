@@ -4,6 +4,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QSqlQuery>
+#include <QSqlError>
 #include <sodium.h>
 
 namespace {
@@ -69,7 +70,47 @@ QString Accounts::enroll(const QUuid &id, int device, const QByteArray &key, con
     const auto normalized = username(user);
     if (id.isNull() || device < 1 || device > 127 || key.size() != 33 || normalized.isEmpty() ||
         name.isEmpty() || name.size() > 24 || !valid(password)) return "invalid_registration";
-    const auto digest = hash(password);
+    return finish(id,device,key,user,name,hash(password),true);
+}
+
+QByteArray Accounts::credential(const QString &user) {
+    if (!active) return {};
+    QSqlQuery query(db);
+    query.prepare("SELECT password FROM accounts WHERE username=?");
+    query.addBindValue(username(user));
+    if (!query.exec()) return {};
+    if (query.next()) return query.value(0).toByteArray();
+    return query.lastError().isValid() ? QByteArray{} : dummy;
+}
+
+QByteArray Accounts::compute(const QByteArray &digest,QByteArray password,bool create) {
+    QByteArray result;
+    if (valid(password)) {
+        if (create) result=hash(password);
+        else if (verify(digest,password)) result=digest;
+    }
+    sodium_memzero(password.data(),password.size());
+    return result;
+}
+
+QString Accounts::finish(const QUuid &id,int device,const QByteArray &key,const QString &user,
+                         const QString &name,const QByteArray &digest,bool create) {
+    if (!active) return "account_storage";
+    const auto normalized=username(user);
+    if (!create) {
+        if (digest.isEmpty()) return "invalid_credentials";
+        QSqlQuery query(db);
+        query.prepare("SELECT id,device,identity FROM accounts WHERE username=? AND password=?");
+        query.addBindValue(normalized);
+        query.addBindValue(digest);
+        if (!query.exec()) return "account_storage";
+        if (!query.next()) return "invalid_credentials";
+        if (query.value(0).toByteArray()!=id.toRfc4122() || query.value(1).toInt()!=device ||
+            query.value(2).toByteArray()!=key) return "account_device_conflict";
+        return {};
+    }
+    if (id.isNull() || device<1 || device>127 || key.size()!=33 || normalized.isEmpty() ||
+        name.isEmpty() || name.size()>24) return "invalid_registration";
     if (digest.isEmpty()) return "account_storage";
     QSqlQuery query(db);
     query.prepare("INSERT OR IGNORE INTO accounts(id,username,device,identity,password,name) "
@@ -83,16 +124,9 @@ QString Accounts::enroll(const QUuid &id, int device, const QByteArray &key, con
 
 QString Accounts::login(const QUuid &id, int device, const QByteArray &key,
                        const QString &user, const QByteArray &password) {
-    if (!active) return "account_storage";
-    QSqlQuery query(db);
-    query.prepare("SELECT id,device,identity,password FROM accounts WHERE username=?");
-    query.addBindValue(username(user));
-    if (!query.exec()) return "account_storage";
-    const bool exists = query.next();
-    if (!verify(exists ? query.value(3).toByteArray() : dummy, password) || !exists) return "invalid_credentials";
-    if (query.value(0).toByteArray() != id.toRfc4122() || query.value(1).toInt() != device ||
-        query.value(2).toByteArray() != key) return "account_device_conflict";
-    return {};
+    const auto stored=credential(user);
+    if (stored.isEmpty()) return "account_storage";
+    return finish(id,device,key,user,{},compute(stored,password,false),false);
 }
 
 QUuid Accounts::recoveryAccount(const QString &user,const QByteArray &password,const QByteArray &code) {

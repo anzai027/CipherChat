@@ -1,5 +1,6 @@
 #include "secure.h"
 #include "accounts.h"
+#include <QPointer>
 #include "spool.h"
 #include "timing.h"
 #include "engine.h"
@@ -138,12 +139,50 @@ bool SecureRouter::admit(const QString &user) {
     return true;
 }
 
+void SecureRouter::welcome(ClientSession &s,QByteArray ticket) {
+    auto &entry=entries[&s];
+    const auto profile=entry.profile;
+    const auto account=profile.value("account").toString();
+    const auto key=decode(profile.value("key"));
+    auto error=[&](QString reason){write(s,"error",{{"code",reason},{"id",QString{}}});};
+    if (accounts) {
+        entry.profile=accounts->profile(QUuid(account));
+        if (entry.profile.isEmpty()) return error("account_storage");
+    }
+    if (devices.contains(account) || !directory.bind(QUuid(account),profile.value("device").toInt(),key))
+        return error("identity_conflict");
+    if (accounts && ticket.isEmpty()) {
+        ticket=accounts->session(QUuid(account));
+        if (ticket.isEmpty()) return error("account_storage");
+    }
+    devices.insert(account,&s);
+    s.name = entry.profile.value("name").toString();
+    entry.online = true;
+    s.deadline.stop();
+    const auto stock = directory.available(QUuid(account));
+    entry.listed = stock > 0;
+    QJsonObject welcome{{"server",CIPHERCHAT_VERSION},{"stock",stock},{"epoch",directory.generation(QUuid(account))}};
+    if (accounts) welcome.insert("profile",entry.profile);
+    if (!ticket.isEmpty()) welcome.insert("session",QString::fromLatin1(ticket.toBase64()));
+    if (spool) {
+        welcome.insert("reliable",true);
+        if (accounts) welcome.insert("queue_status",true);
+    }
+    if (groups) welcome.insert("groups",true);
+    if (blobs) welcome.insert("attachments",true);
+    if (write(s,"welcome",welcome)) {
+        emit s.authenticated();
+        if (entry.listed || accounts) publish();
+        dispatch(s);
+    }
+}
+
 void SecureRouter::route(ClientSession &s, const Message &msg) {
     const auto &f = msg.fields;
     const auto id = f.value("id").toString();
     auto error = [&](QString reason) { write(s,"error",{{"code",reason},{"id",id.left(36)}}); };
     auto &entry = entries[&s];
-    if (entry.closing) return;
+    if (entry.closing || entry.checking) return;
     if (!entry.online) {
         if (msg.type == "hello" && entry.challenge.isEmpty()) {
             static const QRegularExpression nick(QStringLiteral("^[\\p{L}\\p{N}_-]{1,24}\\z"));
@@ -194,44 +233,42 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             } else {
                 if (mode != "register" && mode != "login") return error("authentication_required");
                 if (!admit(user)) return error("login_rate_limited");
-                const auto password = f.value("password").toString().toUtf8();
-                const auto issue = mode == "register" ?
-                    accounts->enroll(QUuid(account),profile.value("device").toInt(),key,user,name,password) :
-                    accounts->login(QUuid(account),profile.value("device").toInt(),key,user,password);
-                if (!issue.isEmpty()) return error(issue);
-                failures.remove(user.toLower());
+                const bool create=mode=="register";
+                auto password=f.value("password").toString().toUtf8();
+                if (password.size()<12 || password.size()>256)
+                    return error(create ? "invalid_registration" : "invalid_credentials");
+                if (checking>=6) return error("login_rate_limited");
+                const auto digest=create ? QByteArray{} : accounts->credential(user);
+                if (!create && digest.isEmpty()) return error("account_storage");
+                const QPointer<ClientSession> client(&s);
+                ++checking;
+                entry.checking=true;
+                pool.start([this,client,profile,digest,user,create,password=std::move(password)]() mutable {
+                    const auto result=Accounts::compute(digest,std::move(password),create);
+                    QMetaObject::invokeMethod(&callback,[this,client,profile,user,create,result] {
+                        --checking;
+                        if (!client || !entries.contains(client.data())) return;
+                        auto &row=entries[client.data()];
+                        if (!row.checking || row.closing || row.online || row.profile!=profile ||
+                            !client->deadline.isActive() || !client->socket->isEncrypted()) return;
+                        row.checking=false;
+                        const auto issue=accounts->finish(uuid(profile.value("account")),profile.value("device").toInt(),
+                            decode(profile.value("key")),user,profile.value("name").toString(),result,create);
+                        if (!issue.isEmpty()) {
+                            write(*client,"error",{{"code",issue},{"id",QString{}}});
+                            return;
+                        }
+                        failures.remove(user.toLower());
+                        welcome(*client,{});
+                    },Qt::QueuedConnection);
+                });
+                return;
             }
-            entry.profile = accounts->profile(QUuid(account));
-            if (entry.profile.isEmpty()) return error("account_storage");
         } else {
             for (const auto &e : std::as_const(entries))
-                if (e.online && e.profile.value("name") == name) return error("duplicate_name");
+                if (e.online && e.profile.value("name")==name) return error("duplicate_name");
         }
-        if (devices.contains(account) || !directory.bind(QUuid(account),profile.value("device").toInt(),key))
-            return error("identity_conflict");
-        if (accounts && ticket.isEmpty()) {
-            ticket=accounts->session(QUuid(account));
-            if (ticket.isEmpty()) return error("account_storage");
-        }
-        devices.insert(account,&s);
-        s.name = entry.profile.value("name").toString();
-        entry.online = true;
-        s.deadline.stop();
-        const auto stock = directory.available(QUuid(account));
-        entry.listed = stock > 0;
-        QJsonObject welcome{{"server",CIPHERCHAT_VERSION},{"stock",stock},{"epoch",directory.generation(QUuid(account))}};
-        if (accounts) welcome.insert("profile",entry.profile);
-        if (!ticket.isEmpty()) welcome.insert("session",QString::fromLatin1(ticket.toBase64()));
-        if (spool) {
-            welcome.insert("reliable",true);
-            if (accounts) welcome.insert("queue_status",true);
-        }
-        if (groups) welcome.insert("groups",true);
-        if (blobs) welcome.insert("attachments",true);
-        if (write(s,"welcome",welcome)) {
-            if (entry.listed || accounts) publish();
-            dispatch(s);
-        }
+        welcome(s,ticket);
         return;
     }
     const QUuid owner(entry.profile.value("account").toString());
