@@ -149,6 +149,7 @@ private slots:
         QCOMPARE(entry(bob).value("body").toString(),body);
         QCOMPARE(entry(carol).value("body").toString(),body);
         QTRY_VERIFY(entry(alice).value("status").toString().contains("2/2 已解密"));
+        QVERIFY(QStringList({"double","read"}).contains(entry(alice).value("mark").toString()));
         QTRY_COMPARE(alice.conversations()->rowCount(),3);
         alice.filter("课程项目");
         QCOMPARE(alice.conversations()->rowCount(),1);

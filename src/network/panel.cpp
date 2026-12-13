@@ -144,7 +144,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         connect(wire,&Messenger::delivered,this,[this](QString id){
             for (auto &row : history) if (row.value("id")==id) {
                 used.insert(row.value("account").toString());
-                if (!row.value("read").toBool()) row["status"]="对方设备已解密";
+                if (!row.value("read").toBool()) { row["status"]="对方设备已解密"; row["mark"]="double"; }
                 row["pending"]=false; row["retry"]=false; row["resend"]=false; row["delivered"]=true;
                 break;
             }
@@ -152,7 +152,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         });
         connect(wire,&Messenger::read,this,[this](QString id){
             for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
-                row["status"]="对方已读"; row["read"]=true; row["delivered"]=true;
+                row["mark"]="read"; row["status"]="对方已读"; row["read"]=true; row["delivered"]=true;
                 row["pending"]=false; row["retry"]=false; row["resend"]=false;
                 break;
             }
@@ -162,6 +162,8 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             for (auto &row : history) if (row.value("id")==id) {
                 if (ok) used.insert(row.value("account").toString());
                 if (row.value("delivered").toBool()) break;
+                row["mark"]=ok ? "saved" : why=="delivery_unknown" ? "unknown" :
+                    why=="message_expired" ? "expired" : why=="device_replaced" ? "invalid" : "failed";
                 if (ok) row["status"]=why=="queued" ? QStringLiteral("服务器已保存 · 待送达") :
                     why=="stored" ? QStringLiteral("服务器已保存 · 等待对方解密") : QStringLiteral("服务器已确认转发 · 等待对方解密");
                 else if (why=="message_expired" || why=="device_replaced") {
@@ -193,7 +195,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             for (auto it=queue.begin(); it!=queue.end(); ++it) {
                 const auto account=it.value().toObject().value("to").toString().section('/',0,0);
                 append(account,{{"mine",true},{"sender","本机"},{"id",it.key()},{"body","已保存的密文"},
-                                {"status","等待重试"},{"pending",true},{"retry",true}});
+                                {"status","等待重试"},{"mark","unknown"},{"pending",true},{"retry",true}});
             }
         });
     });
@@ -243,7 +245,7 @@ void Panel::replaceContact(QString account) {
             if (ok) {
                 used.remove(account);
                 for (auto &row : history) if (row.value("account")==account && row.value("pending").toBool()) {
-                    row["pending"]=false; row["retry"]=false; row["status"]="身份已更换 · 旧密文已取消";
+                    row["pending"]=false; row["retry"]=false; row["mark"]="invalid"; row["status"]="身份已更换 · 旧密文已取消";
                 }
                 notice="已接受新公钥，请再次核验安全号码";
             } else notice="无法更换联系人身份";
@@ -360,6 +362,8 @@ void Panel::load(qint64 before) {
                 row["sender"]=mine ? nick : names.value(id,id);
                 const auto progress=row.value("progress").toInt();
                 if (mine) {
+                    row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
+                        progress==-1 ? "expired" : progress==-2 ? "invalid" : "unknown";
                     row["status"]=progress>=3 ? QStringLiteral("对方已读") : progress==2 ? QStringLiteral("对方设备已解密") :
                         progress==1 ? QStringLiteral("服务器已保存 · 等待对方解密") :
                         progress==-1 ? QStringLiteral("服务器密文已过期") :
@@ -418,6 +422,10 @@ void Panel::loadGroup(qint64 before) {
                     if (read) status.append(QStringLiteral("%1 已读").arg(read));
                     if (saved) status.append(QStringLiteral("%1 待送达").arg(saved));
                     if (failed) status.append(QStringLiteral("%1 失效").arg(failed));
+                    const auto count=entries.size();
+                    row["mark"]=!count ? "unknown" : failed ? "invalid" : read==count ? "read" :
+                        decrypted==count ? "double" : decrypted+saved==count ? "saved" : "unknown";
+                    if (count>decrypted+saved+failed) status.append(QStringLiteral("%1 未确认").arg(count-decrypted-saved-failed));
                     row["status"]=status.join(QStringLiteral(" · "));
                     row["resend"]=failed>0 && !row.value("fileEnvelope").toBool();
                 }

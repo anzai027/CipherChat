@@ -118,6 +118,49 @@ ApplicationWindow {
         leftPadding: 12
         background: Rectangle { radius: 8; color: t.panel; border.color: field.activeFocus ? t.accent : t.line }
     }
+    component MessageStatus: AbstractButton {
+        id: receipt
+        required property string mark
+        required property string explanation
+        implicitWidth:32; implicitHeight:24
+        Accessible.name:explanation
+        ToolTip.visible:hovered || activeFocus
+        ToolTip.text:explanation
+        ToolTip.delay:250
+        property color tint:mark==="read" ? (t.dark ? "#69ceff" : "#006cca") :
+                            mark==="failed" || mark==="invalid" ? (t.dark ? "#ff9386" : "#b32c20") : (t.dark ? "#b4bebd" : "#606e72")
+        onTintChanged: symbol.requestPaint()
+        onMarkChanged: symbol.requestPaint()
+        contentItem: Canvas {
+            id:symbol
+            onPaint:{
+                const p=getContext("2d")
+                p.reset()
+                p.strokeStyle=receipt.tint
+                p.lineWidth=1.9
+                p.lineJoin="round"
+                p.lineCap="round"
+                const m=receipt.mark
+                p.beginPath()
+                if (m==="saved" || m==="read" || m==="double") {
+                    p.moveTo(4,12); p.lineTo(10,18); p.lineTo(21,6)
+                    if (m!=="saved") { p.moveTo(15,16); p.lineTo(17,18); p.lineTo(28,6) }
+                } else {
+                    p.arc(16,12,8,0,Math.PI*2)
+                    if (m==="failed") { p.moveTo(16,8); p.lineTo(16,12); p.moveTo(16,16); p.lineTo(16,16.2) }
+                    else if (m==="invalid") { p.moveTo(10,18); p.lineTo(22,6) }
+                    else if (m==="unknown") {
+                        p.moveTo(13,10); p.bezierCurveTo(13,5,23,8,16,13)
+                        p.moveTo(16,16); p.lineTo(16,16.2)
+                    } else {
+                        p.moveTo(16,7); p.lineTo(16,12); p.lineTo(20,14)
+                        if (m==="expired") { p.moveTo(9,19); p.lineTo(23,5) }
+                    }
+                }
+                p.stroke()
+            }
+        }
+    }
     component GroupAvatar: Rectangle {
         id: mosaic
         required property var faces
@@ -458,7 +501,7 @@ ApplicationWindow {
                                 Layout.fillWidth:true; spacing:4
                                 RowLayout {
                                     Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
-                                    Caption { text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),"MM-dd hh:mm") : ""; font.pixelSize:10 }
+                                    Caption { text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),win.width<850 ? "hh:mm" : "MM-dd hh:mm") : ""; font.pixelSize:10 }
                                 }
                                 RowLayout {
                                     Caption { Layout.fillWidth:true; elide:Text.ElideRight
@@ -643,11 +686,17 @@ ApplicationWindow {
                                         Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
                                         Action { visible:chat.accounts && !!entry.resend; text:win.inGroup ? "作为新消息发出" : "重新发送"
                                             onClicked:{ if (win.inGroup) { resendGroup.message=entry.id; resendGroup.open() } else chat.resend(entry.id) } }
-                                        Action { visible:win.inGroup && entry.mine; text:"送达详情"; onClicked:win.showDelivery(entry.id) }
+                                        Item { Layout.fillWidth:true }
+                                        MessageStatus {
+                                            visible:entry.mine && chat.accounts
+                                            mark:entry.mark || "sending"
+                                            explanation:entry.status || "正在发送"
+                                            onClicked:if (win.inGroup) win.showDelivery(entry.id); else ToolTip.show(explanation,2500)
+                                        }
                                         Action { visible:chat.accounts && !!entry.file; enabled:visible && chat.attachments && !chat.fileBusy && !chat.fileRetry
                                             text:"另存为"; onClicked:{ attachmentExport.suggest(entry) } }
                                     }
-                                    Caption { visible:entry.mine; text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                    Caption { visible:entry.mine && (!chat.accounts || ["invalid","failed","unknown","expired"].includes(entry.mark)); text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
                             }
                         }
