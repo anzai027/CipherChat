@@ -28,6 +28,7 @@ public:
     static bool validBundle(const QByteArray &key, const QByteArray &bundle);
     Result bundle();
     Result issue();
+    Result maintain() { return call(15); }
     Result trust(const QByteArray &key);
     Result establish(const QByteArray &bundle);
     Result encrypt(const QByteArray &plain);

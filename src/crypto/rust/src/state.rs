@@ -45,6 +45,8 @@ fn first() -> u32 {
 
 #[derive(Serialize, Deserialize)]
 struct Bundle {
+    #[serde(default = "first", skip_serializing_if = "initial")]
+    generation: u32,
     #[serde(default = "first")]
     slot: u32,
     registration: u32,
@@ -56,9 +58,11 @@ struct Bundle {
     proof: Vec<u8>,
 }
 
+fn initial(value: &u32) -> bool { *value == 1 }
+
 pub fn validate_bundle(data: &[u8], expected: &[u8]) -> Result<()> {
     let bundle: Bundle = serde_json::from_slice(data).map_err(|_| Error::Invalid)?;
-    if bundle.slot < 2 || !(1..16384).contains(&bundle.registration)
+    if bundle.generation == 0 || bundle.slot < 2 || !(1..16384).contains(&bundle.registration)
         || bundle.identity != expected || bundle.single.len() != 33
         || bundle.signed.len() != 33 || bundle.kyber.len() != 1569
         || bundle.signature.len() != 64 || bundle.proof.len() != 64
@@ -119,6 +123,8 @@ pub struct State {
     #[serde(default = "first")]
     serial: u32,
     #[serde(default)]
+    retired: BTreeMap<u32, (u64, u32, Vec<u8>)>,
+    #[serde(default)]
     reserve: BTreeMap<u32, (Vec<u8>, Vec<u8>)>,
     registration: u32,
     identity: Vec<u8>,
@@ -162,6 +168,7 @@ impl State {
         Ok(Self {
             version: 1,
             serial: 1,
+            retired: BTreeMap::new(),
             reserve: BTreeMap::new(),
             role,
             local: None,
@@ -177,6 +184,38 @@ impl State {
         })
     }
 
+    fn rotate(&mut self, now: u64) -> Result<bool> {
+        const DAY: u64 = 86_400_000;
+        let current = SignedPreKeyRecord::deserialize(&self.signed)?;
+        let birth = current.timestamp()?.epoch_millis();
+        let generation = u32::from(current.id()?);
+        if generation == 0 || now < birth { return Err(Error::Invalid); }
+        let mut changed = false;
+        if now - birth >= 7 * DAY {
+            let next = generation.checked_add(1).ok_or(Error::Invalid)?;
+            let pair = IdentityKeyPair::try_from(self.identity.as_slice())?;
+            let mut rng = OsRng.unwrap_err();
+            let keys = KeyPair::generate(&mut rng);
+            let signature = pair.private_key()
+                .calculate_signature(&keys.public_key.serialize(), &mut rng)
+                .map_err(|_| Error::Internal)?;
+            let record = SignedPreKeyRecord::new(next.into(), Timestamp::from_epoch_millis(now),
+                &keys, &signature).serialize()?;
+            let old = std::mem::replace(&mut self.signed, record);
+            self.retired.insert(generation, (now, self.serial, old));
+            changed = true;
+        }
+        self.retired.retain(|_, (end, last, _)| {
+            if now.saturating_sub(*end) < 15 * DAY { return true; }
+            self.reserve.retain(|slot, _| slot > last);
+            self.single = None;
+            self.kyber = None;
+            changed = true;
+            false
+        });
+        Ok(changed)
+    }
+
     async fn store(&self) -> Result<InMemSignalProtocolStore> {
         let remote = self
             .remote
@@ -190,9 +229,23 @@ impl State {
                 .save_pre_key(1.into(), &PreKeyRecord::deserialize(data)?)
                 .await?;
         }
-        store
-            .save_signed_pre_key(1.into(), &SignedPreKeyRecord::deserialize(&self.signed)?)
-            .await?;
+        let current = SignedPreKeyRecord::deserialize(&self.signed)?;
+        let mut id = u32::from(current.id()?);
+        if id == 0 || self.retired.len() > 3 || self.reserve.len() > 32 ||
+            self.reserve.keys().any(|slot| *slot < 2 || *slot > self.serial) {
+            return Err(Error::Invalid);
+        }
+        let mut cutoff = self.serial;
+        for (&generation, (_, last, bytes)) in self.retired.iter().rev() {
+            let key = SignedPreKeyRecord::deserialize(bytes)?;
+            if generation == 0 || generation.checked_add(1) != Some(id) || u32::from(key.id()?) != generation || *last > cutoff {
+                return Err(Error::Invalid);
+            }
+            store.save_signed_pre_key(key.id()?, &key).await?;
+            id = generation;
+            cutoff = *last;
+        }
+        store.save_signed_pre_key(current.id()?, &current).await?;
         if let Some(data) = &self.kyber {
             store
                 .save_kyber_pre_key(1.into(), &KyberPreKeyRecord::deserialize(data)?)
@@ -271,6 +324,13 @@ impl State {
         let now = SystemTime::now();
         let pair = store.get_identity_key_pair().await?;
         match op {
+            15 => {
+                if !data.is_empty() { return Err(Error::Invalid); }
+                let stamp = now.duration_since(UNIX_EPOCH).map_err(|_| Error::Internal)?.as_millis() as u64;
+                let changed = self.rotate(stamp)?;
+                let key = SignedPreKeyRecord::deserialize(&self.signed)?;
+                return encode(&(changed, u32::from(key.id()?), key.timestamp()?.epoch_millis()));
+            }
             1 => return Ok(pair.identity_key().serialize().into()),
             2 | 11 => {
                 let slot = if op == 11 {
@@ -307,8 +367,11 @@ impl State {
                         store.get_kyber_pre_key(1.into()).await?,
                     ),
                 };
-                let signed = store.get_signed_pre_key(1.into()).await?;
+                let signed = SignedPreKeyRecord::deserialize(&self.signed)?;
+                let generation = u32::from(signed.id()?);
+                if op == 2 && generation != 1 { return Err(Error::Invalid); }
                 let public = encode(&Bundle {
+                    generation,
                     slot,
                     registration: self.registration,
                     identity: pair.identity_key().serialize().into(),
@@ -409,7 +472,7 @@ impl State {
                         b.slot.into(),
                         PublicKey::deserialize(&b.single).map_err(|_| Error::Invalid)?,
                     )),
-                    1.into(),
+                    b.generation.into(),
                     PublicKey::deserialize(&b.signed).map_err(|_| Error::Invalid)?,
                     b.signature,
                     b.slot.into(),
@@ -514,6 +577,43 @@ mod tests {
         let bytes = record.current_pq_state().unwrap();
         let state = spqr::proto::pq_ratchet::PqRatchetState::decode(bytes.as_slice()).unwrap();
         state.chain.unwrap().current_epoch
+    }
+
+    #[test]
+    fn rotation() {
+        async {
+            const DAY: u64 = 86_400_000;
+            let mut alice = State::new(0)?;
+            let mut bob = State::new(1)?;
+            let mut legacy = serde_json::to_value(&bob).unwrap();
+            legacy.as_object_mut().unwrap().remove("retired");
+            bob.run(8, &encode(&legacy)?).await?;
+            let identity = bob.run(1, &[]).await?;
+            alice.run(3, &identity).await?;
+            bob.run(3, &alice.run(1, &[]).await?).await?;
+            let first = bob.run(11, &[]).await?;
+            alice.run(4, &first).await?;
+            let delayed = alice.run(5, b"old").await?;
+            let birth = SignedPreKeyRecord::deserialize(&bob.signed)?.timestamp()?.epoch_millis();
+            assert!(!bob.rotate(birth + 7 * DAY - 1)?);
+            assert!(bob.rotate(birth + 7 * DAY)?);
+            assert!(bob.rotate(birth).is_err());
+            let saved = bob.run(7, &[]).await?;
+            let mut expired = State::new(1)?;
+            expired.run(8, &saved).await?;
+            expired.rotate(birth + 22 * DAY)?;
+            assert!(expired.run(6, &delayed).await.is_err());
+            bob.run(8, &saved).await?;
+            assert_eq!(identity, bob.run(1, &[]).await?);
+            assert_eq!(bob.run(6, &delayed).await?, b"old");
+            let reply = bob.run(5, b"reply").await?;
+            assert_eq!(alice.run(6, &reply).await?, b"reply");
+            let new = bob.run(11, &[]).await?;
+            validate_bundle(&new, &identity)?;
+            alice.run(4, &new).await?;
+            assert_eq!(bob.run(6, &alice.run(5, b"new").await?).await?, b"new");
+            Ok::<(), Error>(())
+        }.now_or_never().unwrap().unwrap();
     }
 
     #[test]

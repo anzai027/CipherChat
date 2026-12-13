@@ -81,6 +81,12 @@ private slots:
         QVERIFY(!restored.select(z, y).ok());
         QCOMPARE(restored.trust(c.identity().data).error, Error::Identity);
     }
+    void maintenance() {
+        const auto before=alice->save();
+        QVERIFY(before.ok());
+        QVERIFY(alice->maintain().ok());
+        QCOMPARE(alice->save().data,before.data);
+    }
     void reserves() {
         CryptoEngine a(Role::Alice), b(Role::Alice), c(Role::Alice);
         CryptoEngine::Endpoint x{QUuid::createUuid(), 1}, y{QUuid::createUuid(), 2}, z{QUuid::createUuid(), 3};

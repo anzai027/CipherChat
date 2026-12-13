@@ -16,6 +16,7 @@ public:
     bool registerAccount();
     Result sign(const QByteArray &digest) { return active ? engine.sign(digest) : Result{CryptoEngine::Error::Internal, {}}; }
     Result issue();
+    Result maintain();
     bool session(const CryptoEngine::Endpoint &peer);
     bool verified(const CryptoEngine::Endpoint &peer);
     bool verify(const CryptoEngine::Endpoint &peer, const QByteArray &number);

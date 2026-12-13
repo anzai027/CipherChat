@@ -76,7 +76,7 @@ pub unsafe extern "C" fn cc_call(
         if op == 255 {
             panic!("test");
         }
-        if !(1..=14).contains(&op) {
+        if !(1..=15).contains(&op) {
             return Err(Error::Invalid);
         }
         let data = if size == 0 {

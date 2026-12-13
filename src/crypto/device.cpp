@@ -87,6 +87,17 @@ bool Device::registerAccount() {
     if (!persist()) active=false;
     return active;
 }
+Device::Result Device::maintain() {
+    if (!active) return failed(Error::Internal);
+    auto result=engine.maintain();
+    if (!result.ok()) return result;
+    const auto data=QJsonDocument::fromJson(result.data).array();
+    if (data.size()!=3 || !data.first().isBool() || (data.first().toBool() && !persist())) {
+        active=false;
+        return failed(Error::Internal);
+    }
+    return result;
+}
 Device::Result Device::issue() {
     const timing::Scope measure(timing::Step::Stock);
     return change([&] { return engine.issue(); });
