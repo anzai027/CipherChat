@@ -94,7 +94,7 @@ if(CIPHERCHAT_CRYPTO)
         add_test(NAME cipherchat.directory COMMAND directory_test)
         qt_add_executable(privacy_test ../../tests/privacy.cpp)
         set_target_properties(privacy_test PROPERTIES WIN32_EXECUTABLE FALSE)
-        target_link_libraries(privacy_test PRIVATE cipherchat_secure Qt6::Test Qt6::Gui)
+        target_link_libraries(privacy_test PRIVATE cipherchat_panel Qt6::Test Qt6::Gui)
         add_test(NAME cipherchat.privacy COMMAND privacy_test)
         set_tests_properties(cipherchat.directory cipherchat.privacy PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")

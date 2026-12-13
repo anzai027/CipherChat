@@ -471,6 +471,24 @@ void GroupProof::blobs() {
     QCOMPARE(accounts.relate(QUuid(alice.account()),QUuid(bob.account()),"request"),QString{});
     QCOMPARE(accounts.relate(QUuid(bob.account()),QUuid(alice.account()),"accept"),QString{});
 
+    const auto issued=alice.client.crypto.issue();
+    QVERIFY(issued.ok());
+    const auto uploadId=QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const Message uploadFrame{"upload",{{"id",uploadId},{"bundle",QString::fromLatin1(issued.data.toBase64())}}};
+    QVERIFY(Protocol::write(alice.socket,uploadFrame));
+    QTRY_COMPARE(alice.find("published",uploadId).fields.value("stock").toInt(),1);
+    alice.inbox.clear();
+    QVERIFY(Protocol::write(alice.socket,uploadFrame));
+    QTRY_COMPARE(alice.find("published",uploadId).fields.value("stock").toInt(),1);
+    const QJsonObject destination{{"to",alice.account()},{"generation",1}};
+    const auto request=bob.request("claim",destination);
+    QTRY_COMPARE(bob.find("bundle",request).type,"bundle");
+    QVERIFY(QByteArray::fromBase64(bob.find("bundle",request).fields.value("material").toString().toLatin1())==issued.data);
+    alice.inbox.clear();
+    QVERIFY(Protocol::write(alice.socket,uploadFrame));
+    QTRY_COMPARE(alice.find("published",uploadId).fields.value("stock").toInt(-1),0);
+    const auto exhausted=bob.request("claim",destination);
+    QTRY_COMPARE(bob.find("error",exhausted).fields.value("code"),"no_prekey");
     const QByteArray body=QByteArray(30000,'-')+"synthetic file body";
     QFile source(folder.filePath("source")), cipher(folder.filePath("cipher"));
     QVERIFY(source.open(QIODevice::WriteOnly));
