@@ -724,3 +724,7 @@ ctest --test-dir <Release 构建目录> -j 1 --output-on-failure --no-tests=erro
 在 Windows x64 Release 调用 `cmake --build build/v060-dev --target attachments_test` 后，`ctest --test-dir build/v060-dev -R "^cipherchat[.]attachments_format$" --output-on-failure --no-tests=error` 通过 1/1。Qt Test 的 44 个通过条目包含 42 个数据及业务场景和两项测试框架生命周期。0 至 100 MiB 的合成文件逐字节一致。测试包含密文篡改、长度与顺序错误、错误密钥、错误附件描述、缺失最终标记、取消及 I/O 失败。历史回归与附件传输验收由后续阶段执行。
 
 Windows x64 Release 的附件格式与仓库专项复跑通过 2/2，6.00 秒。仓库专项包括三个 TLS 客户端的权限检查、重开与 SQLite 故障注入、两个正式账号的私聊传输。发送端上传 70,070 字节密文，通过实际 Signal 会话交付测试附件描述，接收端下载后逐字节还原 70,000 字节。记录开发构建期间一次 LNK1104，当时前一轮 CTest 正在使用 groups_test.exe。待测试退出后串行重建通过。此前定向回归 6/6，包括设备恢复、账号认证、群状态及进程崩溃专项，96.74 秒。
+
+## v0.6.1 传输与桌面候选
+
+早期提交 1ef66d9 在独立 Release 构建通过当时的 21/21，耗时 1010.69 秒。后续测试新增 20 人附件和 100 MiB 传输两个入口。Windows 早期导出失败与临时文件句柄有关，改用 QTemporaryFile::rename 后导出和拒绝覆盖通过。容量测试初版引用未定义的 page，改用 groupHistory。开发目录执行 cmake --build build/v060-dev 和 ctest --test-dir build/v060-dev -j 1 --output-on-failure --no-tests=error 并分批用 -R 选择入口。desktop、attachments_format、panel、attachments_storage 四项通过，30.56 秒。attachments_capacity 和 attachments_large 两项通过，97.61 秒。增加设备替换断言后单跑 attachments_storage 通过，8.33 秒。各轮检查点不同，不能相加当作最终全量结果。[专项证据与人工步骤](v0.6.1-acceptance.md)
