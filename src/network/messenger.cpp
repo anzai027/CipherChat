@@ -425,10 +425,29 @@ bool Messenger::groupClear(const QString &room) {
     return true;
 }
 
-QString Messenger::sendGroup(const QString &room,const QString &text,const QString &reply) {
+std::optional<Messenger::BlobGroup> Messenger::groupAttachment(const QString &room) {
+    const auto state=groups ? groups->state(QUuid(room)) : nullptr;
+    if (!blobsReady || phase!=4 || !state || state->closed() || token(state->group())!=room ||
+        groupBlocked.contains(room)) return {};
+    auto people=state->members();
+    if (people.take(groupLocal.account)!=groupLocal || people.isEmpty()) return {};
+    QJsonArray peers;
+    for (const auto &member : std::as_const(people)) {
+        if (!groupPin(member)) return {};
+        peers.append(token(member.account));
+    }
+    return BlobGroup{{state->group(),QUuid::createUuid(),state->epoch(),state->head()},peers};
+}
+
+QString Messenger::sendGroup(const QString &room,const QString &text,const QString &reply,const Device::Group *expected) {
     const auto state=groups ? groups->state(QUuid(room)) : nullptr;
     if (phase!=4 || !history || !state || state->closed() || token(state->group())!=room || groupBlocked.contains(room) ||
         text.isEmpty() || text.toUtf8().size()>8192) { emit notice("group_unavailable"); return {}; }
+    if (expected && (!expected->valid() || state->group()!=expected->room ||
+                     state->epoch()!=expected->epoch || state->head()!=expected->head)) {
+        emit notice("group_epoch_mismatch");
+        return {};
+    }
     auto people=state->members();
     if (people.take(groupLocal.account)!=groupLocal || people.isEmpty()) { emit notice("group_unavailable"); return {}; }
     QJsonArray targets;
@@ -436,7 +455,8 @@ QString Messenger::sendGroup(const QString &room,const QString &text,const QStri
         if (!groupPin(target)) { emit notice("group_identity_unverified"); return {}; }
         targets.append(QJsonArray{token(QUuid::createUuid()),target.encode()});
     }
-    const Device::Group group{state->group(),QUuid::createUuid(),state->epoch(),state->head()};
+    const Device::Group group=expected ? *expected :
+        Device::Group{state->group(),QUuid::createUuid(),state->epoch(),state->head()};
     const auto draft=flushGroups() ? history->groupCreate(group,text,reply,targets) : History::Draft::Failed;
     if (draft!=History::Draft::Saved) {
         emit notice(draft==History::Draft::Full ? "group_queue_full" : "group_history_unavailable");

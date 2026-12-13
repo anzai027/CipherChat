@@ -14,7 +14,7 @@ bool BlobTransfer::request(Step next,QString type,QJsonObject fields) {
     return true;
 }
 
-bool BlobTransfer::upload(const QUuid &blob,const QString &cipher,const QJsonArray &peers,const QJsonArray &group) {
+bool BlobTransfer::upload(const QUuid &blob,const QString &cipher,const QJsonArray &peers,const QJsonArray &group,bool restart) {
     if (step!=Step::Idle || blob.isNull()) return false;
     auto file=std::make_unique<QFile>(cipher);
     if (!file->open(QIODevice::ReadOnly) || file->isSequential() ||
@@ -22,7 +22,9 @@ bool BlobTransfer::upload(const QUuid &blob,const QString &cipher,const QJsonArr
         file->size()>Attachment::Codec::sealedSize(Attachment::limit)) return false;
     id=blob;
     size=file->size();
-    if (!request(Step::Begin,"blob_begin",{{"bytes",size},{"peers",peers},{"group",group}})) return false;
+    QJsonObject fields{{"bytes",size},{"peers",peers},{"group",group}};
+    if (restart) fields.insert("restart",true);
+    if (!request(Step::Begin,"blob_begin",fields)) return false;
     input=std::move(file);
     return true;
 }
@@ -68,6 +70,7 @@ void BlobTransfer::answer(const QString &type,const QJsonObject &fields) {
     }
     if (step==Step::Begin || step==Step::Chunk) {
         if (type!="blob_ack") return done("blob_invalid");
+        if (step==Step::Begin && fields.value("committed")==true) return done();
         pos+=sent;
     } else if (step==Step::Stat) {
         if (type!="blob_info" || fields.value("bytes").toInteger(-1)!=size) return done("blob_size");

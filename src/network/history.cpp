@@ -1,4 +1,5 @@
 #include "history.h"
+#include "attachment.h"
 #include "timing.h"
 #include <QDateTime>
 #include <QFileInfo>
@@ -156,7 +157,13 @@ QVariantMap History::page(const QString &peer,qint64 before,const QString &searc
         const auto body=QJsonDocument::fromJson(decrypt(query.value(5).toByteArray(),aad(peer,id,mine))).object();
         const auto text=body.value("body").toString();
         if (text.isEmpty()) return {{"error",true}};
-        if (!search.isEmpty() && !text.contains(search,Qt::CaseInsensitive)) continue;
+        if (!search.isEmpty()) {
+            Attachment::Description file;
+            const auto match=Attachment::encoded(text) ?
+                Attachment::inspect(text,file) && file.name.contains(search,Qt::CaseInsensitive) :
+                text.contains(search,Qt::CaseInsensitive);
+            if (!match) continue;
+        }
         rows.prepend(QVariantMap{{"account",peer},{"id",id},{"mine",mine},{"body",text},
                  {"reply",body.value("reply").toString()},{"progress",query.value(4)},
                  {"time",QDateTime::fromMSecsSinceEpoch(query.value(3).toLongLong()).toString("MM-dd HH:mm")}});
@@ -368,7 +375,13 @@ QVariantMap History::groupPage(const QString &room,qint64 before,const QString &
             roomContext(owner,room,message,sender,query.value(3).toString()))).object();
         const auto text=body.value("body").toString();
         if (text.isEmpty()) return {{"error",true}};
-        if (!search.isEmpty() && !text.contains(search,Qt::CaseInsensitive)) continue;
+        if (!search.isEmpty()) {
+            Attachment::Description file;
+            const auto match=Attachment::encoded(text) ?
+                Attachment::inspect(text,file) && file.name.contains(search,Qt::CaseInsensitive) :
+                text.contains(search,Qt::CaseInsensitive);
+            if (!match) continue;
+        }
         QVariantList states;
         if (sender==token(owner)) {
             QSqlQuery details(db);
@@ -397,6 +410,20 @@ bool History::groupOriginal(const Device::Group &group,const QString &id,const G
                                         roomContext(owner,room,message,sender,message))).object();
     return body.value("group")==group.encode() &&
            body.value("targets").toArray().contains(QJsonArray{id,member.encode()});
+}
+
+QString History::attachment(const QString &room,const QString &id,bool group) {
+    if (!active || !uuid(room) || !uuid(id)) return {};
+    QSqlQuery query(db);
+    if (!query.prepare(group ? "SELECT cipher,sender,delivery FROM room_history WHERE room=? AND message=? AND hidden=0"
+                             : "SELECT cipher,mine FROM history WHERE peer=? AND message=?")) return {};
+    query.addBindValue(room);
+    query.addBindValue(id);
+    if (!query.exec() || !query.next()) return {};
+    const auto context=group ? roomContext(owner,room,id,query.value(1).toString(),query.value(2).toString()) :
+                               aad(room,id,query.value(1).toBool());
+    const auto body=QJsonDocument::fromJson(decrypt(query.value(0).toByteArray(),context)).object().value("body").toString();
+    return !query.next() && !query.lastError().isValid() && Attachment::encoded(body) ? body : QString{};
 }
 
 QJsonArray History::groupUnread(const QString &room) {

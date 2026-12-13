@@ -1,4 +1,5 @@
 #include "device.h"
+#include "attachment.h"
 #include "timing.h"
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -271,7 +272,8 @@ Device::Result Device::seal(const CryptoEngine::Endpoint &peer, const QUuid &id,
     return change([&] {
         auto result = select(peer);
         if (!result.ok()) return result;
-        QJsonObject content{{"v",1},{"type","chat"},{"id",token(id)},{"from",label(local)},
+        QJsonObject content{{"v",1},{"type",body.startsWith(Attachment::marker) ? "attachment" : "chat"},
+                            {"id",token(id)},{"from",label(local)},
                             {"to",label(peer)},{"body",QString::fromLatin1(body.toBase64())}};
         if (group) content.insert("group",group->encode());
         if (!reply.isEmpty()) content.insert("reply",reply);
@@ -333,12 +335,14 @@ Device::Result Device::open(const CryptoEngine::Endpoint &peer, const QUuid &id,
         const bool delivery = content.value("type")=="receipt";
         const bool read = content.value("type")=="read";
         const bool confirmation=delivery || read;
+        const auto type=content.value("type");
+        const bool attachment=body && body.decoded.startsWith(Attachment::marker);
         const bool quoted=content.contains("reply");
         const auto reply=content.value("reply").toString();
         if (content.size() != 6 + int(quoted) + int(group != nullptr) || content.value("group") != context ||
             (group && confirmation!=expected) ||
             (quoted && (confirmation || QUuid(reply).isNull() || token(QUuid(reply))!=reply)) ||
-            content.value("v") != 1 || (!confirmation && content.value("type") != "chat") ||
+            content.value("v") != 1 || (!confirmation && type!=(attachment ? "attachment" : "chat")) ||
             content.value("id") != token(id) || content.value("from") != label(peer) ||
             content.value("to") != label(local) || !body || body.decoded.isEmpty() || body.decoded.size() > 8192) {
             if (!engine.restore(before.data).ok()) active = false;

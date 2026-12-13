@@ -48,7 +48,8 @@ void SecureRouter::attachment(ClientSession &session,const Message &message,cons
         return groups && group && groups->authorize(*group,owner,peer,past,false).isEmpty();
     };
 
-    if (message.type=="blob_begin" && fields.size()==4 && fields.value("peers").isArray() &&
+    const bool restart=fields.value("restart")==true;
+    if (message.type=="blob_begin" && fields.size()==4+int(restart) && fields.value("peers").isArray() &&
         fields.value("group").isArray()) {
         const auto peers=fields.value("peers").toArray(), context=fields.value("group").toArray();
         if (peers.isEmpty() || peers.size()>(context.isEmpty() ? 1 : 19)) return fail("blob_invalid");
@@ -63,8 +64,14 @@ void SecureRouter::attachment(ClientSession &session,const Message &message,cons
             targets.append(QJsonValue(peer.encode()));
         }
         const QJsonObject route{{"sender",actor.encode()},{"group",context},{"targets",targets}};
-        return saved(blobs->begin(actor.account,id,fields.value("bytes").toInteger(-1),
-                                  QJsonDocument(route).toJson(QJsonDocument::Compact),now));
+        const auto binding=QJsonDocument(route).toJson(QJsonDocument::Compact);
+        const auto length=fields.value("bytes").toInteger(-1);
+        if (restart) {
+            const auto existing=blobs->lookup(id,now);
+            if (existing.owner==actor.account && existing.route==binding && existing.size==length)
+                return send("blob_ack",{{"committed",true}});
+        }
+        return saved(blobs->begin(actor.account,id,length,binding,now,restart));
     }
 
     const bool upload=message.type=="blob_chunk" || message.type=="blob_finish" || message.type=="blob_cancel";

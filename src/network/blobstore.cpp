@@ -76,12 +76,17 @@ BlobStore::Record BlobStore::lookup(const QUuid &id,qint64 now) {
     return record;
 }
 
-QString BlobStore::begin(const QUuid &owner,const QUuid &id,qint64 size,const QByteArray &route,qint64 now) {
+QString BlobStore::begin(const QUuid &owner,const QUuid &id,qint64 size,const QByteArray &route,qint64 now,bool restart) {
     if (!active) return "blob_storage";
     if (owner.isNull() || id.isNull() || size<Attachment::Codec::sealedSize(0) ||
         size>Attachment::Codec::sealedSize(Attachment::limit) || route.isEmpty() || route.size()>16384)
         return "blob_invalid";
-    if (uploads.contains(id) || QFileInfo::exists(path(id))) return "blob_conflict";
+    if (QFileInfo::exists(path(id))) return "blob_conflict";
+    if (const auto found=uploads.find(id); found!=uploads.end()) {
+        const auto &record=found->second.record;
+        if (!restart || record.owner!=owner || record.size!=size || record.route!=route) return "blob_conflict";
+        if (!cancel(owner,id)) return "blob_storage";
+    }
     QSqlQuery query(db);
     query.prepare("SELECT coalesce(sum(bytes),0),coalesce(sum(CASE WHEN owner=? THEN bytes END),0),"
                   "count(*) FROM objects WHERE id<>?");

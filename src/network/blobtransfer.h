@@ -14,7 +14,7 @@ class BlobTransfer final : public QObject {
 public:
     explicit BlobTransfer(Messenger &wire);
     ~BlobTransfer() override = default;
-    bool upload(const QUuid &id,const QString &cipher,const QJsonArray &peers,const QJsonArray &group={});
+    bool upload(const QUuid &id,const QString &cipher,const QJsonArray &peers,const QJsonArray &group={},bool restart=false);
     bool download(const QUuid &id,qint64 size,const QString &staging);
     void cancel();
 signals:

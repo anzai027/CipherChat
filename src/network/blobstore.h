@@ -27,7 +27,7 @@ public:
     ~BlobStore();
     Q_DISABLE_COPY_MOVE(BlobStore)
     bool ready() const { return active; }
-    QString begin(const QUuid &owner,const QUuid &id,qint64 size,const QByteArray &route,qint64 now);
+    QString begin(const QUuid &owner,const QUuid &id,qint64 size,const QByteArray &route,qint64 now,bool restart=false);
     QString append(const QUuid &owner,const QUuid &id,qint64 offset,QByteArrayView bytes);
     QString finish(const QUuid &owner,const QUuid &id,qint64 now);
     bool cancel(const QUuid &owner,const QUuid &id);

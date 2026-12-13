@@ -2,6 +2,8 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopeGuard>
@@ -106,6 +108,35 @@ bool Key::import(QByteArrayView value) {
 
 QByteArrayView Key::view() const {
     return ready ? QByteArrayView(reinterpret_cast<const char *>(bytes.data()),bytes.size()) : QByteArrayView{};
+}
+
+bool encoded(QStringView body) {
+    return body.startsWith(QLatin1StringView(marker));
+}
+
+QString envelope(const Description &description,const Key &key) {
+    if (!description.valid() || key.view().isEmpty()) return {};
+    auto secret=key.view().toByteArray();
+    const auto clear=qScopeGuard([&]{ sodium_memzero(secret.data(),secret.size()); });
+    const QJsonObject object{{"attachment",description.attachment.toString(QUuid::WithoutBraces)},
+        {"blob",description.blob.toString(QUuid::WithoutBraces)},{"size",description.size},
+        {"name",description.name},{"media",description.media},{"key",QString::fromLatin1(secret.toBase64())}};
+    return QString::fromLatin1(marker)+QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
+}
+
+bool inspect(QStringView body,Description &description,Key *key) {
+    if (!encoded(body) || body.size()>2048) return false;
+    const auto object=QJsonDocument::fromJson(body.sliced(sizeof(marker)-1).toUtf8()).object();
+    Description parsed{QUuid(object.value("attachment").toString()),QUuid(object.value("blob").toString()),
+        object.value("size").toInteger(-1),object.value("name").toString(),object.value("media").toString()};
+    if (object.size()!=6 || !parsed.valid() ||
+        object.value("attachment")!=parsed.attachment.toString(QUuid::WithoutBraces) ||
+        object.value("blob")!=parsed.blob.toString(QUuid::WithoutBraces)) return false;
+    auto secret=QByteArray::fromBase64(object.value("key").toString().toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+    const auto clear=qScopeGuard([&]{ sodium_memzero(secret.data(),secret.size()); });
+    if (secret.size()!=32 || (key && !key->import(secret))) return false;
+    description=std::move(parsed);
+    return true;
 }
 
 qint64 Codec::sealedSize(qint64 size) {

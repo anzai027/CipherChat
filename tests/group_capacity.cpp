@@ -1,4 +1,5 @@
 #include "accounts.h"
+#include "blobstore.h"
 #include "directory.h"
 #include "groupledger.h"
 #include "messenger.h"
@@ -17,6 +18,8 @@
 #include <array>
 #include <cstdio>
 #include <QScopeGuard>
+#include <QSignalSpy>
+#include <QFile>
 
 namespace {
 constexpr int size=20;
@@ -31,12 +34,15 @@ bool wait(const std::function<bool()> &ready,int timeout=deadline) {
 
 class Meter final : public MessageRouter {
 public:
-    Meter(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &groups)
-        : router(path,&accounts,&spool,&groups) {}
+    Meter(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &groups,BlobStore &blobs)
+        : router(path,&accounts,&spool,&groups,&blobs) {}
 
     void route(ClientSession &session,const Message &message) override {
         if (message.type=="hello") ++hellos;
         if (message.type=="proof") ++proofs;
+        if (message.type=="blob_finish") ++objects;
+        if (message.type=="blob_chunk") upload+=QByteArray::fromBase64(
+            message.fields.value("data").toString().toLatin1()).size();
         if (message.type=="group_send" && message.fields.value("receipt").toBool() &&
             session.name==fault && waiting.isEmpty()) {
             waiting=message.fields;
@@ -54,7 +60,10 @@ public:
             if (frames.contains(id)) {
                 ++retries;
                 if (frames.value(id)!=hash) ++changed;
-            } else frames.insert(id,hash);
+            } else {
+                frames.insert(id,hash);
+                envelopes+=QByteArray::fromBase64(message.fields.value("cipher").toString().toLatin1()).size();
+            }
         }
         router.route(session,message);
         if (observe) observe();
@@ -64,6 +73,8 @@ public:
     QHash<QString,QByteArray> frames;
     int retries=0, changed=0, hellos=0, proofs=0, receiptRetries=0;
     QString fault;
+    int objects=0;
+    qint64 upload=0,envelopes=0;
     QJsonObject waiting;
     std::function<void()> observe;
 
@@ -116,9 +127,10 @@ int main(int argc,char **argv) {
     Spool spool(path);
     Directory directory(path);
     GroupLedger groups(path);
-    Meter meter(path,accounts,spool,groups);
+    BlobStore blobs(temp.path());
+    Meter meter(path,accounts,spool,groups,blobs);
     ChatServer server(&meter);
-    if (!accounts.ready() || !spool.ready() || !directory.ready() || !groups.ready() ||
+    if (!accounts.ready() || !spool.ready() || !directory.ready() || !groups.ready() || !blobs.ready() ||
         !server.start(cert+"/server.pem",cert+"/server.key",0).isEmpty()) return 2;
 
     std::array<Client,size> clients;
@@ -190,6 +202,61 @@ int main(int argc,char **argv) {
     const auto current=[&](const Client &client){return client.room.value("epoch")==size*2-1;};
     if (!wait([&]{return std::all_of(clients.cbegin(),clients.cend(),current);},15000))
         return fail("sync");
+    if (app.arguments().contains("--attachments")) {
+        const auto cpu=[]() -> qint64 {
+            FILETIME created,exited,kernel,user;
+            if (!GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user)) return -1;
+            const auto ticks=[](FILETIME t) { return (quint64(t.dwHighDateTime)<<32)+t.dwLowDateTime; };
+            return (ticks(kernel)+ticks(user))/10000;
+        };
+        const auto before=cpu();
+        const QByteArray body(1024*1024,'x');
+        QFile source(temp.filePath("test-file.dat"));
+        if (!source.open(QIODevice::WriteOnly) || source.write(body)!=body.size() || !source.flush())
+            return fail("attachment source");
+        source.close();
+        QSignalSpy result(owner.wire.get(),&Messenger::fileComplete);
+        const auto start=clock.elapsed();
+        if (!owner.wire->sendFile(room,true,source.fileName()) || !wait([&]{ return !result.isEmpty(); }) ||
+            result.at(0).at(0).toString()!="envelope_attempted") return fail("attachment upload");
+        const auto uploaded=clock.elapsed()-start;
+        QVariantMap row;
+        if (!wait([&] {
+            const auto rows=owner.wire->groupHistory(room,0).value("rows").toList();
+            if (rows.size()!=1) return false;
+            row=rows.first().toMap();
+            const auto states=row.value("targets").toList();
+            return states.size()==size-1 && std::all_of(states.cbegin(),states.cend(),[](const auto &value){
+                return value.toMap().value("progress").toInt()>=2;
+            });
+        })) return fail("attachment Signal acknowledgements");
+        const auto delivered=clock.elapsed()-start;
+        const auto message=row.value("id").toString();
+        std::array<std::unique_ptr<QSignalSpy>,size> final;
+        for (int i=1;i<size;++i) {
+            auto &receiver=*clients[i].wire;
+            final[i]=std::make_unique<QSignalSpy>(&receiver,&Messenger::fileComplete);
+            if (!receiver.saveFile(room,true,message,temp.filePath(QString("export-%1.dat").arg(i))))
+                return fail("start download "+QString::number(i));
+        }
+        if (!wait([&]{return std::all_of(final.cbegin()+1,final.cend(),[](const auto &spy){return !spy->isEmpty();});}))
+            return fail("attachment download");
+        for (int i=1;i<size;++i) {
+            QFile file(temp.filePath(QString("export-%1.dat").arg(i)));
+            if (final[i]->at(0).at(0).toString()!="authenticated" || !file.open(QIODevice::ReadOnly) || file.readAll()!=body)
+                return fail("verify attachment "+QString::number(i));
+        }
+        if (meter.frames.size()!=size-1 || meter.objects!=1 || meter.envelopes<=0 || meter.upload!=1048940 || before<0 || cpu()<before) return fail("attachment accounting");
+        PROCESS_MEMORY_COUNTERS memory{};
+        if (!GetProcessMemoryInfo(GetCurrentProcess(),&memory,sizeof(memory))) return fail("process memory");
+        output({{"result","pass"},{"members",size},{"plain_bytes",body.size()},{"upload_cipher_bytes",meter.upload},
+                {"process_cpu_ms",cpu()-before},{"ciphertext_objects",meter.objects},{"signal_envelopes",meter.frames.size()},
+                {"signal_cipher_bytes",meter.envelopes},{"verified_exports",size-1},
+                {"upload_ms",uploaded},{"signal_delivery_ms",delivered-uploaded},
+                {"all_downloads_ms",clock.elapsed()-start-delivered},
+                {"process_peak_working_set",qint64(memory.PeakWorkingSetSize)}});
+        return 0;
+    }
     const auto stock=[&](const QString &stage) {
         QJsonArray values;
         for (const auto &client : clients) values.append(directory.available(QUuid(client.id)));

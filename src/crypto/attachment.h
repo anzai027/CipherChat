@@ -11,6 +11,7 @@ class QFile;
 namespace Attachment {
 inline constexpr qint64 chunk = 64 * 1024;
 inline constexpr qint64 limit = 100 * 1024 * 1024;
+inline constexpr char marker[] = "\x1e" "CipherChat/attachment/1\n";
 
 struct Description {
     QUuid attachment, blob;
@@ -35,6 +36,10 @@ private:
     std::array<unsigned char,32> bytes{};
     bool ready = false;
 };
+
+QString envelope(const Description &description,const Key &key);
+bool inspect(QStringView body,Description &description,Key *key=nullptr);
+bool encoded(QStringView body);
 
 enum class Error { Ok, Description, Key, Read, Write, Format, Authentication, Cancelled };
 using Progress = std::function<bool(qint64,qint64)>;

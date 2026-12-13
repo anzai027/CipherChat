@@ -18,13 +18,21 @@ public:
     void changePassword(QString previous, QString password);
     void accountAction(QString type, QJsonObject fields);
     bool blobRequest(QString type,QJsonObject fields);
+    bool sendFile(const QString &room,bool group,const QString &source);
+    bool saveFile(const QString &room,bool group,const QString &message,const QString &target);
+    void cancelFile();
+    bool retryFile();
     void listGroups();
     void syncGroup(const QString &room);
     void groupAction(const QString &room,const QString &action,const QString &target={},
                      const QString &name={},const QString &avatar={});
     void groupCreate(const QString &name,const QString &avatar,const QStringList &targets);
     bool groupsReady() const { return groups && groups->ready() && history && history->ready(); }
-    QString sendGroup(const QString &room,const QString &text,const QString &reply={});
+    bool attachmentsReady() const { return blobsReady && history && history->ready(); }
+    struct BlobGroup { Device::Group context; QJsonArray peers; };
+    std::optional<BlobGroup> groupAttachment(const QString &room);
+    QString sendGroup(const QString &room,const QString &text,const QString &reply={},
+                      const Device::Group *expected=nullptr);
     bool retryGroup(const QString &id);
     QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={});
     void groupSeen(const QString &room);
@@ -50,6 +58,10 @@ signals:
     void signedIn(QJsonObject profile);
     void accountEvent(QString type, QJsonObject fields);
     void blobResult(QString type,QJsonObject fields);
+    void fileQueued(QString peer,QString id,QString name,QString media,qint64 bytes);
+    void fileProgress(QString stage,qint64 bytes,qint64 total);
+    void filePreview(QByteArray image);
+    void fileComplete(QString stage,QString error);
     void groupsChanged(QJsonArray rooms);
     void groupHistoryChanged(QString room);
     void groupSummaryChanged(QVariantMap summary);
@@ -148,5 +160,7 @@ private:
     QString blobId,blobRequestId;
     QDeadlineTimer blobDeadline;
     bool blobsReady = false;
+    struct Files;
+    std::shared_ptr<Files> files;
     int phase = 0;
 };

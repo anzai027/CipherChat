@@ -72,8 +72,8 @@ if(CIPHERCHAT_CRYPTO)
     target_include_directories(cipherchat_directory PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(cipherchat_directory PUBLIC Qt6::Sql PRIVATE cipherchat_crypto)
     target_link_libraries(cipherchat_accounts PRIVATE cipherchat_directory)
-    add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h spool.cpp history.cpp groups.cpp groupbook.cpp groupledger.cpp blobstore.cpp blobroute.cpp blobtransfer.cpp)
-    target_link_libraries(cipherchat_secure PUBLIC cipherchat_directory cipherchat_network cipherchat_crypto cipherchat_accounts PRIVATE cipherchat_attachments)
+    add_library(cipherchat_secure STATIC secure.cpp messenger.cpp messenger.h spool.cpp history.cpp groups.cpp groupbook.cpp groupledger.cpp blobstore.cpp blobroute.cpp blobtransfer.cpp filejobs.cpp)
+    target_link_libraries(cipherchat_secure PUBLIC cipherchat_directory cipherchat_network cipherchat_crypto cipherchat_accounts PRIVATE cipherchat_attachments Qt6::Gui)
     if(BUILD_TESTING)
         qt_add_executable(accounts_test ../../tests/accounts.cpp)
         target_link_libraries(accounts_test PRIVATE cipherchat_accounts Qt6::Test)
@@ -124,7 +124,7 @@ if(NOT CIPHERCHAT_CRYPTO)
     message(FATAL_ERROR "The desktop and server require the Signal cryptography module")
 endif()
 add_library(cipherchat_panel STATIC panel.cpp panel.h)
-target_link_libraries(cipherchat_panel PUBLIC cipherchat_secure cipherchat_desktop)
+target_link_libraries(cipherchat_panel PUBLIC cipherchat_secure cipherchat_desktop PRIVATE cipherchat_attachments)
 foreach(app IN ITEMS cipherchat chat_client)
     target_link_libraries(${app} PRIVATE cipherchat_panel)
 endforeach()
@@ -185,6 +185,10 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     set_tests_properties(cipherchat.group_capacity PROPERTIES TIMEOUT 3600 LABELS release
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    add_test(NAME cipherchat.attachments_capacity COMMAND group_capacity --attachments)
+    set_tests_properties(cipherchat.attachments_capacity PROPERTIES TIMEOUT 600
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     set_target_properties(groups_test PROPERTIES WIN32_EXECUTABLE FALSE)
     target_link_libraries(groups_test PRIVATE cipherchat_secure cipherchat_attachments Qt6::Test)
     add_dependencies(groups_test chat_server)
@@ -198,6 +202,10 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
         -o "${CMAKE_BINARY_DIR}/groups-crash-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.groups_crash PROPERTIES TIMEOUT 45
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};GROUP_SERVER=$<TARGET_FILE:chat_server>"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    add_test(NAME cipherchat.attachments_large COMMAND groups_test transfer -o "${CMAKE_BINARY_DIR}/attachments-large.txt,txt")
+    set_tests_properties(cipherchat.attachments_large PROPERTIES TIMEOUT 700
+        ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};CIPHERCHAT_LARGE_ATTACHMENT=1"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     add_test(NAME cipherchat.attachments_storage COMMAND groups_test blobs blobStorage transfer
         -o "${CMAKE_BINARY_DIR}/attachments-storage-results.txt,txt")
