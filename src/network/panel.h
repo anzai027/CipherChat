@@ -34,6 +34,7 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantList groupFriends READ groupFriends NOTIFY changed)
     Q_PROPERTY(QVariantList targetDetails MEMBER targets NOTIFY changed)
     Q_PROPERTY(bool attachments MEMBER filesAvailable NOTIFY changed)
+    Q_PROPERTY(double fraction MEMBER fraction NOTIFY changed)
     Q_PROPERTY(bool fileBusy MEMBER fileBusy NOTIFY changed)
     Q_PROPERTY(bool fileRetry MEMBER fileRetry NOTIFY changed)
     Q_PROPERTY(QString fileStatus MEMBER fileStatus NOTIFY changed)
@@ -110,6 +111,7 @@ private:
     Rows roster,feed,inbox;
     QString needle;
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
+    double fraction=-1;
     QString fileStatus,fileMessage,recipient;
     QList<QUrl> queue;
     void advance();

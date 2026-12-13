@@ -85,6 +85,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         connect(wire,&Messenger::fileProgress,this,[this](const QString &stage,qint64 bytes,qint64 total){
             fileBusy=true;
             fileRetry=false;
+            fraction=total>0 && (stage=="upload" || stage=="download") ? double(bytes)/total : -1;
             if (stage=="encrypt") fileStatus="正在加密附件";
             else if (stage=="authenticate") fileStatus="正在认证并导出文件";
             else fileStatus=QStringLiteral("%1 %2%").arg(stage=="upload" ? QStringLiteral("上传") : QStringLiteral("下载"))
@@ -738,5 +739,11 @@ void Panel::refresh() {
         return a.value("key").toString()<b.value("key").toString();
     });
     inbox.reconcile(items);
-    roster.replace(people); feed.replace(rows); emit changed();
+    roster.replace(people);
+    bool appended=rows.size()==feed.rowCount()+1 && feed.rowCount()>0;
+    for (int i=0;appended && i<feed.rowCount();++i)
+        appended=feed.data(feed.index(i),Qt::UserRole).toMap()==rows.at(i);
+    if (appended) feed.append(rows.last());
+    else feed.replace(rows);
+    emit changed();
 }
