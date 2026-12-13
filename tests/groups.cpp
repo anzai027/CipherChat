@@ -801,6 +801,29 @@ void GroupProof::transfer() {
     QTRY_COMPARE(fetched.size(),2);
     QCOMPARE(fetched.at(1).at(1).toString(),"blob_unavailable");
     QVERIFY(alice.sendGroup(room,"stale attachment envelope",{},&snapshot->context).isEmpty());
+    const auto peer=bob.address();
+    QSignalSpy ended(&bob,&Messenger::stopped);
+    bob.logout();
+    QTRY_COMPARE(ended.size(),1);
+    const auto ticket=accounts.recovery("bob");
+    QCOMPARE(ticket.size(),24);
+    Messenger fresh(folder.filePath("replacement"),true);
+    QSignalSpy online(&fresh,&Messenger::online);
+    fresh.recoverAccount("127.0.0.1",server.port(),cert+"/ca.pem","bob","synthetic-blob-test-123",
+                         QString::fromLatin1(ticket.toBase64()));
+    QTRY_COMPARE(online.size(),1);
+    QCOMPARE(fresh.address(),peer);
+    QTRY_COMPARE(alice.trust(peer),"changed");
+    QVERIFY(!alice.sendFile(peer,false,source));
+    QVERIFY(!alice.sendFile(room,true,source));
+    BlobTransfer denied(fresh);
+    QSignalSpy errors(&denied,&BlobTransfer::completed);
+    for (auto blob : {description.blob,grouped.blob}) {
+        QVERIFY(denied.download(blob,Attachment::Codec::sealedSize(content.size()),rejected));
+        QTRY_COMPARE(errors.size(),1);
+        QCOMPARE(errors.takeFirst().at(1).toString(),"blob_unavailable");
+        QVERIFY(!QFile::exists(rejected));
+    }
 }
 
 void GroupProof::blobStorage() {
