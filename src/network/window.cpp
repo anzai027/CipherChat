@@ -41,6 +41,11 @@ int main(int argc, char **argv) {
 #endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("chat", &client);
+#if defined(Q_OS_WIN) && !defined(CIPHERCHAT_LEGACY_TEST)
+    BOOL effects=TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0))
+        engine.rootContext()->setContextProperty("reducedMotion",!effects);
+#endif
 
     engine.load(QUrl("qrc:/Chat.qml"));
     if (engine.rootObjects().isEmpty()) return 1;

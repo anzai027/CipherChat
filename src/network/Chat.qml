@@ -13,8 +13,9 @@ ApplicationWindow {
     font.family: "Microsoft YaHei UI"
     font.pixelSize: 14
     Settings { id: prefs; property bool reduced:false; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
+    readonly property bool systemReduced: typeof reducedMotion!=="undefined" && reducedMotion
     component Motion: QtObject {
-        property bool reduced: prefs.reduced || Qt.application.arguments.includes("--reduce-motion")
+        property bool reduced: prefs.reduced || !!win.systemReduced || Qt.application.arguments.includes("--reduce-motion")
         readonly property int hover: reduced ? 0 : 120
         readonly property int press: reduced ? 0 : 90
         readonly property int appear: reduced ? 0 : 170
@@ -34,7 +35,7 @@ ApplicationWindow {
     property string page: "chat"
     readonly property bool inGroup: chat.accounts && chat.groupSelected
     readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
-                                      (win.inGroup ? chat.group.canSend : chat.trust==="verified")
+                                      (win.inGroup ? !!chat.group.canSend : chat.trust==="verified")
     property string dropError
     DropArea {
         id: landing
@@ -69,8 +70,8 @@ ApplicationWindow {
             Column {
                 anchors.centerIn:parent; spacing:12
                 Label { anchors.horizontalCenter:parent.horizontalCenter; text:"⇧"; font.pixelSize:54; color:t.accent }
-                Heading { text:landing.issue || "松开以发送文件" }
-                Label { width:Math.min(win.width-80,400); elide:Text.ElideRight; textFormat:Text.PlainText
+                Heading { anchors.horizontalCenter:parent.horizontalCenter; text:landing.issue || "松开以发送文件" }
+                Label { width:Math.min(win.width-80,400); horizontalAlignment:Text.AlignHCenter; elide:Text.ElideRight; textFormat:Text.PlainText
                     text:landing.label+"  ·  "+landing.files.length+" 个文件" }
             }
         }
@@ -90,7 +91,7 @@ ApplicationWindow {
         onAccepted: chat.submitFiles([selectedFile],target)
     }
     Native.FileDialog {
-        id: attachmentExport
+        id: attachmentExport; objectName:"exportDialog"
         property string message
         property string destination
         function suggest(entry) {
@@ -113,7 +114,10 @@ ApplicationWindow {
     }
     property bool signup: false
     property bool recovering: false
-    onPageChanged: chat.reading = page === "chat" && win.active
+    onPageChanged: {
+        chat.reading = page === "chat" && win.active
+        if (page!=="chat") dropError=""
+    }
     onActiveChanged: chat.reading = page === "chat" && win.active
     component Caption: Label { color: t.muted; font.pixelSize:t.small; textFormat: Text.PlainText }
     component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.bold: true; textFormat: Text.PlainText }
@@ -198,7 +202,7 @@ ApplicationWindow {
                 y:(mosaic.height-mosaic.lines*(height+1))/2+(mosaic.faces.length===3 ? 1-line : line)*(height+1)
                 color:index%2 ? t.panel : t.wash
                 Label { anchors.centerIn:parent; textFormat:Text.PlainText; color:t.accent; font.pixelSize:parent.width*0.74
-                    text:parent.modelData.avatar || (parent.modelData.name || "?").slice(0,1) }
+                    text:parent.modelData.avatar || (parent.modelData.name || "?").slice(0,1).toUpperCase() }
             }
         }
     }
@@ -208,6 +212,7 @@ ApplicationWindow {
         width: 38; height: 38; radius: 13; color: t.wash
         Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.glyph || parent.name.slice(0,1).toUpperCase() }
     }
+    property string previousPeer
     Connections { target: chat
         ignoreUnknownSignals: true
         function onGroupSent(room, text, accepted) {
@@ -216,8 +221,12 @@ ApplicationWindow {
         function onEndpoint(address, number, certificate, nickname) {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
-        function onPeerChanged() { switcher.restart() }
+
         function onChanged() {
+            if (win.previousPeer!==chat.peer) {
+                win.previousPeer=chat.peer
+                switcher.restart()
+            }
             if (chat.state === "offline") body.clear()
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
         }
@@ -753,7 +762,7 @@ ApplicationWindow {
                     Action { visible:chat.accounts && (chat.fileBusy || chat.fileRetry); text:"取消传输"; onClicked:chat.cancelFile() }
                 }
                 RowLayout {
-                    visible:!!chat.peer && (!win.inGroup || chat.group.joined); Layout.fillWidth:true; Layout.margins:16
+                    visible:!!chat.peer && (!win.inGroup || !!chat.group.joined); Layout.fillWidth:true; Layout.margins:16
                     Action { visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
                         enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:{ attachmentPicker.target=chat.destination(); attachmentPicker.open() } }
                     ScrollView {

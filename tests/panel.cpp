@@ -11,6 +11,10 @@
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QtTest>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <future>
+#endif
 
 class Inspector final : public MessageRouter {
 public:
@@ -117,7 +121,7 @@ private slots:
         };
         bind(alice,bob); bind(alice,carol); bind(bob,carol);
         const auto row=[](const Panel &panel) { return panel.groups().value(0).toMap(); };
-        alice.createGroup("课程项目讨论","课",{id(bob),id(carol)});
+        alice.createGroup("课程项目讨论",qEnvironmentVariableIsSet("CIPHERCHAT_MOSAIC") ? "" : "课",{id(bob),id(carol)});
         QTRY_COMPARE(row(bob).value("invited").toBool(),true);
         QTRY_COMPARE(row(carol).value("invited").toBool(),true);
         const auto room=row(alice).value("room").toString();
@@ -187,6 +191,41 @@ private slots:
         };
         QTRY_VERIFY(last(bob).value("file").toBool());
         QCOMPARE(last(bob).value("body").toString(),QStringLiteral("课程封面.png"));
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariableIsSet("CIPHERCHAT_NATIVE")) {
+            auto *dialog=b->findChild<QObject*>("exportDialog");
+            QVERIFY(dialog);
+            auto watcher=std::async(std::launch::async,[]{
+                QElapsedTimer clock;
+                clock.start();
+                bool found=false;
+                while (clock.elapsed()<10000) {
+                    auto window=FindWindowW(L"#32770",L"另存为 · 导出文件不受本地加密历史保护");
+                    DWORD process=0;
+                    if (window && GetWindowThreadProcessId(window,&process) && process==GetCurrentProcessId()) {
+                        EnumChildWindows(window,[](HWND control,LPARAM result)->BOOL {
+                            wchar_t kind[64]{};
+                            GetClassNameW(control,kind,64);
+                            if (wcscmp(kind,L"Edit")!=0) return TRUE;
+                            wchar_t value[512]{};
+                            SendMessageW(control,WM_GETTEXT,512,reinterpret_cast<LPARAM>(value));
+                            if (QString::fromWCharArray(value)=="课程封面.png") *reinterpret_cast<bool*>(result)=true;
+                            return TRUE;
+                        },reinterpret_cast<LPARAM>(&found));
+                        if (found || clock.elapsed()>8000) {
+                            PostMessageW(window,WM_CLOSE,0,0);
+                            return found;
+                        }
+                    }
+                    QThread::msleep(50);
+                }
+                return false;
+            });
+            QVERIFY(QMetaObject::invokeMethod(dialog,"suggest",Q_ARG(QVariant,QVariant(last(bob)))));
+            QTRY_VERIFY_WITH_TIMEOUT(watcher.wait_for(std::chrono::seconds(0))==std::future_status::ready,12000);
+            QVERIFY(watcher.get());
+        }
+#endif
         bob.saveFile(last(bob).value("id").toString(),QUrl::fromLocalFile(saved));
         QTRY_VERIFY_WITH_TIMEOUT(last(bob).value("fileVerified").toBool(),15000);
         QVERIFY(last(bob).value("filePreview").toString().startsWith("data:image/png;base64,"));
@@ -197,6 +236,25 @@ private slots:
         auto *stream=b->findChild<QObject*>("conversationMessages");
         if (stream) QMetaObject::invokeMethod(stream,"positionViewAtEnd");
         shot(b,"group-attachment","V061_EVIDENCE");
+        b->setProperty("page","settings");
+        shot(b,"preferences","V061_EVIDENCE");
+        b->setProperty("page","servers");
+        shot(b,"server","V061_EVIDENCE");
+        b->setProperty("page","chat");
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(source),QUrl::fromLocalFile(saved)});
+        QDragEnterEvent enter(QPoint(15,25),Qt::CopyAction,&data,Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(b,&enter);
+        QVERIFY(enter.isAccepted());
+        shot(b,"drag","V061_EVIDENCE");
+        QDragLeaveEvent leave;
+        QCoreApplication::sendEvent(b,&leave);
+        const auto old=bob.destination();
+        QVERIFY(!old.isEmpty());
+        bob.select(id(alice));
+        bob.submitFiles(data.urls(),old);
+        QVERIFY(!bob.property("fileBusy").toBool());
+        QVERIFY(bob.property("fileStatus").toString().contains("变化"));
     }
     void accounts() {
         QTemporaryDir temp;
