@@ -1,0 +1,16 @@
+account-load clients=2 elapsed_ms=3768681 failure=delivery receipts
+cipherchat-timing ffi_call 61293 8030504600
+cipherchat-timing dpapi_protect 15175 118012642200
+cipherchat-timing device_persist 15173 209457642900
+cipherchat-timing sqlite_history 5056 46520238800
+cipherchat-timing receipt_processing 7581 284678400
+cipherchat-timing journal_retire 10109 19880000
+cipherchat-timing sqlite_history_status 7581 57495619600
+cipherchat-timing device_trust 2 14407600
+cipherchat-timing device_stock 5 33466600
+cipherchat-timing device_session 1 5676100
+cipherchat-timing device_account 4 18675800
+cipherchat-timing signal_encrypt 7582 755953500
+cipherchat-timing signal_decrypt 7581 1374696600
+cipherchat-timing signal_encrypt 7582 500511200
+cipherchat-timing signal_decrypt 7581 1122173800

@@ -1,0 +1,12 @@
+********* Start testing of OfflineTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : OfflineTest::initTestCase()
+FAIL!  : OfflineTest::recoveryBarriers() 'aliceWire' returned FALSE. ()
+<repo>\tests\offline.cpp(291) : failure location
+QWARN  : OfflineTest::recoveryBarriers() QProcess: Destroyed while process ("<repo>\\build\\refine-dev\\offline_test.exe") is still running.
+QWARN  : OfflineTest::recoveryClaims() cipherchat.prekeys: stage= claim_reserve sqlite= 19
+QWARN  : OfflineTest::recoveryClaims() cipherchat.prekeys: stage= claim_commit sqlite= 5
+PASS   : OfflineTest::recoveryClaims()
+PASS   : OfflineTest::cleanupTestCase()
+Totals: 3 passed, 1 failed, 0 skipped, 0 blacklisted, 6915ms
+********* Finished testing of OfflineTest *********

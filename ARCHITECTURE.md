@@ -109,3 +109,7 @@ SecureRouter 在正式账号连接上处理附件请求。上传前及提交前�
 History::previews 读取每个会话最新时间的最后一条，并用原上下文认证解密，附件仅提取类型和名称。摘要不增加数据库字段。Panel::refresh 对私聊、群聊分别加 p/、g/ 前缀，按置顶、时间倒序、稳定标识排序。Rows::reconcile 增量移动、插入、删除并通知变化。搜索按显示名过滤。列表刷新仍有线性查询及最坏平方级查找成本，消息正文列表的复杂更新仍会重置。
 
 Panel::submitFiles → advance → Messenger::sendFile → Signal 附件描述。状态图标取自服务器响应、认证回执和历史目标记录。文件进度单独取自 fileProgress。
+
+## v0.7.0 隐私加固
+
+设备状态、会话及轮换由 Rust State 和 C++ Device 管理。Directory 只接收公钥，按身份和槽号高水位检查重放。Guard 独立持有 privacy.vault，锁定时销毁聊天界面和工作对象。安全中心由 Panel 请求 Messenger 的实时快照。认证工作池只接触口令及散列，数据库和连接仍在主线程，完成后检查连接存活、原请求、账号散列和设备绑定。[详细数据流](docs/v0.7.0-design.md)

@@ -742,3 +742,12 @@ Windows 11 x64、MSVC 2022 ABI、Qt 6.12.1，Release，合成数据。见 [矩�
 - group_capacity 的 20 人 100 条逻辑消息对应 1900 份密文、1900 次认证解密和 1900 次已读，丢失和重复历史均为零。attachments_capacity 一份 1 MiB 文件，19 份信封，19 次认证导出。
 - 另核 build/refine-load/results.jsonl 开发阶段正式账号路径，100 人各 100 条，发送、解密、送达、已读均为 10000，丢失及重复均为零。此负载不计入上述 24 项。
 - 保留并行 21/23、串行 23/23、aa861d4 首次隔离 23/24 及 e0c63cf 等待弹窗实际开闭事件后连跑 3/3 的[故障与视觉记录](v0.6.1-refinement.md)。串行成功不能排除并行负载下的超时。
+
+## v0.7.0 隐私加固开发验证
+
+Windows x64 Release，Qt 6.12.1，MSVC，原构建目录 build/refine-dev。见 [SEC-01 至 SEC-11](v0.7.0-acceptance.md) 和 [原始数据](evidence/privacy/)。
+
+- 旧版与新版桥接库执行 python tests/migrate.py <v061-dll> <v070-dll> 通过，保留身份及会话并拒绝损坏快照。异步认证后曾出现 5/6 通过，offline 在检查 aliceWire 时过早取样。改为监听 authenticated 事件后复测 5/5 和 3/3，保留 privacy-recovery-fail.txt。空闲锁定和重复上传专项复测 2/2。
+- 909b4c7 上运行 python scripts/account_load.py build/refine-dev --counts 100 --messages 100 --rounds 1 --output build/privacy100 --keep-awake，退出 0。正式账号分批登录，正文 1024 字节，发送、解密、送达回执、已读各 10000，丢失和重复均 0。送达 P50/P95/P99 为 3.191/5.393/6.056 秒，已读 P95 为 8.373 秒。results.jsonl 中 write_bytes 为进程计数。
+- 9335bae 上运行 python scripts/account_load.py build/refine-dev --counts 2 --messages 10 --soak 1800 --rounds 1 --output build/privacy-soak --keep-awake，退出 1。2026-12-13 Windows Kernel-Power 506/507 事件为 21:55:37 和 22:52:16，22:52:17 等待回执失败。保留 soak-failed.*，不能证明待机后能可靠恢复。
+- 仅将输出改为 build/privacy-soak2 后重跑，退出 0，计时 1804.186 秒，发送、解密、送达和已读各 7960，丢失、重复、未确认均 0，重连 397 次，服务器重启 49 次。详见 soak.jsonl。两项负载在开发目录单独运行，与最终隔离 CTest 分开统计。

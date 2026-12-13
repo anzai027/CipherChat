@@ -1,0 +1,14 @@
+********* Start testing of AuthTest *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : AuthTest::initTestCase()
+QINFO  : AuthTest::authenticate() register_loop_gap_ms 79
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 68
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 67
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 68
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 71
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 71
+QINFO  : AuthTest::authenticate() login_loop_gap_ms 37
+PASS   : AuthTest::authenticate()
+PASS   : AuthTest::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 28195ms
+********* Finished testing of AuthTest *********
