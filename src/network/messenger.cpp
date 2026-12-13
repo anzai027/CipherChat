@@ -14,6 +14,7 @@ Messenger::Messenger(const QString &path,bool archive)
     : device(path), historyPath(archive ? path+".history.sqlite" : QString{}), groupsPath(path+".groups") {
     if (!historyPath.isEmpty() && QFileInfo::exists(historyPath))
         history=std::make_unique<History>(historyPath,device.address().account);
+    if (archive && device.ready() && history && history->ready()) cleanupFiles();
     connect(&socket,&QSslSocket::encrypted,this,[this] {
         phase = 2;
         if (!write("hello",profile)) stop("hello_failed");

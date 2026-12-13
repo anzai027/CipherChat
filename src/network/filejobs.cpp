@@ -3,6 +3,7 @@
 #include "blobtransfer.h"
 
 #include <QDir>
+#include <QRegularExpression>
 #include <QBuffer>
 #include <QFileInfo>
 #include <QImageReader>
@@ -62,6 +63,23 @@ QByteArray preview(const QString &path,const QString &media) {
     if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer,"PNG") || buffer.size()>128*1024) return {};
     return buffer.data();
 }
+}
+
+void Messenger::cleanupFiles() {
+    // 仅在持有设备和历史锁时清理上次异常退出的工作文件。
+    QDir root(historyPath+".files");
+    if (!local(root.absolutePath(),true) || !parents(root.absolutePath())) return;
+    static const QRegularExpression job("^job-[a-zA-Z0-9]{6}$");
+    static const QRegularExpression output("^(verified|sealed)([.][a-zA-Z0-9]{6})?$");
+    for (const auto &name : root.entryList({"job-*"},QDir::Dirs|QDir::NoSymLinks)) {
+        QDir dir(root.filePath(name));
+        if (!job.match(name).hasMatch() || !local(dir.absolutePath(),true)) continue;
+        for (const auto &file : dir.entryList(QDir::Files|QDir::Hidden|QDir::NoSymLinks)) {
+            if (output.match(file).hasMatch() && local(dir.filePath(file),false) && parents(dir.filePath(file)))
+                dir.remove(file);
+        }
+        root.rmdir(name);
+    }
 }
 
 struct Messenger::Files {

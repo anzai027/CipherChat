@@ -161,6 +161,7 @@ private:
     QDeadlineTimer blobDeadline;
     bool blobsReady = false;
     struct Files;
+    void cleanupFiles();
     std::shared_ptr<Files> files;
     int phase = 0;
 };

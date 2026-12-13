@@ -574,7 +574,9 @@ void GroupProof::transfer() {
     ChatServer server(&cut);
 
     QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
-    Messenger alice(folder.filePath("alice"),true), bob(folder.filePath("bob"),true);
+    Messenger alice(folder.filePath("alice"),true);
+    auto holder=std::make_unique<Messenger>(folder.filePath("bob"),true);
+    auto &bob=*holder;
     QSignalSpy a(&alice,&Messenger::online), b(&bob,&Messenger::online);
     alice.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Alice","alice","synthetic-blob-test-123",true);
     bob.loginAccount("127.0.0.1",server.port(),cert+"/ca.pem","Bob","bob","synthetic-blob-test-123",true);
@@ -805,6 +807,28 @@ void GroupProof::transfer() {
     QSignalSpy ended(&bob,&Messenger::stopped);
     bob.logout();
     QTRY_COMPARE(ended.size(),1);
+    holder.reset();
+    QVERIFY(damaged.open(QIODevice::ReadWrite));
+    QVERIFY(damaged.seek(damaged.size()-1));
+    QCOMPARE(damaged.write(last),1);
+    damaged.close();
+    const auto recovered=folder.filePath("reopened.png");
+    QProcess child;
+    const auto path2=folder.filePath("bob");
+    const QStringList args={"--restore-file",path2,cert+"/ca.pem",QString::number(server.port()),alice.address(),fileMessage,recovered};
+    for (const bool crash : {true,false}) {
+        auto options=args;
+        if (crash) options.append("interrupt");
+        child.start(QCoreApplication::applicationFilePath(),options);
+        QVERIFY(child.waitForStarted());
+        QTRY_COMPARE_WITH_TIMEOUT(child.state(),QProcess::NotRunning,20000);
+        QCOMPARE(child.exitCode(),crash ? 17 : 0);
+        QCOMPARE(QFile::exists(recovered),!crash);
+        QCOMPARE(QFile::exists(path2+".history.sqlite.files/job-ABC123/verified"),crash);
+    }
+    QFile restored(recovered);
+    QVERIFY(restored.open(QIODevice::ReadOnly));
+    QCOMPARE(restored.readAll(),content);
     const auto ticket=accounts.recovery("bob");
     QCOMPARE(ticket.size(),24);
     Messenger fresh(folder.filePath("replacement"),true);
@@ -1414,6 +1438,27 @@ void GroupProof::restartDelivery() {
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     const auto args=app.arguments();
+    if ((args.size()==8 || args.size()==9) && args[1]=="--restore-file") {
+        Messenger client(args[2],true);
+        if (args.size()==9) {
+            // 合成解密后的临时文件，模拟交付之前进程退出。
+            const auto dir=args[2]+".history.sqlite.files/job-ABC123";
+            if (!QDir().mkpath(dir)) return 5;
+            QFile staging(dir+"/verified");
+            if (!staging.open(QIODevice::WriteOnly|QIODevice::NewOnly) ||
+                staging.write("fixture")!=7 || !staging.flush()) return 6;
+            std::_Exit(17);
+        }
+        QObject::connect(&client,&Messenger::online,&app,[&]{
+            if (!client.saveFile(args[5],false,args[6],args[7])) app.exit(2);
+        });
+        QObject::connect(&client,&Messenger::fileComplete,&app,[&](QString stage,QString error){
+            app.exit(stage=="authenticated" && error.isEmpty() ? 0 : 3);
+        });
+        QTimer::singleShot(15000,&app,[&]{ app.exit(4); });
+        client.loginAccount("127.0.0.1",args[4].toUShort(),args[3],"Bob","bob","synthetic-blob-test-123",false);
+        return app.exec();
+    }
     if (args.size()==6 && args[1]=="--group-crash-sender") {
         Messenger client(args[2],true);
         const auto room=args[5];
