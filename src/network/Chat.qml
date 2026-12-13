@@ -33,9 +33,20 @@ ApplicationWindow {
     Native.FileDialog {
         id: attachmentExport
         property string message
+        property string destination
+        function suggest(entry) {
+            const info=chat.suggestion(entry.body)
+            if (!info.url) return
+            destination=chat.peer
+            message=entry.id
+            nameFilters=info.filters
+            defaultSuffix=info.suffix
+            selectedFile=info.url
+            open()
+        }
         title: "另存为 · 导出文件不受本地加密历史保护"
         fileMode: Native.FileDialog.SaveFile
-        onAccepted: chat.saveFile(message,selectedFile)
+        onAccepted: if (destination===chat.peer) chat.saveFile(message,selectedFile)
     }
     function showDelivery(id) {
         chat.groupDetails(id)
@@ -572,7 +583,7 @@ ApplicationWindow {
                                             onClicked:{ if (win.inGroup) { resendGroup.message=entry.id; resendGroup.open() } else chat.resend(entry.id) } }
                                         Action { visible:win.inGroup && entry.mine; text:"送达详情"; onClicked:win.showDelivery(entry.id) }
                                         Action { visible:chat.accounts && !!entry.file; enabled:visible && chat.attachments && !chat.fileBusy && !chat.fileRetry
-                                            text:"另存为"; onClicked:{ attachmentExport.message=entry.id; attachmentExport.open() } }
+                                            text:"另存为"; onClicked:{ attachmentExport.suggest(entry) } }
                                     }
                                     Caption { visible:entry.mine; text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }

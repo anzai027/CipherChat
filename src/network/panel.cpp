@@ -1,5 +1,21 @@
 #include "panel.h"
 #include "attachment.h"
+#include <QStandardPaths>
+#include <QDir>
+#include <QRegularExpression>
+
+QVariantMap Panel::suggestion(const QString &name) const {
+    Attachment::Description file{QUuid::createUuid(),QUuid::createUuid(),0,name,"application/octet-stream"};
+    if (!file.valid()) return {};
+    auto suffix=QFileInfo(name).suffix();
+    static const QRegularExpression simple("^[A-Za-z0-9]{1,16}$");
+    if (!simple.match(suffix).hasMatch()) suffix.clear();
+    const auto dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    QStringList filters{"所有文件 (*)"};
+    if (!suffix.isEmpty()) filters.prepend(suffix.toUpper()+" 文件 (*."+suffix+")");
+    return {{"url",QUrl::fromLocalFile(QDir(dir).filePath(name))},{"suffix",suffix},{"filters",filters}};
+}
+
 
 namespace {
 void fileRow(QVariantMap &row) {

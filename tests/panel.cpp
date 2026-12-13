@@ -34,6 +34,17 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void filenames() {
+        QTemporaryDir dir;
+        Panel panel(dir.path(),true);
+        for (QString name : {"a.txt","图片 #1.png","README","a.tar.gz","中文 + ①.pdf"}) {
+            auto info=panel.suggestion(name);
+            QCOMPARE(info["url"].toUrl().fileName(),name);
+            QCOMPARE(info["suffix"].toString(),QFileInfo(name).suffix());
+        }
+        for (QString name : {"../a","NUL.png","a:stream","x.","CON"}) QVERIFY(panel.suggestion(name).isEmpty());
+    }
+
     void group() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());

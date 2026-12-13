@@ -79,6 +79,7 @@ public:
     Q_INVOKABLE void accept();
     Q_INVOKABLE void verify(QString digits);
     Q_INVOKABLE void retry(QString id);
+    Q_INVOKABLE QVariantMap suggestion(const QString &name) const;
     Q_INVOKABLE void sendFile(const QUrl &source);
     Q_INVOKABLE void saveFile(QString id,const QUrl &target);
     Q_INVOKABLE void cancelFile();
