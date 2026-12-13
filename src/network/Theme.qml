@@ -5,13 +5,7 @@ QtObject {
     readonly property int corner:10
     readonly property int heading:21
     readonly property int small:12
-    Behavior on panel { ColorAnimation { duration:speed } }
     Behavior on canvas { ColorAnimation { duration:speed } }
-    Behavior on wash { ColorAnimation { duration:speed } }
-    Behavior on ink { ColorAnimation { duration:speed } }
-    Behavior on muted { ColorAnimation { duration:speed } }
-    Behavior on accent { ColorAnimation { duration:speed } }
-    Behavior on line { ColorAnimation { duration:speed } }
     property color canvas: dark ? "#132222" : "#eff4f1"
     property color panel: dark ? "#1c3030" : "#ffffff"
     property color ink: dark ? "#edf7f1" : "#183532"

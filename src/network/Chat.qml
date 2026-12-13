@@ -132,7 +132,7 @@ ApplicationWindow {
         background: Rectangle {
             radius:t.corner; color:button.down ? t.line : button.hovered ? t.wash : t.panel
             border.color:button.visualFocus ? t.accent : t.line
-            Behavior on color { ColorAnimation { duration:button.down ? motion.press : motion.hover } }
+            Behavior on color { enabled:!win.switching; ColorAnimation { duration:button.down ? motion.press : motion.hover } }
         }
     }
     component Field: TextField {
@@ -212,6 +212,9 @@ ApplicationWindow {
         width: 38; height: 38; radius: 13; color: t.wash
         Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.glyph || parent.name.slice(0,1).toUpperCase() }
     }
+    property bool switching:false
+    Timer { id:themeSettle; interval:t.speed; onTriggered:win.switching=false }
+    onNightChanged:{ switching=true; themeSettle.restart() }
     property string previousPeer
     Connections { target: chat
         ignoreUnknownSignals: true
@@ -521,7 +524,7 @@ ApplicationWindow {
                         id:tile
                         required property var entry
                         width:ListView.view.width; height:68; padding:8
-                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.wash : tile.hovered ? t.canvas : "transparent"; radius:t.corner; Behavior on color { ColorAnimation { duration:motion.hover } } }
+                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.wash : tile.hovered ? t.canvas : "transparent"; radius:t.corner; Behavior on color { enabled:!win.switching; ColorAnimation { duration:motion.hover } } }
                         contentItem: RowLayout {
                             spacing:10
                             Avatar { visible:!entry.group || !!entry.avatar; name:entry.name; glyph:entry.avatar || "" }
