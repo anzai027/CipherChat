@@ -732,3 +732,5 @@ Windows x64 Release 的附件格式与仓库专项复跑通过 2/2，6.00 秒。
 ## v0.6.1 桌面复验（开发构建）
 
 Windows 11 x64、MSVC 2022 ABI、Qt 6.12.1，Release，合成数据。见 [矩阵](v0.6.1-refinement.md) 与 [性能](v0.6.1-performance.md)。在 VS x64 环境执行 cmake --build build/refine-dev --target panel_test desktop_test、ctest --test-dir build/refine-dev -R "panel|desktop" -j 1 --output-on-failure，2/2，27.66 秒。设置 CIPHERCHAT_NATIVE=1、CIPHERCHAT_MOSAIC=1 测试真实 Windows 对话框及默认群头像。V061_EVIDENCE、V060_EVIDENCE、V05_EVIDENCE、V051_EVIDENCE 和 E2EE_EVIDENCE 指向已创建的截图目录。格式及存储 2/2，17.47 秒。独立 filebench 1/1，24.74 秒。并行负载与故障详见性能记录。最终候选另在隔离工作树串行复跑，原始输出随验收单提供。本条不预记最终结果。
+
+隔离候选 aa861d4 曾在 panel 的拖入断言失败，原始日志保留在 build/refine-final.log。e0c63cf 修正测试与弹窗生命周期的同步。无截图复现和复测见 [矩阵](v0.6.1-refinement.md)。正式候选的逐项结果见随附的独立构建日志 build/refine-verified.log。
