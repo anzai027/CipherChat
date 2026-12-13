@@ -29,6 +29,9 @@ private slots:
         QVERIFY(db.upload(addr.account,key,second.data).isEmpty());
         QCOMPARE(db.available(addr.account),2);
         QCOMPARE(db.generation(addr.account),1);
+        QVERIFY(db.contains(addr.account,key,second.data));
+        QVERIFY(!db.contains(addr.account,key,second.data+" "));
+        QVERIFY(!db.contains(QUuid::createUuid(),key,second.data));
         QCOMPARE(db.upload(addr.account,key,first.data),"prekey_upload_rejected");
     }
     void distribution() {

@@ -60,6 +60,16 @@ qint64 Directory::slot(const QByteArray &key, const QByteArray &bundle) {
         object.value("slot").toInteger() : 0;
 }
 
+bool Directory::contains(const QUuid &account,const QByteArray &key,const QByteArray &bundle) {
+    QSqlQuery query(db);
+    query.prepare("SELECT 1 FROM bundles JOIN devices USING(account) WHERE account=? AND identity=? AND slot=? AND material=?");
+    query.addBindValue(account.toRfc4122());
+    query.addBindValue(key);
+    query.addBindValue(slot(key,bundle));
+    query.addBindValue(bundle);
+    return query.exec() && query.next();
+}
+
 qint64 Directory::generation(const QUuid &account) {
     QSqlQuery query(db);
     query.prepare("SELECT COALESCE(e.generation,1) FROM devices d LEFT JOIN epochs e ON d.identity=e.identity WHERE d.account=?");

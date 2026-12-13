@@ -219,7 +219,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         s.deadline.stop();
         const auto stock = directory.available(QUuid(account));
         entry.listed = stock > 0;
-        QJsonObject welcome{{"stock",stock}};
+        QJsonObject welcome{{"stock",stock},{"epoch",directory.generation(QUuid(account))}};
         if (accounts) welcome.insert("profile",entry.profile);
         if (!ticket.isEmpty()) welcome.insert("session",QString::fromLatin1(ticket.toBase64()));
         if (spool) {
@@ -262,6 +262,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
                 if (target && !entries.value(target).listed) return error("prekey_not_ready");
                 const auto bundle=directory.claim(to,owner,serial,peer.key);
                 if (!bundle.error.isEmpty()) return error(bundle.error);
+                if (target) write(*target,"inventory",{{"stock",directory.available(to)},{"epoch",directory.generation(to)}});
                 write(s,"group_bundle",{{"id",id},{"from",token(to)},{"group",group->encode()},
                       {"material",QString::fromLatin1(bundle.data.toBase64())},{"generation",generation}});
                 return;
@@ -396,14 +397,22 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         write(s,"account_result",{{"code","password_changed"},{"session",QString::fromLatin1(ticket.toBase64())}});
         return;
     }
-    if (msg.type == "upload" && f.size() == 1) {
-        const auto issue=directory.upload(owner,decode(entry.profile.value("key")),decode(f.value("bundle")));
+    if (msg.type=="inventory" && f.isEmpty()) {
+        write(s,"inventory",{{"stock",directory.available(owner)},{"epoch",directory.generation(owner)}});
+        return;
+    }
+    if (msg.type=="upload" && f.contains("bundle") &&
+        (f.size()==1 || (f.size()==2 && !uuid(f.value("id")).isNull()))) {
+        const auto material=decode(f.value("bundle"));
+        const auto identity=decode(entry.profile.value("key"));
+        const auto issue=directory.contains(owner,identity,material) ? QString{} :
+            directory.upload(owner,identity,material);
         if (!issue.isEmpty()) return error(issue);
         if (!entry.listed) {
             entry.listed = true;
             publish();
         }
-        write(s,"published");
+        write(s,"published",{{"id",id},{"stock",directory.available(owner)},{"epoch",directory.generation(owner)}});
         return;
     }
     const auto to = uuid(f.value("to")), serial = uuid(f.value("id"));
@@ -431,6 +440,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
     if (claim) {
         auto bundle = directory.claim(to,owner,serial,expected);
         if (!bundle.error.isEmpty()) return error(bundle.error);
+        if (target) write(*target,"inventory",{{"stock",directory.available(to)},{"epoch",directory.generation(to)}});
         QJsonObject fields{{"id",id},{"from",f.value("to")},{"material",QString::fromLatin1(bundle.data.toBase64())}};
         if (accounts) fields.insert("generation",generation);
         write(s,"bundle",fields);

@@ -78,7 +78,13 @@ signals:
 private:
     void frame(const Message &message);
     void stop(const QString &reason,bool transient=false);
-    void stock();
+    void stock(const QJsonObject &fields);
+    void publishKey();
+    QDeadlineTimer refresh, timeout;
+    QByteArray material;
+    QString uploadId;
+    int uploads=0, inventory=-1;
+    qint64 signedAt=0, epoch=0;
     bool write(QString type, QJsonObject fields);
     bool writePeer(QString type,const QString &account,QJsonObject fields);
     bool flushHistory();
@@ -137,7 +143,7 @@ private:
     Protocol protocol;
     QJsonObject profile, credentials;
     QMap<QString,QJsonObject> people;
-    QSet<QString> conflicts, replenished;
+    QSet<QString> conflicts;
     struct Draft { QString peer, body, reply; QDeadlineTimer deadline; quint64 position; };
     quint64 sequence = 0;
     QMap<QString,Draft> drafts;

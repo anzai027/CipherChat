@@ -9,6 +9,7 @@ public:
     Q_DISABLE_COPY_MOVE(Directory)
     bool ready() const { return active; }
     bool bind(const QUuid &account, int device, const QByteArray &identity);
+    bool contains(const QUuid &account,const QByteArray &key,const QByteArray &bundle);
     qint64 generation(const QUuid &account);
     int available(const QUuid &account);
     static qint64 slot(const QByteArray &key, const QByteArray &bundle);

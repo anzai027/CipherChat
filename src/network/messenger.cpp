@@ -40,6 +40,11 @@ Messenger::Messenger(const QString &path,bool archive)
     });
     connect(&timer,&QTimer::timeout,this,[this] {
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
+        if (!uploadId.isEmpty() && timeout.hasExpired()) publishKey();
+        if (refresh.hasExpired()) {
+            refresh=QDeadlineTimer(60000);
+            if (uploadId.isEmpty() && !write("inventory",{})) emit notice("inventory_failed");
+        }
         if (!blobId.isEmpty() && blobDeadline.hasExpired()) {
             const auto id=std::exchange(blobId,{});
             emit blobResult("error",{{"id",id},{"code","blob_timeout"}});
@@ -663,11 +668,7 @@ void Messenger::groupIncoming(const Message &message,bool buffer) {
     const auto sent=groupWrite("group_send",member,answer,*group,{{"cipher",pack(receipt.cipher)},{"receipt",true}});
     flights.insert(answer,{*group,from,"receipt",id,QDeadlineTimer(5000),receipt.cipher});
     if (!sent) emit notice("receipt_pending");
-    const auto key=from+"/"+id;
-    if (result.ok() && cipher.front()==3 && replenished.size()<512 && !replenished.contains(key)) {
-        replenished.insert(key);
-        stock();
-    }
+    if (result.ok() && cipher.front()==3 && inventory<2) refresh=QDeadlineTimer(0);
 }
 bool Messenger::flushHistory() {
     if (!history) return true;
@@ -773,6 +774,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     if (!phase) return;
     const bool again=transient && !closing && !ticket.isEmpty() && attempts<6;
     phase = 0;
+    uploadId.clear(); material.clear(); inventory=-1; uploads=0;
     blobsReady=false;
     const auto blob=std::exchange(blobId,{});
     if (!blob.isEmpty()) emit blobResult("error",{{"id",blob},{"code","blob_disconnected"}});
@@ -848,9 +850,34 @@ bool Messenger::replace(const QString &account) {
     if (reliable) write("pull",{{"from",account}});
     emit updated(); return true;
 }
-void Messenger::stock() {
-    auto bundle = device.issue();
-    if (!bundle.ok() || !write("upload",{{"bundle",pack(bundle.data)}})) emit notice("prekey_upload_failed");
+void Messenger::publishKey() {
+    if (uploads>=3) {
+        timeout=QDeadlineTimer(QDeadlineTimer::Forever);
+        emit notice("prekey_upload_failed");
+        return;
+    }
+    timeout=QDeadlineTimer(5000 << uploads++);
+    if (!write("upload",{{"bundle",pack(material)},{"id",uploadId}})) emit notice("prekey_upload_failed");
+}
+
+void Messenger::stock(const QJsonObject &fields) {
+    inventory=fields.value("stock").toInt(-1);
+    const auto server=fields.value("epoch").toInteger();
+    if (inventory<0 || inventory>32 || server<1) return stop("invalid_inventory");
+    if (!uploadId.isEmpty()) return;
+    const auto status=device.maintain();
+    if (!status.ok()) return stop("prekey_storage");
+    const auto values=QJsonDocument::fromJson(status.data).array();
+    epoch=values.at(1).toInteger();
+    signedAt=values.at(2).toInteger();
+    if (server>epoch) return stop("prekey_epoch_conflict");
+    if (server==epoch && inventory>=2) return;
+    const auto bundle=device.issue();
+    if (!bundle.ok()) return emit notice("prekey_storage");
+    material=bundle.data;
+    uploadId=token(QUuid::createUuid());
+    uploads=0;
+    publishKey();
 }
 void Messenger::frame(const Message &message) {
     const auto &f = message.fields;
@@ -955,7 +982,9 @@ void Messenger::frame(const Message &message) {
         if (history) emit historyChanged(history->summary());
         if (history && groups) emit groupSummaryChanged(history->groupSummary());
         timer.start(200);
-        for (int i = available; i < 2; ++i) stock();
+        refresh=QDeadlineTimer(60000);
+        stock(f);
+        if (phase!=4) return;
         emit online(); return;
     }
     if (phase==5) {
@@ -970,7 +999,13 @@ void Messenger::frame(const Message &message) {
     }
     if (message.type == "profile_result") { emit signedIn(f.value("profile").toObject()); return; }
     if (message.type == "social" || message.type == "search_result") { emit accountEvent(message.type,f); return; }
-    if (message.type == "published") return;
+    if (message.type=="inventory") return stock(f);
+    if (message.type=="published") {
+        if (uploadId.isEmpty() || id!=uploadId) return;
+        if (f.value("epoch").toInteger()!=epoch) return stop("prekey_epoch_conflict");
+        uploadId.clear(); material.clear();
+        return stock(f);
+    }
     if (message.type == "message_state" && queueStatus) {
         const auto state=f.value("state").toString();
         if (state=="queued" && device.pending().value(id).toObject().value("to").toString().section('/',0,0)==f.value("to").toString())
@@ -1083,9 +1118,7 @@ void Messenger::frame(const Message &message) {
         if (!result.ok()) { emit notice(result.error == CryptoEngine::Error::Duplicate ? "duplicate" : "decrypt_failed"); return; }
         emit received(from,QString::fromUtf8(result.data));
         emit receivedMessage(from,id,QString::fromUtf8(result.data),receipt.reply);
-        if (!cipher.isEmpty() && cipher.front() == 3) {
-            if (!replenished.contains(from) && replenished.size() < 512) { replenished.insert(from); stock(); }
-        }
+        if (!cipher.isEmpty() && cipher.front()==3 && inventory<2) refresh=QDeadlineTimer(0);
         emit updated(); return;
     }
     stop("invalid_response");

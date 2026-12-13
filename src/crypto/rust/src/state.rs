@@ -231,7 +231,7 @@ impl State {
         }
         let current = SignedPreKeyRecord::deserialize(&self.signed)?;
         let mut id = u32::from(current.id()?);
-        if id == 0 || self.retired.len() > 3 || self.reserve.len() > 32 ||
+        if id == 0 || self.retired.len() > 3 || self.reserve.len() > 128 ||
             self.reserve.keys().any(|slot| *slot < 2 || *slot > self.serial) {
             return Err(Error::Invalid);
         }
@@ -334,7 +334,8 @@ impl State {
             1 => return Ok(pair.identity_key().serialize().into()),
             2 | 11 => {
                 let slot = if op == 11 {
-                    if self.reserve.len() >= 32 {
+                    let last = self.retired.last_key_value().map_or(1, |(_, entry)| entry.1);
+                    if self.reserve.keys().filter(|slot| **slot > last).count() >= 32 {
                         return Err(Error::Invalid);
                     }
                     self.serial.checked_add(1).ok_or(Error::Invalid)?
@@ -577,6 +578,35 @@ mod tests {
         let bytes = record.current_pq_state().unwrap();
         let state = spqr::proto::pq_ratchet::PqRatchetState::decode(bytes.as_slice()).unwrap();
         state.chain.unwrap().current_epoch
+    }
+
+    #[test]
+    fn refill() {
+        async {
+            let mut alice = State::new(0)?;
+            let mut bob = State::new(1)?;
+            alice.run(3, &bob.run(1, &[]).await?).await?;
+            bob.run(3, &alice.run(1, &[]).await?).await?;
+            for n in 2..42u32 {
+                let raw = bob.run(11, &[]).await?;
+                let bundle: Bundle = serde_json::from_slice(&raw).unwrap();
+                assert_eq!(bundle.slot, n);
+                alice.run(4, &raw).await?;
+                let msg = alice.run(5, &n.to_be_bytes()).await?;
+                assert_eq!(bob.run(6, &msg).await?, n.to_be_bytes());
+                assert!(bob.reserve.is_empty());
+            }
+            for _ in 0..32 { bob.run(11, &[]).await?; }
+            assert!(bob.run(11, &[]).await.is_err());
+            let birth = SignedPreKeyRecord::deserialize(&bob.signed)?.timestamp()?.epoch_millis();
+            assert!(bob.rotate(birth + 7 * 86_400_000)?);
+            let raw = bob.run(11, &[]).await?;
+            let bundle: Bundle = serde_json::from_slice(&raw).unwrap();
+            assert_eq!((bundle.generation, bundle.slot), (2, 74));
+            bob.serial = u32::MAX;
+            assert!(bob.run(11, &[]).await.is_err());
+            Ok::<(), Error>(())
+        }.now_or_never().unwrap().unwrap();
     }
 
     #[test]
