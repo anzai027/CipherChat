@@ -1,11 +1,36 @@
 #include "directory.h"
 #include "device.h"
 #include <QTemporaryDir>
+#include <QSqlQuery>
 #include <QtTest>
 
 class DirectoryTest : public QObject {
     Q_OBJECT
 private slots:
+    void atomicUpload() {
+        QTemporaryDir dir;
+        Device device(dir.filePath("state"));
+        const auto addr=device.address();
+        const auto key=device.identity().data;
+        const auto path=dir.filePath("db");
+        Directory db(path);
+        QVERIFY(db.bind(addr.account,addr.device,key));
+        const auto first=device.issue(), second=device.issue();
+        QVERIFY(first.ok() && second.ok());
+        QVERIFY(db.upload(addr.account,key,first.data).isEmpty());
+        auto control=QSqlDatabase::addDatabase("QSQLITE","atomicUpload");
+        control.setDatabaseName(path);
+        QVERIFY(control.open());
+        QSqlQuery query(control);
+        QVERIFY(query.exec("CREATE TRIGGER broken BEFORE UPDATE ON epochs BEGIN SELECT RAISE(ABORT,'injected'); END"));
+        QCOMPARE(db.upload(addr.account,key,second.data),"prekey_storage");
+        QCOMPARE(db.available(addr.account),1);
+        QVERIFY(query.exec("DROP TRIGGER broken"));
+        QVERIFY(db.upload(addr.account,key,second.data).isEmpty());
+        QCOMPARE(db.available(addr.account),2);
+        QCOMPARE(db.generation(addr.account),1);
+        QCOMPARE(db.upload(addr.account,key,first.data),"prekey_upload_rejected");
+    }
     void distribution() {
         QTemporaryDir dir;
         Device a(dir.filePath("a")), b(dir.filePath("b")), c(dir.filePath("c"));

@@ -3,6 +3,8 @@
 #include "spool.h"
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -35,6 +37,10 @@ QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const
         return "invalid_recovery";
     if (bundles.size()!=2) return "invalid_bundle";
     const auto first=Directory::slot(key,bundles[0]), second=Directory::slot(key,bundles[1]);
+    const auto a=QJsonDocument::fromJson(bundles[0]).object();
+    const auto b=QJsonDocument::fromJson(bundles[1]).object();
+    if (a.contains("generation") || b.contains("generation") || a.value("signed")!=b.value("signed"))
+        return "invalid_bundle";
     if (!first || !second || first==second) return "invalid_bundle";
     QSqlQuery query(db);
     if (!active || !query.exec("BEGIN")) {

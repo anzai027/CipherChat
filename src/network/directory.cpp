@@ -1,6 +1,7 @@
 #include "directory.h"
 #include "engine.h"
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QSqlError>
@@ -24,6 +25,7 @@ Directory::Directory(const QString &path)
     QSqlQuery query(db);
     active = query.exec("PRAGMA foreign_keys = ON") &&
         query.exec("CREATE TABLE IF NOT EXISTS devices(account BLOB PRIMARY KEY, device INTEGER NOT NULL, identity BLOB UNIQUE NOT NULL)") &&
+        query.exec("CREATE TABLE IF NOT EXISTS epochs(identity BLOB PRIMARY KEY, generation INTEGER NOT NULL, last INTEGER NOT NULL, signedkey BLOB NOT NULL)") &&
         query.exec("CREATE TABLE IF NOT EXISTS bundles(account BLOB REFERENCES devices(account), slot INTEGER, material BLOB NOT NULL, claimant BLOB REFERENCES devices(account), request BLOB, PRIMARY KEY(account,slot), UNIQUE(account,claimant,request))");
 }
 
@@ -52,22 +54,63 @@ bool Directory::bind(const QUuid &account, int device, const QByteArray &identit
 qint64 Directory::slot(const QByteArray &key, const QByteArray &bundle) {
     if (bundle.size() > 16384) return 0;
     const auto object = QJsonDocument::fromJson(bundle).object();
-    return object.size() == 8 && CryptoEngine::validBundle(key,bundle) ? object.value("slot").toInteger() : 0;
+    const bool modern=object.contains("generation");
+    if (modern && object.value("generation").toInteger()<2) return 0;
+    return object.size()==(modern ? 9 : 8) && CryptoEngine::validBundle(key,bundle) ?
+        object.value("slot").toInteger() : 0;
+}
+
+qint64 Directory::generation(const QUuid &account) {
+    QSqlQuery query(db);
+    query.prepare("SELECT COALESCE(e.generation,1) FROM devices d LEFT JOIN epochs e ON d.identity=e.identity WHERE d.account=?");
+    query.addBindValue(account.toRfc4122());
+    return query.exec() && query.next() ? query.value(0).toLongLong() : -1;
 }
 
 QString Directory::upload(const QUuid &account, const QByteArray &key, const QByteArray &bundle) {
     if (!active) return "prekey_storage";
     const auto number = slot(key,bundle);
     if (account.isNull() || !number) return "invalid_bundle";
+    const auto object=QJsonDocument::fromJson(bundle).object();
+    const auto next=object.value("generation").toInteger(1);
+    const auto signing=QJsonDocument(object.value("signed").toArray()).toJson(QJsonDocument::Compact);
+    const auto owner=account.toRfc4122();
     QSqlQuery query(db);
-    if (!query.prepare("INSERT OR IGNORE INTO bundles(account,slot,material) SELECT account,?,? FROM devices d WHERE account=? AND identity=? AND (SELECT COUNT(*) FROM bundles b WHERE b.account=d.account)<4096 AND (SELECT COUNT(*) FROM bundles b WHERE b.account=d.account AND claimant IS NULL)<32"))
-        return sqlError("upload_prepare",query.lastError());
-    query.addBindValue(number);
-    query.addBindValue(bundle);
-    query.addBindValue(account.toRfc4122());
-    query.addBindValue(key);
-    if (!query.exec()) return sqlError("upload_write",query.lastError());
-    if (query.numRowsAffected() != 1) return "prekey_upload_rejected";
+    if (!query.exec("BEGIN IMMEDIATE")) return sqlError("upload_begin",query.lastError());
+    auto rollback=[&](QString error) {
+        query.finish();
+        if (!db.rollback()) return QStringLiteral("prekey_storage");
+        return error;
+    };
+    auto step=[&](QString sql,QList<QVariant> params) {
+        if (!query.prepare(sql)) return false;
+        for (const auto &param:params) query.addBindValue(param);
+        return query.exec();
+    };
+    if (!step("SELECT COALESCE(e.generation,1),e.last,e.signedkey,"
+              "(SELECT MAX(slot) FROM bundles WHERE account=d.account) FROM devices d "
+              "LEFT JOIN epochs e ON d.identity=e.identity WHERE d.account=? AND d.identity=?",{owner,key}))
+        return rollback(sqlError("upload_read",query.lastError()));
+    const auto reject=QStringLiteral("prekey_upload_rejected");
+    if (!query.next()) return rollback(query.lastError().isValid() ? sqlError("upload_next",query.lastError()) : reject);
+    const auto previous=query.value(0).toLongLong();
+    const auto old=query.value(2).toByteArray();
+    if (next<previous || number<=qMax(query.value(1).toLongLong(),query.value(3).toLongLong()) ||
+        (!old.isEmpty() && (next==previous)!=(old==signing))) return rollback(reject);
+    query.finish();
+    if (next>previous && !step("DELETE FROM bundles WHERE account=?",{owner}))
+        return rollback(sqlError("retire",query.lastError()));
+    if (!step("INSERT INTO bundles(account,slot,material) SELECT ?,?,? WHERE "
+              "(SELECT COUNT(*) FROM bundles WHERE account=?)<4096 AND "
+              "(SELECT COUNT(*) FROM bundles WHERE account=? AND claimant IS NULL)<32",
+              {owner,number,bundle,owner,owner}))
+        return rollback(sqlError("upload_write",query.lastError()));
+    if (query.numRowsAffected()!=1) return rollback(reject);
+    if (!step("INSERT INTO epochs(identity,generation,last,signedkey) VALUES(?,?,?,?) "
+              "ON CONFLICT(identity) DO UPDATE SET generation=excluded.generation,last=excluded.last,signedkey=excluded.signedkey",
+              {key,next,number,signing}))
+        return rollback(sqlError("upload_epoch",query.lastError()));
+    if (!db.commit()) return rollback(sqlError("upload_commit",db.lastError()));
     qCInfo(prekeys).nospace() << "stage=upload slot=" << number << " saved=true";
     return {};
 }
