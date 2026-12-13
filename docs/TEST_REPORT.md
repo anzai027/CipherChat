@@ -728,3 +728,7 @@ Windows x64 Release 的附件格式与仓库专项复跑通过 2/2，6.00 秒。
 ## v0.6.1 传输与桌面候选
 
 早期提交 1ef66d9 在独立 Release 构建通过当时的 21/21，耗时 1010.69 秒。后续测试新增 20 人附件和 100 MiB 传输两个入口。Windows 早期导出失败与临时文件句柄有关，改用 QTemporaryFile::rename 后导出和拒绝覆盖通过。容量测试初版引用未定义的 page，改用 groupHistory。开发目录执行 cmake --build build/v060-dev 和 ctest --test-dir build/v060-dev -j 1 --output-on-failure --no-tests=error 并分批用 -R 选择入口。desktop、attachments_format、panel、attachments_storage 四项通过，30.56 秒。attachments_capacity 和 attachments_large 两项通过，97.61 秒。增加设备替换断言后单跑 attachments_storage 通过，8.33 秒。各轮检查点不同，不能相加当作最终全量结果。[专项证据与人工步骤](v0.6.1-acceptance.md)
+
+## v0.6.1 桌面复验（开发构建）
+
+Windows 11 x64、MSVC 2022 ABI、Qt 6.12.1，Release，合成数据。见 [矩阵](v0.6.1-refinement.md) 与 [性能](v0.6.1-performance.md)。在 VS x64 环境执行 cmake --build build/refine-dev --target panel_test desktop_test、ctest --test-dir build/refine-dev -R "panel|desktop" -j 1 --output-on-failure，2/2，27.66 秒。设置 CIPHERCHAT_NATIVE=1、CIPHERCHAT_MOSAIC=1 测试真实 Windows 对话框及默认群头像。V061_EVIDENCE、V060_EVIDENCE、V05_EVIDENCE、V051_EVIDENCE 和 E2EE_EVIDENCE 指向已创建的截图目录。格式及存储 2/2，17.47 秒。独立 filebench 1/1，24.74 秒。并行负载与故障详见性能记录。最终候选另在隔离工作树串行复跑，原始输出随验收单提供。本条不预记最终结果。

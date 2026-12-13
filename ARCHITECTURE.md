@@ -103,3 +103,9 @@ Device 在 Windows 用户范围的 DPAPI 文件中同时保存账号标识、设
 BlobStore 使用单独的 SQLite 索引及 UUID 命名的密文目录。上传期间写入 `.part` 文件。清空文件缓冲并完成同目录改名之后才插入可查询记录。启动时清理已知命名规则的孤立文件。过期处理和上传清理依赖服务器时钟。
 
 SecureRouter 在正式账号连接上处理附件请求。上传前及提交前检查好友及设备绑定。群授权检查当前签名成员版本。下载检查记录、当前设备绑定和连续群成员资格。BlobTransfer 在 Messenger 的 TLS 连接上按请求推进有限大小的密文分块。独立格式模块负责文件完整认证。Messenger::Files 使用单独的工作线程执行文件处理。上传提交后才通过 Device 的 attachment 类型发送描述。History 沿用现有加密记录，Panel 只把展示字段交给 QML。
+
+## 统一会话与附件
+
+History::previews 读取每个会话最新时间的最后一条，并用原上下文认证解密，附件仅提取类型和名称。摘要不增加数据库字段。Panel::refresh 对私聊、群聊分别加 p/、g/ 前缀，按置顶、时间倒序、稳定标识排序。Rows::reconcile 增量移动、插入、删除并通知变化。搜索按显示名过滤。列表刷新仍有线性查询及最坏平方级查找成本，消息正文列表的复杂更新仍会重置。
+
+Panel::submitFiles → advance → Messenger::sendFile → Signal 附件描述。状态图标取自服务器响应、认证回执和历史目标记录。文件进度单独取自 fileProgress。

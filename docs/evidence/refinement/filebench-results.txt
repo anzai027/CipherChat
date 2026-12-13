@@ -1,0 +1,10 @@
+********* Start testing of FileBench *********
+Config: Using QtTest library 6.12.1, Qt 6.12.1 (x86_64-little_endian-llp64 shared (dynamic) release build; by MSVC 2022), windows 11
+PASS   : FileBench::initTestCase()
+QINFO  : FileBench::measure(first) {"chat_ms":65,"client_after":{"cpu_ms":4906,"rss":35962880,"rss_peak":36552704,"write_bytes":526496200},"client_before":{"cpu_ms":125,"rss":30986240,"rss_peak":30986240,"write_bytes":106133232},"download_ms":6157,"round":1,"server_after":{"cpu_ms":5593,"rss":27414528,"rss_peak":93954048,"write_bytes":106052976},"server_before":{"cpu_ms":250,"rss":27000832,"rss_peak":93954048,"write_bytes":713192},"tls_down":141324706,"tls_up":141410145,"upload_ms":4828}
+PASS   : FileBench::measure(first)
+QINFO  : FileBench::measure(second) {"chat_ms":59,"client_after":{"cpu_ms":9218,"rss":36257792,"rss_peak":37134336,"write_bytes":1052990072},"client_before":{"cpu_ms":5062,"rss":36347904,"rss_peak":37015552,"write_bytes":632627792},"download_ms":5955,"round":2,"server_after":{"cpu_ms":5812,"rss":27373568,"rss_peak":94068736,"write_bytes":106052976},"server_before":{"cpu_ms":281,"rss":27013120,"rss_peak":94068736,"write_bytes":713192},"tls_down":141324730,"tls_up":141410137,"upload_ms":4500}
+PASS   : FileBench::measure(second)
+PASS   : FileBench::cleanupTestCase()
+Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 24630ms
+********* Finished testing of FileBench *********
