@@ -155,7 +155,10 @@ private slots:
         ChatServer server(&router);
         QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString{});
         Panel alice(temp.filePath("alice"),true), bob(temp.filePath("bob"),true), carol(temp.filePath("carol"),true);
+        Guard gate(temp.filePath("panel.guard"));
+        QVERIFY(gate.configure({},QUuid::createUuid().toString(),5,false));
         QQmlApplicationEngine first, second, third;
+        second.rootContext()->setContextProperty("guard",&gate);
         auto window=[](QQmlApplicationEngine &engine,Panel &panel) {
             engine.rootContext()->setContextProperty("chat",&panel);
             engine.load(QUrl("qrc:/Chat.qml"));
@@ -311,7 +314,14 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(members,"close"));
         QTRY_COMPARE(closed.size(),1);
         b->setProperty("page","settings");
+        QTRY_VERIFY(bob.property("security").toMap().value("certificate").toBool());
+        QVERIFY(bob.property("security").toMap().value("tls").toBool());
+        QVERIFY(bob.property("security").toMap().value("archive").toBool());
         shot(b,"preferences","V061_EVIDENCE");
+        b->setProperty("night",true);
+        b->setWidth(740);
+        shot(b,"security-dark","V061_EVIDENCE");
+        b->setProperty("night",false);
         b->setProperty("page","servers");
         shot(b,"server","V061_EVIDENCE");
         b->setProperty("page","chat");

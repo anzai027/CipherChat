@@ -19,7 +19,23 @@ ApplicationWindow {
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: "Microsoft YaHei UI"
     font.pixelSize: 14
-    Settings { id: prefs; property bool reduced:false; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
+    Settings { id: prefs; property int alerts:2; property bool reduced:false; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
+    readonly property var info:chat.secure ? chat.security || ({}) : ({})
+    Binding { target:chat.secure ? chat : null; property:"notification"; value:prefs.alerts }
+    Connections {
+        target:chat; ignoreUnknownSignals:true
+        function onBanner(text) {
+            if (win.openSession && prefs.alerts!==3) { toast.text=text; toastTimer.restart() }
+        }
+    }
+    Timer { id:toastTimer; interval:3500; onTriggered:toast.text="" }
+    Label {
+        id:toast; visible:text!=="" && win.openSession; z:105
+        anchors.horizontalCenter:parent.horizontalCenter; y:18; padding:12
+        width:Math.min(implicitWidth,parent.width-100); elide:Text.ElideRight; maximumLineCount:1
+        color:t.ink; textFormat:Text.PlainText
+        background:Rectangle { radius:12; color:t.wash; border.color:t.accent }
+    }
     readonly property bool systemReduced: typeof reducedMotion!=="undefined" && reducedMotion
     component Motion: QtObject {
         property bool reduced: prefs.reduced || !!win.systemReduced || Qt.application.arguments.includes("--reduce-motion")
@@ -122,6 +138,8 @@ ApplicationWindow {
     property bool signup: false
     property bool recovering: false
     onPageChanged: {
+        toast.text=""
+        if (page==="settings" && chat.secure) chat.audit()
         chat.reading = page === "chat" && win.active
         if (page!=="chat") dropError=""
     }
@@ -550,7 +568,7 @@ ApplicationWindow {
                 CheckBox { id:channel; text:"图片来自独立可信渠道" }
                 Action { text:"导入核验"; enabled:channel.checked && safety.current; onClicked:scanFile.open() }
             }
-            Caption { visible:!safety.current || !!safety.report; text:safety.current ? safety.report : "身份或连接已变化，请重新核验" }
+            Caption { color:safety.current && safety.report.startsWith("核验成功") ? t.accent : t.dark ? "#ffb59c" : "#a33220"; visible:!safety.current || !!safety.report; text:safety.current ? safety.report : "身份或连接已变化，请重新核验" }
             Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
         }
     }
@@ -853,19 +871,61 @@ ApplicationWindow {
                         onClicked:{ if (chat.send(body.text) !== false) body.clear(); body.forceActiveFocus() } }
                 }
             }
-            Item {
-                ColumnLayout { anchors.left:parent.left; anchors.top:parent.top; anchors.margins:32; spacing:16
-                    Heading { text:"设置" }
+            ScrollView {
+                clip:true; contentWidth:availableWidth
+                ColumnLayout {
+                    x:26; y:20; width:parent.width-52; spacing:12
+                    RowLayout {
+                        Heading { text:"安全中心"; Layout.fillWidth:true }
+                        Action { visible:chat.secure; text:"刷新状态"; onClicked:chat.audit() }
+                    }
+                    component Block: Rectangle {
+                        property string heading
+                        property string lines
+                        Layout.fillWidth:true; implicitHeight:content.implicitHeight+28
+                        color:t.panel; border.color:t.line; radius:12
+                        ColumnLayout {
+                            id:content; x:16; y:13; width:parent.width-32; spacing:6
+                            Label { text:content.parent.heading; font.bold:true; color:t.accent }
+                            Label { text:content.parent.lines; Layout.fillWidth:true; wrapMode:Text.Wrap; color:t.ink; textFormat:Text.PlainText; lineHeight:1.2 }
+                        }
+                    }
+                    Block {
+                        heading:"通信与设备"
+                        lines:(info.tls && info.certificate ? "TLS 1.3 · 服务器证书已验证" : "未确认安全连接")+
+                            "    客户端 "+(info.client || "—")+"    服务器自报 "+(info.server || "—")+
+                            "\n"+(info.identity ? "Signal 身份可用" : "身份待检查")+"    设备 "+(info.device || "—")+"    "+(info.account || "")+
+                            "\n签名密钥 "+(info.signedAt ? "第 "+info.epoch+" 代 · "+Qt.formatDateTime(new Date(info.signedAt),"yyyy-MM-dd hh:mm") : "待检查")+
+                            "    服务器库存 "+(info.stock>=0 ? info.stock : "未知")+(info.failed ? " · 补充失败" : info.pending ? " · 等待确认" : "")
+                    }
+                    Block {
+                        heading:"联系人身份"
+                        lines:"已核验   "+((info.verified || []).join("、") || "—")+"\n未核验   "+((info.unknown || []).join("、") || "—")+
+                            "\n身份变化   "+((info.changed || []).join("、") || "—")+"    群成员变化提醒 "+(info.alerts ?? "—")+
+                            "\n在联系人会话中，通过独立渠道核对二维码或 60 位安全号码。"
+                    }
+                    Block {
+                        heading:"本地隐私"
+                        lines:(info.archive ? "加密历史已打开" : "加密历史未确认")+"    "+(win.gate && win.gate.enabled ? "应用锁已启用 · "+(win.gate.minutes ? win.gate.minutes+" 分钟" : "空闲锁定关闭") : "应用锁未启用")+
+                            "\n启动时检查受控暂存目录。导出文件由你保管，无法保证物理擦除。"
+                    }
+                    RowLayout {
+                        Caption { text:"应用内新消息提示" }
+                        ComboBox { model:["发送者和正文","仅发送者","仅新消息","关闭"]; currentIndex:prefs.alerts; onActivated:{ prefs.alerts=currentIndex; toast.text="" } }
+                    }
                     RowLayout {
                         visible:!!win.gate
                         Action { text:win.gate && win.gate.enabled ? "管理应用锁" : "启用应用锁"; onClicked:lockForm.open() }
                         Action { visible:!!win.gate && win.gate.enabled; text:"立即锁定   Ctrl+L"; onClicked:win.gate.lock() }
                     }
-                    Action { visible:chat.accounts && chat.state==="online"; text:"个人资料"; onClicked:profileDialog.open() }
-                    Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
-                    Switch { text:"减少动画"; checked:prefs.reduced; onToggled:prefs.reduced=checked }
-                    Switch { text:"深色主题"; checked:prefs.night; onToggled:prefs.night=checked }
-                    Caption { text:chat.secure ? "TLS 1.3 验证服务器。Signal 会话保护消息正文。服务器仍能看到通信双方。" : "当前为 TLS 基准测试客户端。" }
+                    RowLayout {
+                        Action { visible:chat.accounts && chat.state==="online"; text:"个人资料"; onClicked:profileDialog.open() }
+                        Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
+                        Switch { text:"减少动画"; checked:prefs.reduced; onToggled:prefs.reduced=checked }
+                        Switch { text:"深色主题"; checked:prefs.night; onToggled:prefs.night=checked }
+                    }
+                    Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; Layout.bottomMargin:42
+                        text:chat.secure ? "服务器仍能看到通信双方。应用锁无法抵御同一系统用户权限的恶意软件。" : "当前为 TLS 基准测试客户端。" }
                 }
             }
             ScrollView {

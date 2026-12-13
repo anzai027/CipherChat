@@ -5,6 +5,8 @@
 class Panel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
+    Q_PROPERTY(QVariantMap security MEMBER security NOTIFY changed)
+    Q_PROPERTY(int notification MEMBER notification)
     Q_PROPERTY(QVariantMap profile MEMBER profile NOTIFY changed)
     Q_PROPERTY(QVariantMap match MEMBER match NOTIFY changed)
     Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
@@ -57,6 +59,7 @@ public:
     bool isReading() const { return reading; }
     void setReading(bool value);
     void suspend();
+    Q_INVOKABLE void audit();
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
@@ -95,6 +98,7 @@ public:
     Q_INVOKABLE void cancelFile();
     Q_INVOKABLE void retryFile();
 signals:
+    void banner(QString text);
     void codeReady(QString account,QString digits,QString image);
     void compared(QString account,QString digits,bool matched);
     void endpoint(QString address,int port,QString ca,QString nick);
@@ -132,7 +136,9 @@ private:
     QString detailId;
     QSet<QString> online, used;
     QMap<QString,int> unread;
-    QVariantMap profile, match, statistics;
+    QVariantMap profile, match, statistics, security;
+    int notification=2;
+    void notify(const QString &room,const QString &from,const QString &text);
     QVariantList requests, blocks, matches;
     QString quoted, quote, term;
     qint64 cursor=0, searchCursor=0;

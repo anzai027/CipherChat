@@ -55,8 +55,10 @@ public:
     QString trust(const QString &account);
     bool session(const QString &account);
     QString address() const;
+    QVariantMap security();
 signals:
     void online();
+    void incoming(QString room,QString from,QString text);
     void signedIn(QJsonObject profile);
     void accountEvent(QString type, QJsonObject fields);
     void blobResult(QString type,QJsonObject fields);
@@ -84,7 +86,7 @@ private:
     void publishKey();
     QDeadlineTimer refresh, timeout;
     QByteArray material;
-    QString uploadId;
+    QString uploadId, serverVersion;
     int uploads=0, inventory=-1;
     qint64 signedAt=0, epoch=0;
     bool write(QString type, QJsonObject fields);

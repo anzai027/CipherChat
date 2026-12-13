@@ -219,7 +219,7 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
         s.deadline.stop();
         const auto stock = directory.available(QUuid(account));
         entry.listed = stock > 0;
-        QJsonObject welcome{{"stock",stock},{"epoch",directory.generation(QUuid(account))}};
+        QJsonObject welcome{{"server",CIPHERCHAT_VERSION},{"stock",stock},{"epoch",directory.generation(QUuid(account))}};
         if (accounts) welcome.insert("profile",entry.profile);
         if (!ticket.isEmpty()) welcome.insert("session",QString::fromLatin1(ticket.toBase64()));
         if (spool) {

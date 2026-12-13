@@ -621,6 +621,7 @@ bool Messenger::flushGroups() {
         const auto ok=row.contains("progress") ? history->groupProgress(*group,id,peer,row.value("progress").toInt()) :
             history->groupPut(*group,peer,id,row.value("body").toString(),row.value("reply").toString());
         if (!ok) return false;
+        if (!row.contains("progress")) emit incoming(token(group->room),peer,row.value("body").toString());
         device.forget(it.key());
         emit groupHistoryChanged(token(group->room));
     }
@@ -858,6 +859,25 @@ bool Messenger::replace(const QString &account) {
     if (reliable) write("pull",{{"from",account}});
     emit updated(); return true;
 }
+QVariantMap Messenger::security() {
+    const bool live=phase==4 && socket.isEncrypted();
+    const bool certificate=live && socket.peerVerifyMode()==QSslSocket::VerifyPeer && !socket.peerCertificate().isNull();
+    QStringList known,unknown,changed;
+    if (live) for (auto it=people.cbegin();it!=people.cend();++it) {
+        const auto name=it.value().value("name").toString();
+        if (conflicts.contains(it.key())) changed.append(name);
+        else if (device.verified(endpoint(it.key()))) known.append(name);
+        else unknown.append(name);
+    }
+    return {{"client",CIPHERCHAT_VERSION},{"server",live ? serverVersion : QString{}},
+        {"tls",live && socket.sessionProtocol()==QSsl::TlsV1_3},{"certificate",certificate},
+        {"identity",device.ready() && device.identity().ok()},{"account",address()},
+        {"device",device.address().device},{"archive",history && history->ready()},
+        {"stock",live ? inventory : -1},{"signedAt",signedAt},{"epoch",epoch},
+        {"pending",!uploadId.isEmpty()},{"failed",!uploadId.isEmpty() && uploads>=3 && timeout.isForever()},
+        {"verified",known},{"unknown",unknown},{"changed",changed}};
+}
+
 void Messenger::publishKey() {
     if (uploads>=3) {
         timeout=QDeadlineTimer(QDeadlineTimer::Forever);
@@ -991,6 +1011,7 @@ void Messenger::frame(const Message &message) {
         if (history && groups) emit groupSummaryChanged(history->groupSummary());
         timer.start(200);
         refresh=QDeadlineTimer(60000);
+        serverVersion=f.value("server").toString().left(24);
         stock(f);
         if (phase!=4) return;
         emit online(); return;

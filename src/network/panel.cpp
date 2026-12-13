@@ -71,6 +71,7 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             emit changed();
         });
         connect(wire,&Messenger::stopped,this,[this](QString why){
+            security.clear();
             state=why=="reconnecting" ? "connecting" : "offline";
             notice=why=="closed" ? QString{} : why=="reconnecting" ? QStringLiteral("网络中断，正在重连") : why;
             online.clear(); details.clear();
@@ -138,7 +139,9 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
         });
         connect(wire,&Messenger::updated,this,&Panel::inspect);
         connect(wire,&Messenger::historyChanged,this,[this](const QVariantMap &summary){statistics=summary; refresh();});
+        connect(wire,&Messenger::incoming,this,&Panel::notify);
         connect(wire,&Messenger::receivedMessage,this,[this](QString from,QString id,QString body,QString reply){
+            notify({},from,body);
             used.insert(from);
             if (reading && peer==from) seen();
             else if (!accountMode) ++unread[from];
@@ -321,6 +324,33 @@ void Panel::seen() {
         else wire->historySeen(id);
     });
 }
+void Panel::notify(const QString &room,const QString &from,const QString &text) {
+    const auto target=room.isEmpty() ? from : room;
+    if (suspended || notification<0 || notification>=3 || (reading && peer==target) ||
+        (room.isEmpty() ? statistics : groupStats).value(target).toMap().value("muted").toBool()) return;
+    QString message=QStringLiteral("收到新消息");
+    if (notification<2) message=names.value(from,QStringLiteral("联系人"));
+    if (notification==0) message+=QStringLiteral(" · ")+(Attachment::encoded(text) ? QStringLiteral("[附件]") : text.left(180));
+    emit banner(message);
+}
+
+void Panel::audit() {
+    if (suspended) return;
+    QMetaObject::invokeMethod(worker,[this]{
+        auto snapshot=wire->security();
+        QMetaObject::invokeMethod(this,[this,snapshot]{
+            if (suspended || (snapshot.value("tls").toBool() && state!="online")) return;
+            security=snapshot;
+            int count=0;
+            for (const auto &room:std::as_const(rooms))
+                for (const auto &person:room.value("members").toList())
+                    if (person.toMap().value("trust")=="changed") ++count;
+            security["alerts"]=count;
+            emit changed();
+        });
+    });
+}
+
 void Panel::suspend() {
     suspended=true;
     reading=false;
