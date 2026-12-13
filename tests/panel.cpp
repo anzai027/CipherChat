@@ -461,7 +461,12 @@ private slots:
         QTRY_COMPARE(bob.property("number").toString(),alice.property("number").toString());
         alice.verify(bob.property("number").toString());
         QTRY_COMPARE(alice.property("trust").toString(),"verified");
+        QSignalSpy banners(&bob,&Panel::banner);
+        bob.setReading(false);
+        bob.setProperty("notification",2);
         QVERIFY(alice.send("今晚七点讨论课程报告。"));
+        QTRY_COMPARE(banners.size(),1);
+        QCOMPARE(banners.first().first().toString(),QStringLiteral("收到新消息"));
         QTRY_COMPARE(bob.messages()->rowCount(),1);
         QTRY_VERIFY(alice.property("encrypted").toBool());
         auto dialog=view->findChild<QObject*>("safetyDialog");

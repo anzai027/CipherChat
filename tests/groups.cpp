@@ -592,7 +592,9 @@ void GroupProof::transfer() {
     QVERIFY(alice.verify(bob.address(),number));
     QVERIFY(bob.verify(alice.address(),number));
 
-    const QByteArray content(70000,'@');
+    QByteArray content(70000,'@');
+    const auto marker=QUuid::createUuid().toByteArray();
+    content.replace(0,marker.size(),marker);
     const auto source=folder.filePath("source"),cipher=folder.filePath("cipher"),staging=folder.filePath("download");
     QFile plain(source);
     QVERIFY(plain.open(QIODevice::WriteOnly));
@@ -623,6 +625,23 @@ void GroupProof::transfer() {
     Attachment::Description incoming;
     Attachment::Key secret;
     QVERIFY(Attachment::inspect(signal.at(0).at(2).toString(),incoming,&secret));
+    const auto raw=key.view().toByteArray();
+    QCOMPARE(raw.size(),32);
+    QDirIterator files(folder.path(),QDir::Files|QDir::Hidden|QDir::NoSymLinks,QDirIterator::Subdirectories);
+    int checked=0;
+    while (files.hasNext()) {
+        QFile disk(files.next());
+        if (disk.fileName()==source || disk.fileName().startsWith(cert+"/") || disk.fileName().endsWith(".lock")) continue;
+        QVERIFY(disk.open(QIODevice::ReadOnly));
+        const auto bytes=disk.readAll();
+        QVERIFY(!bytes.contains(marker));
+        QVERIFY(!bytes.contains(raw));
+        QVERIFY(!bytes.contains(raw.toBase64()));
+        QVERIFY(!bytes.contains(Attachment::envelope(description,key).toUtf8()));
+        ++checked;
+    }
+    QVERIFY(checked>=5);
+    qInfo()<<"attachment_marker_files"<<checked;
     clock.restart();
     QVERIFY(download.download(incoming.blob,Attachment::Codec::sealedSize(incoming.size),staging));
     QTRY_COMPARE(received.size(),1);
