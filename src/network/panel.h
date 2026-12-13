@@ -80,6 +80,9 @@ public:
     Q_INVOKABLE void verify(QString digits);
     Q_INVOKABLE void retry(QString id);
     Q_INVOKABLE QVariantMap suggestion(const QString &name) const;
+    Q_INVOKABLE QString destination() const;
+    Q_INVOKABLE QString checkFiles(const QList<QUrl> &urls) const;
+    Q_INVOKABLE void submitFiles(const QList<QUrl> &urls,const QString &target);
     Q_INVOKABLE void sendFile(const QUrl &source);
     Q_INVOKABLE void saveFile(QString id,const QUrl &target);
     Q_INVOKABLE void cancelFile();
@@ -103,7 +106,9 @@ private:
     Messenger *wire = nullptr;
     Rows roster,feed;
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
-    QString fileStatus,fileMessage;
+    QString fileStatus,fileMessage,recipient;
+    QList<QUrl> queue;
+    void advance();
     QSet<QString> authenticatedFiles;
     QMap<QString,QString> filePreviews;
     QList<QVariantMap> history;

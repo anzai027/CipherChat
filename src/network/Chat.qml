@@ -24,11 +24,58 @@ ApplicationWindow {
     readonly property bool inGroup: chat.accounts && chat.groupSelected
     readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
                                       (win.inGroup ? chat.group.canSend : chat.trust==="verified")
+    property string dropError
+    DropArea {
+        id: landing
+        anchors.fill: parent; z: 100
+        enabled: chat.accounts && win.page==="chat" && chat.state==="online" && !batch.visible
+        property string target
+        property string label
+        property string issue
+        property var files: []
+        onEntered: event => {
+            win.dropError=""
+            target=chat.destination()
+            label=chat.title
+            files=event.urls
+            issue=!target ? "请先选择可发送的会话并核验身份" :
+                  chat.fileBusy || chat.fileRetry ? "请先完成当前传输" : chat.checkFiles(files)
+        }
+        onDropped: event => {
+            if (issue || !target || target!==chat.destination() || chat.fileBusy || chat.fileRetry) {
+                win.dropError=issue || "会话或身份发生变化，请重新拖入"
+                return
+            }
+            files=event.urls
+            event.accept(Qt.CopyAction)
+            if (files.length>1) batch.open()
+            else chat.submitFiles(files,target)
+        }
+        Rectangle {
+            anchors.fill:parent; visible:landing.containsDrag
+            color:Qt.alpha(t.canvas,0.94); border.width:3; border.color:t.accent
+            Column {
+                anchors.centerIn:parent; spacing:12
+                Label { anchors.horizontalCenter:parent.horizontalCenter; text:"⇧"; font.pixelSize:54; color:t.accent }
+                Heading { text:landing.issue || "松开以发送文件" }
+                Label { width:Math.min(win.width-80,400); elide:Text.ElideRight; textFormat:Text.PlainText
+                    text:landing.label+"  ·  "+landing.files.length+" 个文件" }
+            }
+        }
+    }
+    Dialog {
+        id:batch; anchors.centerIn:parent; modal:true
+        title:"确认发送附件"
+        standardButtons:Dialog.Ok | Dialog.Cancel
+        contentItem:Label { textFormat:Text.PlainText; text:"向 "+landing.label+" 发送 "+landing.files.length+" 个文件？" }
+        onAccepted:chat.submitFiles(landing.files,landing.target)
+    }
     Native.FileDialog {
         id: attachmentPicker
+        property string target
         title: "选择要加密发送的文件"
         fileMode: Native.FileDialog.OpenFile
-        onAccepted: chat.sendFile(selectedFile)
+        onAccepted: chat.submitFiles([selectedFile],target)
     }
     Native.FileDialog {
         id: attachmentExport
@@ -598,6 +645,7 @@ ApplicationWindow {
                     Caption { visible:!!chat.quote; text:visible ? "回复："+chat.quote : ""; Layout.fillWidth:true; elide:Text.ElideRight }
                     Action { visible:!!chat.quote; text:"取消"; onClicked:chat.quoteMessage("","") }
                 }
+                Action { visible:!!win.dropError; text:win.dropError+"   ×"; onClicked:win.dropError="" }
                 RowLayout {
                     visible:chat.accounts && !!chat.fileStatus; Layout.fillWidth:true; Layout.leftMargin:16
                     Caption { Layout.fillWidth:true; text:visible ? chat.fileStatus : ""; wrapMode:Text.Wrap }
@@ -607,7 +655,7 @@ ApplicationWindow {
                 RowLayout {
                     visible:!!chat.peer && (!win.inGroup || chat.group.joined); Layout.fillWidth:true; Layout.margins:16
                     Action { visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
-                        enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:attachmentPicker.open() }
+                        enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:{ attachmentPicker.target=chat.destination(); attachmentPicker.open() } }
                     ScrollView {
                         Layout.fillWidth:true; Layout.preferredHeight:Math.min(104,Math.max(44,body.contentHeight+20)); clip:true
                         TextArea {
@@ -615,15 +663,6 @@ ApplicationWindow {
                             Keys.onPressed: event => {
                                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                     event.accepted=true; if (send.enabled) send.clicked()
-                                }
-                            }
-                        }
-                        DropArea {
-                            anchors.fill:parent
-                            enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry
-                            onDropped: drop => {
-                                if (drop.hasUrls && drop.urls.length===1) {
-                                    chat.sendFile(drop.urls[0]); drop.acceptProposedAction()
                                 }
                             }
                         }

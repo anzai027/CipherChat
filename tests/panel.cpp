@@ -34,6 +34,19 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void drops() {
+        QTemporaryDir dir;
+        Panel panel(dir.path(),true);
+        QVERIFY(panel.destination().isEmpty());
+        QVERIFY(!panel.checkFiles({QUrl::fromLocalFile(dir.path())}).isEmpty());
+        QVERIFY(!panel.checkFiles({QUrl("https://example.invalid/")}).isEmpty());
+        QFile file(dir.filePath("sample.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        auto url=QUrl::fromLocalFile(file.fileName());
+        QVERIFY(panel.checkFiles({url,url}).isEmpty());
+        QVERIFY(file.resize(104857601));
+        QVERIFY(!panel.checkFiles({url}).isEmpty());
+    }
     void filenames() {
         QTemporaryDir dir;
         Panel panel(dir.path(),true);

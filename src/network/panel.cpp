@@ -110,7 +110,12 @@ Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountM
             else if (error=="blob_unavailable") fileStatus="附件不可用，可能已过期或权限已变化";
             else if (error=="blob_export") fileStatus="导出失败，请选择一个尚不存在的本地文件";
             else fileStatus=QStringLiteral("附件操作失败 · ")+error;
+            if (stage!="envelope_attempted" && !queue.isEmpty()) {
+                queue.clear();
+                fileStatus+=" · 已停止剩余附件";
+            }
             fileMessage.clear();
+            advance();
             refresh();
         });
         connect(wire,&Messenger::filePreview,this,[this](const QByteArray &image){
@@ -562,6 +567,49 @@ bool Panel::send(QString body) {
     quote.clear(); quoted.clear(); emit changed(); return true;
 }
 
+QString Panel::destination() const {
+    if (state!="online" || !filesAvailable || peer.isEmpty()) return {};
+    if (roomSelected) {
+        const auto room=group();
+        if (!room.value("canSend").toBool()) return {};
+        return "g/"+peer+"/"+room.value("epoch").toString();
+    }
+    return trust=="verified" && !number.isEmpty() ? "p/"+peer+"/"+number : QString{};
+}
+
+QString Panel::checkFiles(const QList<QUrl> &urls) const {
+    if (urls.isEmpty() || urls.size()>20) return "请一次选择 1 至 20 个文件";
+    for (const auto &url : urls) {
+        if (!url.isLocalFile() || !url.host().isEmpty()) return "仅支持本地文件";
+        QFileInfo file(url.toLocalFile());
+        if (!file.isFile() || file.isSymLink() || !file.isReadable() || suggestion(file.fileName()).isEmpty())
+            return "请选择可读取的普通文件，不能拖入文件夹或链接";
+        if (file.size()>Attachment::limit) return "单个文件不能超过 100 MiB";
+    }
+    return {};
+}
+
+void Panel::submitFiles(const QList<QUrl> &urls,const QString &target) {
+    if (fileBusy || fileRetry || !queue.isEmpty()) return;
+    fileStatus=checkFiles(urls);
+    if (target.isEmpty() || target!=destination()) fileStatus="接收对象或身份已变化，请重新选择";
+    if (!fileStatus.isEmpty()) { emit changed(); return; }
+    recipient=target;
+    queue=urls;
+    advance();
+}
+
+void Panel::advance() {
+    if (queue.isEmpty()) return;
+    if (recipient!=destination()) {
+        queue.clear();
+        fileStatus="目标发生变化，已停止发送剩余附件";
+        emit changed();
+        return;
+    }
+    sendFile(queue.takeFirst());
+}
+
 void Panel::sendFile(const QUrl &source) {
     if (!filesAvailable || fileBusy || fileRetry || peer.isEmpty() || !source.isLocalFile()) return;
     fileBusy=true;
@@ -584,6 +632,7 @@ void Panel::saveFile(QString id,const QUrl &target) {
 }
 
 void Panel::cancelFile() {
+    queue.clear();
     QMetaObject::invokeMethod(worker,[this]{ wire->cancelFile(); });
 }
 
