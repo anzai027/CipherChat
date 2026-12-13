@@ -39,7 +39,7 @@ QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const
     const auto first=Directory::slot(key,bundles[0]), second=Directory::slot(key,bundles[1]);
     const auto a=QJsonDocument::fromJson(bundles[0]).object();
     const auto b=QJsonDocument::fromJson(bundles[1]).object();
-    if (a.contains("generation") || b.contains("generation") || a.value("signed")!=b.value("signed"))
+    if (a.value("generation")!=b.value("generation") || a.value("signed")!=b.value("signed"))
         return "invalid_bundle";
     if (!first || !second || first==second) return "invalid_bundle";
     QSqlQuery query(db);
@@ -87,6 +87,10 @@ QString Accounts::replace(const QUuid &id,int device,const QByteArray &key,const
         if (!step("initial_bundle","INSERT INTO bundles(account,slot,material) VALUES(?,?,?)",
                   {account,i==0 ? first : second,bundles[i]},true)) return fail("recovery_storage");
     }
+    if (!step("initial_epoch","INSERT INTO epochs(identity,generation,last,signedkey) VALUES(?,?,?,?)",
+              {key,a.value("generation").toInteger(1),qMax(first,second),
+               QJsonDocument(a.value("signed").toArray()).toJson(QJsonDocument::Compact)},true))
+        return fail("recovery_storage");
     if (!query.exec("COMMIT")) {
         qCWarning(recoveryLog) << "stage=commit sqlite=" << query.lastError().nativeErrorCode().toInt();
         return fail("recovery_storage");

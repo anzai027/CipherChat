@@ -537,6 +537,16 @@ impl State {
                         {
                             return Err(Error::Invalid);
                         }
+                        let slot = u32::from(msg.pre_key_id().ok_or(Error::Invalid)?);
+                        if self.reserve.contains_key(&slot) || (slot == 1 && self.single.is_some()) {
+                            let current = SignedPreKeyRecord::deserialize(&self.signed)?;
+                            let expected = self.retired.iter()
+                                .find(|(_, (_, last, _))| slot <= *last)
+                                .map_or(u32::from(current.id()?), |(&generation, _)| generation);
+                            if u32::from(msg.signed_pre_key_id()) != expected {
+                                return Err(Error::Invalid);
+                            }
+                        }
                         CiphertextMessage::PreKeySignalMessage(msg)
                     }
                     _ => return Err(Error::Invalid),

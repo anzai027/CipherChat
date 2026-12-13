@@ -952,6 +952,7 @@ void Messenger::frame(const Message &message) {
         phase = 3;
         auto fields = credentials.value("mode")=="recover" ? credentials : std::exchange(credentials,{});
         if (fields.value("mode")=="recover" && recoveryStock) {
+            if (!device.maintain().ok()) return stop("prekey_storage");
             QJsonArray materials;
             for (int i=0;i<2;++i) {
                 const auto bundle=device.issue();

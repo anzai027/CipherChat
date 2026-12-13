@@ -25,6 +25,7 @@ Directory::Directory(const QString &path)
     QSqlQuery query(db);
     active = query.exec("PRAGMA foreign_keys = ON") &&
         query.exec("CREATE TABLE IF NOT EXISTS devices(account BLOB PRIMARY KEY, device INTEGER NOT NULL, identity BLOB UNIQUE NOT NULL)") &&
+        query.exec("CREATE TABLE IF NOT EXISTS retired_claims(identity BLOB, claimant BLOB, request BLOB, expiry INTEGER NOT NULL, PRIMARY KEY(identity,claimant,request))") &&
         query.exec("CREATE TABLE IF NOT EXISTS epochs(identity BLOB PRIMARY KEY, generation INTEGER NOT NULL, last INTEGER NOT NULL, signedkey BLOB NOT NULL)") &&
         query.exec("CREATE TABLE IF NOT EXISTS bundles(account BLOB REFERENCES devices(account), slot INTEGER, material BLOB NOT NULL, claimant BLOB REFERENCES devices(account), request BLOB, PRIMARY KEY(account,slot), UNIQUE(account,claimant,request))");
 }
@@ -108,8 +109,14 @@ QString Directory::upload(const QUuid &account, const QByteArray &key, const QBy
     if (next<previous || number<=qMax(query.value(1).toLongLong(),query.value(3).toLongLong()) ||
         (!old.isEmpty() && (next==previous)!=(old==signing))) return rollback(reject);
     query.finish();
-    if (next>previous && !step("DELETE FROM bundles WHERE account=?",{owner}))
-        return rollback(sqlError("retire",query.lastError()));
+    if (next>previous) {
+        // 旧请求只留有限期去重记录，不能再领取材料。
+        if (!step("DELETE FROM retired_claims WHERE expiry<=unixepoch()",{}) ||
+            !step("INSERT INTO retired_claims SELECT ?,claimant,request,unixepoch()+1296000 FROM bundles "
+                  "WHERE account=? AND claimant IS NOT NULL",{key,owner}) ||
+            !step("DELETE FROM bundles WHERE account=?",{owner}))
+            return rollback(sqlError("retire",query.lastError()));
+    }
     if (!step("INSERT INTO bundles(account,slot,material) SELECT ?,?,? WHERE "
               "(SELECT COUNT(*) FROM bundles WHERE account=?)<4096 AND "
               "(SELECT COUNT(*) FROM bundles WHERE account=? AND claimant IS NULL)<32",
@@ -146,6 +153,13 @@ Directory::Claim Directory::claim(const QUuid &owner, const QUuid &requester, co
         sqlError("claim_identity_next",query.lastError()) : QStringLiteral("prekey_not_ready"));
     const auto identity = query.value(0).toByteArray();
     if (!expected.isEmpty() && expected != identity) return fail("prekey_device_replaced");
+    query.finish();
+    if (!query.prepare("SELECT 1 FROM retired_claims WHERE identity=? AND claimant=? AND request=? AND expiry>unixepoch()"))
+        return fail(sqlError("retired_prepare",query.lastError()));
+    for (const auto &v:{identity,peer,id}) query.addBindValue(v);
+    if (!query.exec()) return fail(sqlError("retired_read",query.lastError()));
+    if (query.next()) return fail("prekey_retired");
+    if (query.lastError().isValid()) return fail(sqlError("retired_next",query.lastError()));
     query.finish();
     if (!query.prepare("UPDATE bundles SET claimant=?,request=? WHERE account=? AND slot=("
                        "SELECT MIN(slot) FROM bundles WHERE account=? AND claimant IS NULL) AND "
