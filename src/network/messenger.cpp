@@ -1,3 +1,4 @@
+#include "probe.h"
 #include "messenger.h"
 #include "secure.h"
 #include "spool.h"
@@ -16,6 +17,7 @@ Messenger::Messenger(const QString &path,bool archive)
         history=std::make_unique<History>(historyPath,device.address().account);
     if (archive && device.ready() && history && history->ready()) cleanupFiles();
     connect(&socket,&QSslSocket::encrypted,this,[this] {
+        probe::point("client.tls");
         phase = 2;
         if (!write("hello",profile)) stop("hello_failed");
     });
@@ -39,6 +41,7 @@ Messenger::Messenger(const QString &path,bool archive)
         if (!phase) { credentials={}; ticket.clear(); }
     });
     connect(&timer,&QTimer::timeout,this,[this] {
+        if (phase != 4) probe::point("client.timeout",{},{},{},phase);
         if (phase != 4) return stop(closing ? "logout_unconfirmed" : "connection_timeout",!closing);
         if (!uploadId.isEmpty() && timeout.hasExpired()) publishKey();
         if (refresh.hasExpired()) {
@@ -90,6 +93,7 @@ void Messenger::login(QString host, quint16 port, QString ca, QString name) {
     socket.setSslConfiguration(config);
     socket.setReadBufferSize(2 * Protocol::limit);
     profile = {{"account",address()},{"device",device.address().device},{"name",name},{"key",pack(key.data)}};
+    probe::point("client.connect");
     phase = 1;
     protocol = {};
     timer.start(5000);
@@ -278,6 +282,8 @@ void Messenger::groupFrame(const Message &message) {
     if (message.type=="group_cipher") return groupIncoming(message,true);
     const auto id=fields.value("id").toString();
     const auto flight=flights.value(id);
+    if (probe::sink && (message.type=="group_bundle" || message.type=="group_ack"))
+        probe::point(flight.type.isEmpty() ? "client.late" : "client.reply",flight.group,QUuid(id),QUuid(flight.peer),flights.size());
     if (message.type=="group_bundle" && flight.type=="group_claim" && fields.value("from")==flight.peer) {
         flights.remove(id);
         for (const auto &value : history->groupPending()) {
@@ -414,6 +420,7 @@ void Messenger::groupSeen(const QString &room) {
             if (!groupPin(member) || device.markGroupRead(endpoint(from),QUuid(id),*group).isNull())
                 return emit notice("read_pending");
         }
+        probe::point("history.seen",*group,QUuid(id),QUuid(from));
         if (!history->groupSeen(room,from,id)) return emit notice("group_history_unavailable");
     }
     groupReads();
@@ -463,6 +470,13 @@ QString Messenger::sendGroup(const QString &room,const QString &text,const QStri
     }
     const Device::Group group=expected ? *expected :
         Device::Group{state->group(),QUuid::createUuid(),state->epoch(),state->head()};
+    if (probe::sink) {
+        probe::point("client.create",group,{},{},targets.size());
+        for (const auto &item : targets) {
+            const auto row=item.toArray();
+            probe::point("client.target",group,QUuid(row.at(0).toString()),GroupMember::decode(row.at(1).toArray())->account);
+        }
+    }
     const auto draft=flushGroups() ? history->groupCreate(group,text,reply,targets) : History::Draft::Failed;
     if (draft!=History::Draft::Saved) {
         emit notice(draft==History::Draft::Full ? "group_queue_full" : "group_history_unavailable");
@@ -479,7 +493,10 @@ bool Messenger::groupWrite(const QString &type,const GroupMember &target,const Q
     fields.insert("to",token(target.account));
     fields.insert("generation",target.generation);
     fields.insert("group",group.encode());
-    return write(type,fields);
+    const bool sent=write(type,fields);
+    if (probe::sink) probe::point(sent ? (type=="group_claim" ? "client.claim" : "client.submit") :
+                                 "client.write_error",group,QUuid(id),target.account,flights.size());
+    return sent;
 }
 
 bool Messenger::groupTransfer(const QJsonObject &row,bool retry) {
@@ -521,9 +538,11 @@ bool Messenger::groupTransfer(const QJsonObject &row,bool retry) {
         return true;
     }
     if (cipher.isEmpty()) {
+        probe::point("device.encrypt",*group,QUuid(id),target->account);
         const auto sealed=device.sealGroup(address,QUuid(id),*group,row.value("body").toString().toUtf8(),
                                            row.value("reply").toString());
         if (!sealed.ok()) { emit notice("group_encrypt_failed"); return false; }
+        probe::point("device.persisted",*group,QUuid(id),target->account);
         cipher=sealed.data;
     }
     if (!groupWrite("group_send",*target,id,*group,{{"cipher",pack(cipher)},{"receipt",false}})) return false;
@@ -545,6 +564,7 @@ void Messenger::groupResume() {
     for (const auto &id : flights.keys()) {
         auto flight=flights.find(id);
         if (!flight->deadline.hasExpired()) continue;
+        if (probe::sink) probe::point("client.expired",flight->group,QUuid(id),QUuid(flight->peer),flights.size());
         if (flight->type!="receipt") {
             flights.erase(flight);
             continue;
@@ -589,7 +609,10 @@ void Messenger::groupReads() {
         if (!groupPin(member)) continue;
         const auto bytes=device.retryGroup(endpoint(from),QUuid(it.key()),*group);
         if (!bytes.isEmpty() && groupWrite("group_send",member,it.key(),*group,{{"cipher",pack(bytes)},{"receipt",true}}))
+        {
+            probe::point("device.read_sent",*group,QUuid(it.key()),QUuid(from));
             flights.insert(it.key(),{*group,from,"read",{},QDeadlineTimer(5000)});
+        }
     }
 }
 
@@ -621,6 +644,8 @@ bool Messenger::flushGroups() {
         const auto ok=row.contains("progress") ? history->groupProgress(*group,id,peer,row.value("progress").toInt()) :
             history->groupPut(*group,peer,id,row.value("body").toString(),row.value("reply").toString());
         if (!ok) return false;
+        if (probe::sink) probe::point(row.contains("progress") ? "history.progress" : "history.put",
+                                     *group,QUuid(id),QUuid(peer),row.value("progress").toInt());
         if (!row.contains("progress")) emit incoming(token(group->room),peer,row.value("body").toString());
         device.forget(it.key());
         emit groupHistoryChanged(token(group->room));
@@ -657,9 +682,12 @@ void Messenger::groupIncoming(const Message &message,bool buffer) {
         return stop("group_receipt_capacity",true);
     if (!flushGroups()) return emit notice("group_history_unavailable");
     Device::Receipt receipt;
+    probe::point("device.open",*group,serial,sender);
     const auto result=device.openGroup(endpoint(from),serial,*group,cipher,receipt,fields.value("receipt").toBool(),
         [&](const QUuid &original) { return history->groupOriginal(*group,token(original),member); });
     if (!flushGroups()) return emit notice("group_history_unavailable");
+    if (probe::sink) probe::point(receipt.delivered ? "device.delivered" : receipt.read ? "device.read" :
+                                  receipt.cipher.isEmpty() ? "device.rejected" : "device.receipt",*group,serial,sender);
     if (receipt.delivered || receipt.read) {
         if (!write("consume",{{"from",from},{"id",id}})) emit notice("receipt_pending");
         return;
@@ -893,14 +921,18 @@ void Messenger::stock(const QJsonObject &fields) {
     const auto server=fields.value("epoch").toInteger();
     if (inventory<0 || inventory>32 || server<1) return stop("invalid_inventory");
     if (!uploadId.isEmpty()) return;
+    probe::point("stock.check",{},{},{},inventory);
     const auto status=device.maintain();
+    probe::point("stock.checked");
     if (!status.ok()) return stop("prekey_storage");
     const auto values=QJsonDocument::fromJson(status.data).array();
     epoch=values.at(1).toInteger();
     signedAt=values.at(2).toInteger();
     if (server>epoch) return stop("prekey_epoch_conflict");
     if (server==epoch && inventory>=2) return;
+    probe::point("stock.generate");
     const auto bundle=device.issue();
+    probe::point("stock.generated");
     if (!bundle.ok()) return emit notice("prekey_storage");
     material=bundle.data;
     uploadId=token(QUuid::createUuid());
@@ -949,6 +981,7 @@ void Messenger::frame(const Message &message) {
         const auto nonce = unpack(f.value("nonce"));
         if (nonce.size() != 32) return stop("invalid_challenge");
         auto proof = device.sign(SecureRouter::digest(profile,nonce,socket.peerCertificate()));
+        probe::point("client.challenge");
         phase = 3;
         auto fields = credentials.value("mode")=="recover" ? credentials : std::exchange(credentials,{});
         if (fields.value("mode")=="recover" && recoveryStock) {
@@ -1002,6 +1035,7 @@ void Messenger::frame(const Message &message) {
                 if (!groups) emit notice("group_storage_unavailable");
             }
         }
+        probe::point("client.online");
         phase = 4;
         ticket=unpack(f.value("session")); attempts=0;
         reliable=f.value("reliable").toBool();

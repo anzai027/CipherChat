@@ -1,3 +1,4 @@
+#include "probe.h"
 #include "accounts.h"
 #include "blobstore.h"
 #include "directory.h"
@@ -20,6 +21,23 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QFile>
+
+#include <QThread>
+#include <QTimer>
+namespace {
+QFile trace;
+QElapsedTimer elapsed;
+int sequence=0;
+int roundId=0;
+void record(const char *stage,const Device::Group &group,const QUuid &id,const QUuid &peer,qint64 value) {
+    if (++sequence>160000) return;
+    const auto uuid=[](const QUuid &key){return key.toByteArray(QUuid::WithoutBraces);};
+    const auto line=QByteArray::number(roundId)+','+QByteArray::number(elapsed.nsecsElapsed()/1000)+','+
+        QByteArray::number(quintptr(QThread::currentThreadId()))+','+stage+','+uuid(group.message)+','+
+        uuid(id)+','+uuid(peer)+','+QByteArray::number(group.epoch)+','+QByteArray::number(value)+'\n';
+    if (trace.write(line)!=line.size()) qFatal("trace write failed");
+}
+}
 
 namespace {
 constexpr int size=20;
@@ -117,6 +135,23 @@ int main(int argc,char **argv) {
     if (!SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)) return 2;
     const auto awake=qScopeGuard([]{ SetThreadExecutionState(ES_CONTINUOUS); });
     qputenv("CIPHERCHAT_TIMING","1");
+    QTimer heartbeat;
+    roundId=qEnvironmentVariableIntValue("CIPHERCHAT_GROUP_ROUND");
+    if (roundId>0) {
+        trace.setFileName(QString("group-%1.csv").arg(roundId));
+        if (!trace.open(QIODevice::WriteOnly|QIODevice::NewOnly)) return 2;
+        trace.write("round,us,thread,stage,message,request,peer,epoch,value\n");
+        elapsed.start();
+        probe::sink=record;
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&heartbeat,&QTimer::timeout,[last=qint64(0)]() mutable {
+            const auto now=elapsed.elapsed();
+            if (now-last>125) probe::point("loop.gap",{},{},{},now-last);
+            last=now;
+        });
+        heartbeat.start(100);
+    }
+    const auto finish=qScopeGuard([]{probe::sink=nullptr; if (trace.isOpen()) trace.close();});
     QTemporaryDir temp;
     if (!temp.isValid()) return 2;
     const auto cert=temp.filePath("cert"), path=temp.filePath("accounts.sqlite");

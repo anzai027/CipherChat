@@ -1,3 +1,5 @@
+#include "probe.h"
+#include <chrono>
 #include "secure.h"
 #include "accounts.h"
 #include <QPointer>
@@ -93,6 +95,7 @@ void SecureRouter::dispatch(ClientSession &s) {
             fields.insert("group",group->encode());
             fields.insert("receipt",receipt);
             if (!write(s,"group_cipher",fields)) return;
+            probe::point("server.forward",*group,row.id,owner,entry.offered.size());
         } else if (!accounts->friends(owner,row.from)) continue;
         else if (!write(s,"sealed",fields)) return;
         entry.offered.insert(pair);
@@ -243,9 +246,18 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
                 const QPointer<ClientSession> client(&s);
                 ++checking;
                 entry.checking=true;
-                pool.start([this,client,profile,digest,user,create,password=std::move(password)]() mutable {
+                using namespace std::chrono;
+                const auto queued=steady_clock::now();
+                const auto request=probe::sink ? QUuid::createUuid() : QUuid{};
+                probe::point("auth.inflight",{},request,{},checking);
+                pool.start([this,queued,request,client,profile,digest,user,create,password=std::move(password)]() mutable {
+                    const auto started=steady_clock::now();
                     const auto result=Accounts::compute(digest,std::move(password),create);
-                    QMetaObject::invokeMethod(&callback,[this,client,profile,user,create,result] {
+                    const auto done=steady_clock::now();
+                    QMetaObject::invokeMethod(&callback,[this,client,profile,user,create,result,queued,started,done,request] {
+                        probe::point("auth.queue_us",{},request,{},duration_cast<microseconds>(started-queued).count());
+                        probe::point("auth.hash_us",{},request,{},duration_cast<microseconds>(done-started).count());
+                        probe::point("auth.dispatch_us",{},request,{},duration_cast<microseconds>(steady_clock::now()-done).count());
                         --checking;
                         if (!client || !entries.contains(client.data())) return;
                         auto &row=entries[client.data()];
@@ -310,9 +322,11 @@ void SecureRouter::route(ClientSession &s, const Message &msg) {
             const bool receipt=f.value("receipt").toBool();
             const QJsonObject route{{"group",group->encode()},{"sender",actor.encode()},
                                     {"target",peer.encode()},{"receipt",receipt}};
+            probe::point("server.receive",*group,serial,to,receipt);
             const auto issue=spool->saveGroup(owner,to,serial,bytes,QDateTime::currentSecsSinceEpoch(),route,
                 [&](const QSqlDatabase &db) { return groups->authorize(*group,actor,peer,false,receipt,db); });
             if (!issue.isEmpty()) return error(issue);
+            probe::point("spool.saved",*group,serial,to);
             write(s,"group_ack",{{"id",id},{"to",token(to)},{"state",target ? "stored" : "queued"}});
             if (target) dispatch(*target);
             return;
