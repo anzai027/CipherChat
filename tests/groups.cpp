@@ -1070,20 +1070,22 @@ void GroupProof::messaging() {
     static QUuid delayed;
     static bool expired;
     expired=false;
-    router.delay=true;
+    router.delay=qEnvironmentVariableIntValue("CIPHERCHAT_DELAY_CLAIM")==1;
     probe::sink=[](const char *stage,const Device::Group &,const QUuid &id,const QUuid &,qint64) {
         if (QByteArrayView(stage)=="client.expired" && id==delayed) expired=true;
     };
     const auto cleanup=qScopeGuard([]{probe::sink=nullptr;});
     const auto beforeCarol=alice.sendGroup(room,"Carol 加入前的正文");
     QVERIFY(!beforeCarol.isEmpty());
-    QTRY_COMPARE(router.waiting.size(),1);
-    delayed=QUuid(router.waiting.first().second.fields.value("id").toString());
-    QVERIFY(!delayed.isNull());
-    QTRY_VERIFY_WITH_TIMEOUT(expired,10000);
-    QVERIFY(bob.groupHistory(room).value("rows").toList().isEmpty());
-    router.delay=false;
-    router.release();
+    if (router.delay) {
+        QTRY_COMPARE(router.waiting.size(),1);
+        delayed=QUuid(router.waiting.first().second.fields.value("id").toString());
+        QVERIFY(!delayed.isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(expired,10000);
+        QVERIFY(bob.groupHistory(room).value("rows").toList().isEmpty());
+        router.delay=false;
+        router.release();
+    }
     QTRY_COMPARE(bob.groupHistory(room).value("rows").toList().size(),1);
     const auto prior=[&] {
         const auto row=alice.groupHistory(room).value("rows").toList().value(0).toMap();

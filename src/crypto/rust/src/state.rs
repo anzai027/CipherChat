@@ -629,6 +629,32 @@ mod tests {
     }
 
     #[test]
+    fn claimed_before_rotation() {
+        async {
+            const DAY: u64 = 86_400_000;
+            let mut sender = State::new(0)?;
+            let mut recipient = State::new(1)?;
+            let identity = recipient.run(1, &[]).await?;
+            sender.run(3, &identity).await?;
+            recipient.run(3, &sender.run(1, &[]).await?).await?;
+            let claimed = recipient.run(11, &[]).await?;
+            let birth = SignedPreKeyRecord::deserialize(&recipient.signed)?.timestamp()?.epoch_millis();
+            assert!(recipient.rotate(birth + 7 * DAY)?);
+            sender.run(4, &claimed).await?;
+            let first = sender.run(5, b"delayed").await?;
+            let saved = recipient.run(7, &[]).await?;
+            recipient.run(8, &saved).await?;
+            assert!(recipient.rotate(birth + 21 * DAY)?);
+            assert_eq!(recipient.run(6, &first).await?, b"delayed");
+            assert!(recipient.run(6, &first).await.is_err());
+            assert_eq!(identity, recipient.run(1, &[]).await?);
+            assert!(recipient.rotate(birth + 90 * DAY)?);
+            assert!(recipient.rotate(birth + DAY).is_err());
+            Ok::<(), Error>(())
+        }.now_or_never().unwrap().unwrap();
+    }
+
+    #[test]
     fn rotation() {
         async {
             const DAY: u64 = 86_400_000;
