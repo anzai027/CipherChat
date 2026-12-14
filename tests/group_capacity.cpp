@@ -42,7 +42,7 @@ void record(const char *stage,const Device::Group &group,const QUuid &id,const Q
 namespace {
 constexpr int size=20;
 constexpr int senders=3;
-constexpr int total=100;
+constexpr int minimum=100;
 constexpr int burst=7;
 constexpr int deadline=150000;
 
@@ -121,11 +121,17 @@ struct Sample {
 };
 
 QVariantList targets(Client &client,const QString &room,const Sample &sample) {
-    const auto rows=client.wire->groupHistory(room,0,sample.body.first(10)).value("rows").toList();
-    for (const auto &value : rows) {
-        const auto row=value.toMap();
-        if (row.value("id")==sample.id) return row.value("targets").toList();
-    }
+    qint64 cursor=0;
+    do {
+        const auto page=client.wire->groupHistory(room,cursor,sample.body.first(10));
+        for (const auto &value : page.value("rows").toList()) {
+            const auto row=value.toMap();
+            if (row.value("id")==sample.id) return row.value("targets").toList();
+        }
+        const auto next=page.value("next").toLongLong();
+        if (cursor && next>=cursor) return {};
+        cursor=next;
+    } while (cursor);
     return {};
 }
 
@@ -469,7 +475,27 @@ int main(int argc,char **argv) {
         if (owner.wire->number(clients.back().id)!=number) return fail("restart identity");
         stock("router_restart");
     }
+    const bool soak=mixed && qEnvironmentVariableIntValue("CIPHERCHAT_GROUP_SOAK")==1;
+    int total=minimum;
+    int limited=0, invalid=0;
+    std::vector<std::unique_ptr<Messenger>> guests;
+    QSignalSpy receipts(owner.wire.get(),&Messenger::delivered);
+    QSignalSpy incoming(clients[1].wire.get(),&Messenger::receivedMessage);
+    QString direct;
     for (int i=burst;i<total;) {
+        if (soak && i==burst) {
+            for (int n=0;n<9;++n) {
+                auto &guest=guests.emplace_back(std::make_unique<Messenger>(temp.filePath("guest"+QString::number(n))));
+                QObject::connect(guest.get(),&Messenger::stopped,[&](const QString &why) {
+                    if (why=="login_rate_limited") ++limited;
+                    if (why=="invalid_credentials") ++invalid;
+                });
+                guest->loginAccount("127.0.0.1",server->port(),cert+"/ca.pem",{},"unknown",
+                                    QUuid::createUuid().toString(),false);
+            }
+            direct=owner.wire->send(clients[1].id,"synthetic private during group");
+            if (direct.isEmpty()) return fail("private submission");
+        }
         const auto next=qMin(total,i+senders);
         for (int j=i;j<next;++j) if (!send(j%senders,j)) return fail("online send "+QString::number(j));
         const auto ready=[&](int state){
@@ -479,7 +505,18 @@ int main(int argc,char **argv) {
         if (!wait([&]{return ready(2);})) return fail("online wave "+QString::number(i));
         for (auto &client : clients) client.wire->groupSeen(room);
         if (!wait([&]{return ready(3);})) return fail("online read "+QString::number(i));
+        if (soak && i==burst) {
+            if (!wait([&]{return limited+invalid==9 && receipts.size()==1 && incoming.size()==1;}) ||
+                invalid==0 || limited<4 || receipts.first().first().toString()!=direct ||
+                incoming.first().at(2).toString()!="synthetic private during group")
+                return fail("concurrent login and private chat");
+            output({{"stage","mixed_auth"},{"limited",limited},{"invalid",invalid}});
+        }
         i=next;
+        if (soak && i==total && clock.elapsed()-start<1800000) {
+            if (total>=1000) return fail("soak duration");
+            total+=senders;
+        }
         output({{"stage","delivery"},{"logical",i},{"elapsed_ms",clock.elapsed()-start}});
     }
     if (!wait([&]{return std::all_of(samples.cbegin(),samples.cend(),[&](const auto &sample){
