@@ -1,3 +1,4 @@
+#include "probe.h"
 #include "groupbook.h"
 #include "groupledger.h"
 #include "spool.h"
@@ -306,6 +307,10 @@ public:
         : router(path,&accounts,&spool,&ledger) {}
     void route(ClientSession &session,const Message &message) override {
         const auto &fields=message.fields;
+        if (delay && message.type=="group_claim") {
+            waiting.append({&session,message});
+            return;
+        }
         if (session.name==hold && message.type=="group_send" && fields.value("receipt")==false) {
             waiting.append({&session,message});
             return;
@@ -328,6 +333,7 @@ public:
         for (const auto &row : std::exchange(waiting,{})) if (row.first) router.route(*row.first,row.second);
     }
     SecureRouter router;
+    bool delay=false;
     QString hold,rollback,forged;
     QJsonArray fiction;
     QList<QPair<QPointer<ClientSession>,Message>> waiting;
@@ -1061,8 +1067,23 @@ void GroupProof::messaging() {
     QTRY_VERIFY(current(gb).value("invited")==true);
     bob.groupAction(room,"accept");
     QTRY_COMPARE(current(ga).value("epoch"),3);
+    static QUuid delayed;
+    static bool expired;
+    expired=false;
+    router.delay=true;
+    probe::sink=[](const char *stage,const Device::Group &,const QUuid &id,const QUuid &,qint64) {
+        if (QByteArrayView(stage)=="client.expired" && id==delayed) expired=true;
+    };
+    const auto cleanup=qScopeGuard([]{probe::sink=nullptr;});
     const auto beforeCarol=alice.sendGroup(room,"Carol 加入前的正文");
     QVERIFY(!beforeCarol.isEmpty());
+    QTRY_COMPARE(router.waiting.size(),1);
+    delayed=QUuid(router.waiting.first().second.fields.value("id").toString());
+    QVERIFY(!delayed.isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(expired,10000);
+    QVERIFY(bob.groupHistory(room).value("rows").toList().isEmpty());
+    router.delay=false;
+    router.release();
     QTRY_COMPARE(bob.groupHistory(room).value("rows").toList().size(),1);
     const auto prior=[&] {
         const auto row=alice.groupHistory(room).value("rows").toList().value(0).toMap();

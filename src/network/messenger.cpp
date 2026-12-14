@@ -284,15 +284,25 @@ void Messenger::groupFrame(const Message &message) {
     const auto flight=flights.value(id);
     if (probe::sink && (message.type=="group_bundle" || message.type=="group_ack"))
         probe::point(flight.type.isEmpty() ? "client.late" : "client.reply",flight.group,QUuid(id),QUuid(flight.peer),flights.size());
-    if (message.type=="group_bundle" && flight.type=="group_claim" && fields.value("from")==flight.peer) {
+    if (message.type=="group_bundle" && (flight.type=="group_claim" || flight.type=="late_claim") &&
+        fields.value("from")==flight.peer) {
         flights.remove(id);
         for (const auto &value : history->groupPending()) {
             const auto row=value.toObject();
             if (row.value("id")!=id) continue;
             const auto target=GroupMember::decode(row.value("target").toArray());
-            if (!target || !groupPin(*target) || fields.value("group")!=flight.group.encode() ||
+            if (QDateTime::currentMSecsSinceEpoch()-row.value("time").toInteger()>=Spool::lifetime*1000LL) {
+                groupTransfer(row,true);
+                return;
+            }
+            const auto current=groups->state(flight.group.room);
+            if (!target || !current || current->epoch()!=flight.group.epoch || current->head()!=flight.group.head ||
+                current->members().value(target->account)!=*target || token(target->account)!=flight.peer ||
+                groupBlocked.contains(token(flight.group.room)) || !groupPin(*target) ||
+                row.value("group").toArray()!=flight.group.encode() || fields.value("group")!=flight.group.encode() ||
                 fields.value("generation")!=target->generation ||
-                !device.establish(endpoint(flight.peer),unpack(fields.value("material"))).ok()) {
+                (!device.session(endpoint(flight.peer)) &&
+                 !device.establish(endpoint(flight.peer),unpack(fields.value("material"))).ok())) {
                 emit notice("group_session_failed");
                 return;
             }
@@ -503,6 +513,9 @@ bool Messenger::groupTransfer(const QJsonObject &row,bool retry) {
     const auto group=Device::Group::decode(row.value("group").toArray());
     const auto target=GroupMember::decode(row.value("target").toArray());
     const auto id=row.value("id").toString();
+    if (flights.value(id).type=="late_claim" && (retry ||
+        QDateTime::currentMSecsSinceEpoch()-row.value("time").toInteger()>=Spool::lifetime*1000LL))
+        flights.remove(id);
     if (!group || !target || phase!=4 || flights.size()>=128 || flights.contains(id)) return false;
     const auto state=groups->state(group->room);
     if (!state || state->epoch()<group->epoch || !people.contains(token(target->account))) return false;
@@ -565,6 +578,13 @@ void Messenger::groupResume() {
         auto flight=flights.find(id);
         if (!flight->deadline.hasExpired()) continue;
         if (probe::sink) probe::point("client.expired",flight->group,QUuid(id),QUuid(flight->peer),flights.size());
+        if (flight->type=="group_claim") {
+            // 保留迟到响应的关联，允许按原编号手动重试。
+            flight->type="late_claim";
+            flight->deadline=QDeadlineTimer(Spool::lifetime*1000LL);
+            emit notice("delivery_unknown");
+            continue;
+        }
         if (flight->type!="receipt") {
             flights.erase(flight);
             continue;
