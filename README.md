@@ -1,3 +1,13 @@
+# CipherChat 1.0.0 · 课程交付候选
+
+Windows x64 本地加密即时通信。支持账号、好友、私聊、20 人群、离线密文、图片和文件、加密历史及应用锁。未通过独立第三方安全审计。禁止使用真实敏感资料演示。
+
+- 教师演示请先读[单机演示](docs/DEMO_GUIDE.md)，解压便携包运行 demo.cmd，使用 127.0.0.1 和 18443。
+- [用户手册](docs/USER_GUIDE.md) · [源码构建](docs/BUILD_GUIDE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [安全限制](SECURITY.md)
+- 源码包另含[课程素材](docs/course-project/README.md)与[历史测试](docs/TEST_REPORT.md)。
+
+以下保留早期开发记录，仅供历史核对。当前操作以以上指南为准。
+
 # CipherChat
 
 CipherChat 是面向 Windows x64 的 C++ 桌面聊天课程项目。v0.4 开发分支使用 Signal 加密正文，使用 TLS 1.3 连接服务器。[双设备启动与身份核验](docs/v0.4-acceptance.md) · [实际构建与测试](docs/TEST_REPORT.md)
