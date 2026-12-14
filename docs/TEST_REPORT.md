@@ -763,3 +763,9 @@ Windows x64 Release，Qt 6.12.1，MSVC，原构建目录 build/refine-dev。见 
 保留前两轮 24/25、23/25、重连超时、待机中断及后续 25/25。见[专项证据](v0.7.0-group-stability.md)。十轮共 1000 条群消息，19000 份认证投递及同数已读，丢失与历史重复均为零。百人私聊一万条沿用既有结果。14:11 私聊长测结果文件为空，不计通过，不阻塞发布。未跑可选单进程长测。
 
 最终验证使用独立工作树，Windows x64 MSVC、Ninja、Release，cmake --build 构建并行度 6，ctest -j 1 --output-on-failure --no-tests=error，原 25 项加 cipherchat.group_delay。仅跑一次，执行结果另存日志及通过后的附注标签。
+
+## v1.0.0 课程交付候选
+
+v0.7.0 附注标签补记私聊长测完结，10160 条发送、送达及已读，重连 507 次，服务重启 63 次，无丢失重复。该数据仅作历史引用。独立审计取消。
+
+候选以 scripts/release.cmd 执行一轮全新构建与串行 26 项 CTest。另用 scripts/portable.cmd 打包、demo.cmd 本地演示。结果在候选提交之后写入独立交付记录，不能用历史结果代替。
