@@ -757,3 +757,9 @@ Windows x64 Release，Qt 6.12.1，MSVC，原构建目录 build/refine-dev。见 
 详见[完整记录](v0.7.0-group-stability.md)。原版及候选各 5/5，修订后的混合容量 10/10。python scripts/account_load.py build/refine-dev --counts 100 --messages 100 --rounds 1 --output build/fixed100 --keep-awake 退出 0，[百人结果](evidence/stability/private.jsonl) 10000 送达和已读，0 丢失及重复。私聊 1800 秒复测启动后尚未收集最终结果。
 
 增量构建使用 build/refine-dev，cmake --build build/refine-dev -j 5 --target group_capacity groups_test panel_test account_load。首轮 panel 新断言错误已保留在 build/locked-group-red.txt，修正后 9/9。后续在私聊测试占用动态库时，复制运行库失败，见 build/mixed-extra.log。改为使用 Ninja 生成的两个测试程序编译与链接命令，复用已加载运行库。ctest --test-dir build/refine-dev -R cipherchat.group_delay 通过（21.16 秒），cipherchat.ffi 通过（5 个 Rust 用例）。未将这些结果视作全新 Release 或双轮回归。
+
+## v0.7.0 最终复核 · 2026-12-14
+
+保留前两轮 24/25、23/25、重连超时、待机中断及后续 25/25。见[专项证据](v0.7.0-group-stability.md)。十轮共 1000 条群消息，19000 份认证投递及同数已读，丢失与历史重复均为零。百人私聊一万条沿用既有结果。14:11 私聊长测结果文件为空，不计通过，不阻塞发布。未跑可选单进程长测。
+
+最终验证使用独立工作树，Windows x64 MSVC、Ninja、Release，cmake --build 构建并行度 6，ctest -j 1 --output-on-failure --no-tests=error，原 25 项加 cipherchat.group_delay。仅跑一次，执行结果另存日志及通过后的附注标签。
