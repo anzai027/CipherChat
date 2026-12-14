@@ -751,3 +751,9 @@ Windows x64 Release，Qt 6.12.1，MSVC，原构建目录 build/refine-dev。见 
 - 909b4c7 上运行 python scripts/account_load.py build/refine-dev --counts 100 --messages 100 --rounds 1 --output build/privacy100 --keep-awake，退出 0。正式账号分批登录，正文 1024 字节，发送、解密、送达回执、已读各 10000，丢失和重复均 0。送达 P50/P95/P99 为 3.191/5.393/6.056 秒，已读 P95 为 8.373 秒。results.jsonl 中 write_bytes 为进程计数。
 - 9335bae 上运行 python scripts/account_load.py build/refine-dev --counts 2 --messages 10 --soak 1800 --rounds 1 --output build/privacy-soak --keep-awake，退出 1。2026-12-13 Windows Kernel-Power 506/507 事件为 21:55:37 和 22:52:16，22:52:17 等待回执失败。保留 soak-failed.*，不能证明待机后能可靠恢复。
 - 仅将输出改为 build/privacy-soak2 后重跑，退出 0，计时 1804.186 秒，发送、解密、送达和已读各 7960，丢失、重复、未确认均 0，重连 397 次，服务器重启 49 次。详见 soak.jsonl。两项负载在开发目录单独运行，与最终隔离 CTest 分开统计。
+
+## 2026-12-14 群稳定性调查（非发布验收）
+
+详见[完整记录](v0.7.0-group-stability.md)。原版及候选各 5/5，修订后的混合容量 10/10。python scripts/account_load.py build/refine-dev --counts 100 --messages 100 --rounds 1 --output build/fixed100 --keep-awake 退出 0，[百人结果](evidence/stability/private.jsonl) 10000 送达和已读，0 丢失及重复。私聊 1800 秒复测启动后尚未收集最终结果。
+
+增量构建使用 build/refine-dev，cmake --build build/refine-dev -j 5 --target group_capacity groups_test panel_test account_load。首轮 panel 新断言错误已保留在 build/locked-group-red.txt，修正后 9/9。后续在私聊测试占用动态库时，复制运行库失败，见 build/mixed-extra.log。改为使用 Ninja 生成的两个测试程序编译与链接命令，复用已加载运行库。ctest --test-dir build/refine-dev -R cipherchat.group_delay 通过（21.16 秒），cipherchat.ffi 通过（5 个 Rust 用例）。未将这些结果视作全新 Release 或双轮回归。
