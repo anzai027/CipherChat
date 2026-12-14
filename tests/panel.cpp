@@ -356,6 +356,30 @@ private slots:
         QVERIFY(top().value("pinned").toBool());
         QVERIFY(top().value("muted").toBool());
         QVERIFY(top().value("selected").toBool());
+        bob.selectGroup(room);
+        bob.suspend();
+        bob.setReading(true);
+        QVERIFY(!bob.isReading());
+        QSignalSpy banners(&bob,&Panel::banner);
+        const auto body2=QStringLiteral("locked synthetic receipt");
+        QTRY_VERIFY(alice.group().value("canSend").toBool());
+        QSignalSpy locked(&alice,&Panel::groupSent);
+        alice.send(body2);
+        QTRY_COMPARE(locked.size(),1);
+        QCOMPARE(locked.first().last().toBool(),true);
+        QTRY_COMPARE(last(bob).value("body").toString(),body2);
+        QTRY_VERIFY(last(alice).value("status").toString().contains("2/2 已解密"));
+        const auto deliveries=last(alice).value("targets").toList();
+        bool found=false;
+        for (const auto &target : deliveries) {
+            const auto item=target.toMap();
+            if (item.value("account")==id(bob)) {
+                found=true;
+                QCOMPARE(item.value("progress").toInt(),2);
+            }
+        }
+        QVERIFY(found);
+        QCOMPARE(banners.size(),0);
     }
     void accounts() {
         QTemporaryDir temp;

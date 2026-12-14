@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     auto present=[&] {
         guard.watch(0);
         view.reset();
-        panel.reset();
+        if (!guard.locked()) panel.reset();
         view=std::make_unique<QQmlApplicationEngine>();
         view->rootContext()->setContextProperty("guard",&guard);
         view->rootContext()->setContextProperty("reducedMotion",!effects);

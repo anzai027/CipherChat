@@ -320,6 +320,7 @@ void Panel::settings(bool pinned,bool muted) {
 }
 void Panel::seen() {
     if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected]{
+        if (suspended.load()) return;
         if (group) wire->groupSeen(id);
         else wire->historySeen(id);
     });

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "desktop.h"
 #include "messenger.h"
 
@@ -143,7 +144,7 @@ private:
     QString quoted, quote, term;
     qint64 cursor=0, searchCursor=0;
     QString nick, peer, notice, number, trust = "new", state = "offline";
-    bool suspended=false;
+    std::atomic_bool suspended{false};
     bool reading = false, encrypted = false, accountMode;
     bool roomSelected = false, roomsAvailable = false, groupSubmitting = false;
 };
