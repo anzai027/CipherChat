@@ -53,7 +53,12 @@ bool wait(const std::function<bool()> &ready,int timeout=deadline) {
 class Meter final : public MessageRouter {
 public:
     Meter(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &groups,BlobStore &blobs)
-        : router(path,&accounts,&spool,&groups,&blobs) {}
+        : router(std::make_unique<SecureRouter>(path,&accounts,&spool,&groups,&blobs)) {}
+
+    void restart(const QString &path,Accounts &accounts,Spool &spool,GroupLedger &groups,BlobStore &blobs) {
+        router.reset();
+        router=std::make_unique<SecureRouter>(path,&accounts,&spool,&groups,&blobs);
+    }
 
     void route(ClientSession &session,const Message &message) override {
         if (message.type=="hello") ++hellos;
@@ -83,11 +88,11 @@ public:
                 envelopes+=QByteArray::fromBase64(message.fields.value("cipher").toString().toLatin1()).size();
             }
         }
-        router.route(session,message);
+        router->route(session,message);
         if (observe) observe();
     }
 
-    void remove(ClientSession &session) override { router.remove(session); }
+    void remove(ClientSession &session) override { router->remove(session); }
     QHash<QString,QByteArray> frames;
     int retries=0, changed=0, hellos=0, proofs=0, receiptRetries=0;
     QString fault;
@@ -97,7 +102,7 @@ public:
     std::function<void()> observe;
 
 private:
-    SecureRouter router;
+    std::unique_ptr<SecureRouter> router;
 };
 
 struct Client {
@@ -164,9 +169,10 @@ int main(int argc,char **argv) {
     GroupLedger groups(path);
     BlobStore blobs(temp.path());
     Meter meter(path,accounts,spool,groups,blobs);
-    ChatServer server(&meter);
+    const bool mixed=qEnvironmentVariableIntValue("CIPHERCHAT_GROUP_MIXED")==1;
+    auto server=std::make_unique<ChatServer>(&meter);
     if (!accounts.ready() || !spool.ready() || !directory.ready() || !groups.ready() || !blobs.ready() ||
-        !server.start(cert+"/server.pem",cert+"/server.key",0).isEmpty()) return 2;
+        !server->start(cert+"/server.pem",cert+"/server.key",0).isEmpty()) return 2;
 
     std::array<Client,size> clients;
     QJsonObject notices;
@@ -195,7 +201,7 @@ int main(int argc,char **argv) {
             notices.insert(code,notices.value(code).toInt()+1);
         });
         QDeadlineTimer rate(205);
-        client.wire->loginAccount("127.0.0.1",server.port(),cert+"/ca.pem",client.name,client.name,
+        client.wire->loginAccount("127.0.0.1",server->port(),cert+"/ca.pem",client.name,client.name,
                                   "synthetic-capacity-test-123",create);
         if (!wait([&]{return !client.reason.isEmpty() || (client.online && rate.hasExpired());},30000) ||
             !client.online) return false;
@@ -312,6 +318,23 @@ int main(int argc,char **argv) {
         if (!wait([&]{return !client.online;},10000)) return fail("offline");
         client.wire.reset();
     }
+    const auto number=owner.wire->number(clients.back().id);
+    if (mixed) {
+        // 只在临时合成设备中调整官方签名记录的生成时间。
+        Vault vault(temp.filePath(clients.back().name));
+        QByteArray bytes;
+        if (number.isEmpty() || vault.load(bytes)!=Vault::Status::Ok) return fail("rotation load");
+        auto record=QJsonDocument::fromJson(bytes).object();
+        auto engine=QJsonDocument::fromJson(QByteArray::fromBase64(record["engine"].toString().toLatin1())).object();
+        auto key=engine["signed"].toArray();
+        if (key.size()<10 || key.at(key.size()-9).toInt()!=41) return fail("rotation format");
+        const auto birth=QDateTime::currentMSecsSinceEpoch()-8LL*86400000;
+        for (int i=0;i<8;++i) key[key.size()-8+i]=int((birth>>(8*i))&255);
+        engine["signed"]=key;
+        record["engine"]=QString::fromLatin1(QJsonDocument(engine).toJson(QJsonDocument::Compact).toBase64());
+        if (vault.save(QJsonDocument(record).toJson(QJsonDocument::Compact))!=Vault::Status::Ok)
+            return fail("rotation save");
+    }
     const auto count=[&]{
         int pending=0;
         for (int i=senders;i<size;++i)
@@ -426,6 +449,26 @@ int main(int argc,char **argv) {
         });})) return fail("offline read "+QString::number(i));
     }
 
+    if (mixed) {
+        if (!wait([&]{return directory.generation(QUuid(clients.back().id))==2 && pending()==0;}))
+            return fail("rotated inventory or drain");
+        if (owner.wire->number(clients.back().id)!=number) return fail("rotation identity");
+        for (auto &client : clients) client.wire->logout();
+        if (!wait([&]{return std::none_of(clients.cbegin(),clients.cend(),[](const auto &c){return c.online;});}))
+            return fail("restart logout");
+        for (auto &client : clients) client.wire.reset();
+        server.reset();
+        meter.restart(path,accounts,spool,groups,blobs);
+        server=std::make_unique<ChatServer>(&meter);
+        if (!server->start(cert+"/server.pem",cert+"/server.key",0).isEmpty()) return fail("restart listen");
+        for (auto &client : clients) {
+            const auto prior=client.id;
+            if (!login(client,false) || prior!=client.id || !wait([&]{return current(client);},20000))
+                return fail("restart login "+client.name+" "+client.reason);
+        }
+        if (owner.wire->number(clients.back().id)!=number) return fail("restart identity");
+        stock("router_restart");
+    }
     for (int i=burst;i<total;) {
         const auto next=qMin(total,i+senders);
         for (int j=i;j<next;++j) if (!send(j%senders,j)) return fail("online send "+QString::number(j));

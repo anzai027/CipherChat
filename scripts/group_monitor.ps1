@@ -20,5 +20,6 @@ for($i=0;$i -lt 1200;$i++){
     }|Export-Csv $path -Append -NoTypeInformation
     $summary=Join-Path $Folder 'summary.jsonl'
     if((Test-Path $summary) -and @(Get-Content $summary).Count -ge $Count){break}
+    if((Test-Path $summary) -and (Get-Content $summary -Tail 1|ConvertFrom-Json).code -ne 0){break}
     Start-Sleep -Seconds 15
 }

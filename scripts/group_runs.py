@@ -4,6 +4,7 @@ from pathlib import Path
 import ctypes as c
 import datetime
 import json
+import os
 import subprocess
 import sys
 import time
@@ -55,6 +56,10 @@ if __name__ == "__main__":
     failed = False
     with awake(True):
         for i in range(int(sys.argv[2])):
+            if os.environ.get("CIPHERCHAT_GROUP_MIXED") == "1":
+                os.environ["CIPHERCHAT_GROUP_ROUND"] = str(int(sys.argv[2]) * 1000 + i + 1)
             for path in paths:
                 failed |= bool(run(folder, path, i + 1))
+                if failed and os.environ.get("CIPHERCHAT_GROUP_MIXED") == "1":
+                    sys.exit(1)
     sys.exit(int(failed))
