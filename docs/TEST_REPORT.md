@@ -769,3 +769,18 @@ Windows x64 Release，Qt 6.12.1，MSVC，原构建目录 build/refine-dev。见 
 v0.7.0 附注标签补记私聊长测完结，10160 条发送、送达及已读，重连 507 次，服务重启 63 次，无丢失重复。该数据仅作历史引用。独立审计取消。
 
 候选以 scripts/release.cmd 执行一轮全新构建与串行 26 项 CTest。另用 scripts/portable.cmd 打包、demo.cmd 本地演示。结果在候选提交之后写入独立交付记录，不能用历史结果代替。
+
+## 桌面方案 B · ae93580
+
+Windows 11 x64、Qt 6.12.1、MSVC、Ninja、Release。使用现有 build/refine-dev 开发构建目录。配置参数见本机 build/B.cmd，常规环境见 [构建指南](BUILD_GUIDE.md)。
+
+```powershell
+cmake --build build/refine-dev -j 5
+ctest --test-dir build/refine-dev -j 1 --output-on-failure --no-tests=error
+$env:QT_SCALE_FACTOR="1.5"
+ctest --test-dir build/refine-dev -R '^cipherchat.panel$' --output-on-failure
+```
+
+完整构建成功，串行 26/26 通过，1502.88 秒，其中 group_capacity 1007.47 秒，panel 27.45 秒。单独缩放测试在另一进程运行，panel 1/1 通过，23.45 秒，Qt Test 统计含初始化与清理共 9 通过、0 失败、0 跳过。[缩放截图](ui-review/round4/scaled.png)。本地日志 build/B5.log、build/Bdpi.log。未另跑百人压力测试或安全审计。
+
+[四轮窗口记录](ui-review/windows.md) 保留首轮自动化通过但气泡裁切的现象。早期 QML 扫描发现分号语法问题，已修正。tests/panel.cpp 增加气泡范围、上下文菜单事件、Esc、Shift+F10 与键盘回复、置顶和静音读回、资料弹窗可见性断言。src/network/window.cpp 锁定切换会暂停面板、隐藏顶层窗口再重新显示锁屏。真实系统锁屏、输入法候选、剪贴板、边缘菜单、超长历史锚点及跨屏缩放待实机人工验收。开发测试不等同于发布验收。

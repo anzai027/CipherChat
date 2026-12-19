@@ -1,4 +1,4 @@
-# CipherChat 桌面评审 · 等待选型
+# CipherChat 桌面评审 · 已选择 B · Windows 桌面布局，见 [实测记录](windows.md)
 
 打开 index.html 切换三套布局、主题，右击气泡或点击标题。数据为合成示例，菜单动作、账号和发送未接后端。HTML 只用于评审，产品继续使用 Qt Quick。基线为 v1.0.0 的 src/network/Chat.qml、Theme.qml、Lock.qml 及 tests/panel.cpp。
 

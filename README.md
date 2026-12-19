@@ -14,7 +14,7 @@ CipherChat 是面向 Windows x64 的 C++ 桌面聊天课程项目。v0.4 开发�
 
 ## v0.0 基线构建示例
 
-准备 MSVC x64 及 Windows SDK、CMake 3.22 或更新版本、Ninja，以及 Qt 6.8 或更新版本的 Windows MSVC x64 套件。优先用 Qt 6.12，安装时选 **MSVC 2022 64-bit** 套件。套件的名称对应 Qt 预编译包使用的工具集，可搭配本项目验证所用的较新 MSVC 链接器。用 Qt 官方安装器时，可选择自己有写入权限的目录。 [Qt 安装说明](https://doc.qt.io/qt-6.12/get-and-install-qt.html) · [Microsoft ABI 兼容说明](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017)
+准备 MSVC x64 及 Windows SDK、CMake 3.22 或更新版本、Ninja，以及 Qt 6.9 或更新版本的 Windows MSVC x64 套件。优先用 Qt 6.12，安装时选 **MSVC 2022 64-bit** 套件。套件的名称对应 Qt 预编译包使用的工具集，可搭配本项目验证所用的较新 MSVC 链接器。用 Qt 官方安装器时，可选择自己有写入权限的目录。 [Qt 安装说明](https://doc.qt.io/qt-6.12/get-and-install-qt.html) · [Microsoft ABI 兼容说明](https://learn.microsoft.com/en-us/cpp/porting/binary-compat-2015-2017)
 
 从开始菜单打开 Visual Studio 的 **x64 Native Tools Command Prompt**，再输入 `pwsh -NoProfile`。进入项目根目录，将 `$qt` 改成实际套件的目录，即包含 `bin` 和 `lib` 的那一级。
 
