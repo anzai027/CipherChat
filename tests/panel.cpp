@@ -11,6 +11,7 @@
 #include <QQuickItem>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QResource>
 #include <QtTest>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -409,6 +410,114 @@ private slots:
         }
         QVERIFY(found);
         QCOMPARE(banners.size(),0);
+    }
+    void connections() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto cert=temp.filePath("certs");
+        const auto other=temp.filePath("other");
+        for (auto path:{cert,other})
+            QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),path}),0);
+        Accounts records(temp.filePath("accounts"));
+        Spool spool(temp.filePath("spool"));
+        SecureRouter router(temp.filePath("directory"),&records,&spool);
+        ChatServer server(&router);
+        QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        const auto path=temp.filePath("device");
+        const auto password=QUuid::createUuid().toString();
+        {
+            Panel client(path,true);
+            QQmlApplicationEngine engine;
+            engine.rootContext()->setContextProperty("chat",&client);
+            engine.load(QUrl("qrc:/Chat.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            QVERIFY(view);
+            auto find=[&](const char *name){return view->findChild<QObject*>(name);};
+            for (auto key:{"join","connection","address","port","custom","path","apply","username","password","nickname"})
+                QVERIFY2(find(key),key);
+            QVERIFY(view->property("certificate").toString().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(find("join"),"clicked"));
+            QTRY_VERIFY(find("connection")->property("visible").toBool());
+            shot(view,"advanced","V061_EVIDENCE");
+            find("address")->setProperty("text","localhost");
+            find("port")->setProperty("text",QString::number(server.port()));
+            find("custom")->setProperty("checked",true);
+            find("path")->setProperty("text",cert+"/ca.pem");
+            QVERIFY(QMetaObject::invokeMethod(find("apply"),"clicked"));
+            QTRY_COMPARE(view->property("certificate").toString(),cert+"/ca.pem");
+            view->setProperty("signup",true);
+            find("nickname")->setProperty("text","示例");
+            find("username")->setProperty("text","demo");
+            find("password")->setProperty("text",password);
+            QVERIFY(QMetaObject::invokeMethod(find("join"),"clicked"));
+            QTRY_COMPARE(client.property("state").toString(),"online");
+            QTRY_COMPARE(client.property("profile").toMap().value("username").toString(),"demo");
+            client.logout();
+            QTRY_COMPARE(client.property("state").toString(),"offline");
+        }
+        QFile ini(path+".connection.ini");
+        QVERIFY(ini.open(QIODevice::ReadOnly));
+        QVERIFY(!ini.readAll().contains(password.toUtf8()));
+        ini.close();
+        {
+            Panel client(path,true);
+            QQmlApplicationEngine engine;
+            engine.rootContext()->setContextProperty("chat",&client);
+            engine.load(QUrl("qrc:/Chat.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            auto find=[&](const char *name){return view->findChild<QObject*>(name);};
+            QCOMPARE(view->property("certificate").toString(),cert+"/ca.pem");
+            QCOMPARE(find("username")->property("text").toString(),"demo");
+            QVERIFY(find("password")->property("text").toString().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(view,"advanced"));
+            QCOMPARE(find("address")->property("text").toString(),"localhost");
+            QCOMPARE(find("port")->property("text").toString(),QString::number(server.port()));
+            QVERIFY(QMetaObject::invokeMethod(find("defaults"),"clicked"));
+            QVERIFY(QMetaObject::invokeMethod(find("apply"),"clicked"));
+            QVERIFY(view->property("certificate").toString().isEmpty());
+            QCOMPARE(find("address")->property("text").toString(),"127.0.0.1");
+            QCOMPARE(find("port")->property("text").toString(),"8443");
+            client.loginAccount("localhost",server.port(),cert+"/missing.pem",{},"demo",password,false);
+            QTRY_COMPARE(client.property("notice").toString(),"invalid_ca");
+            client.loginAccount("localhost",server.port(),other+"/ca.pem",{},"demo",password,false);
+            QTRY_COMPARE(client.property("state").toString(),"offline");
+            QVERIFY(!client.property("notice").toString().isEmpty());
+            QVERIFY(client.property("notice").toString()!="connection_timeout");
+        }
+        const auto expired=cert+"/expired.pem";
+        QCOMPARE(QProcess::execute("openssl",{"x509","-req","-in",cert+"/server.csr",
+            "-CA",cert+"/ca.pem","-CAkey",cert+"/ca.key","-set_serial","34",
+            "-extfile",cert+"/server.ext","-not_before","20200101000000Z",
+            "-not_after","20200102000000Z","-out",expired}),0);
+        ChatServer old(&router);
+        QCOMPARE(old.start(expired,cert+"/server.key",0),QString());
+        QFile manifest(temp.filePath("test.qrc"));
+        QVERIFY(manifest.open(QIODevice::WriteOnly));
+        manifest.write(R"(<RCC><qresource prefix="/trust"><file alias="ca.pem">certs/ca.pem</file></qresource></RCC>)");
+        manifest.close();
+        const auto file=temp.filePath("test.rcc");
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("TEST_RCC"),{"--binary",manifest.fileName(),"-o",file}),0);
+        QVERIFY(QResource::registerResource(file));
+        {
+            Panel client(path,true);
+            QVERIFY(client.bundled());
+            QQmlApplicationEngine engine;
+            engine.rootContext()->setContextProperty("chat",&client);
+            engine.load(QUrl("qrc:/Chat.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            QCOMPARE(view->property("certificate").toString(),":/trust/ca.pem");
+            shot(view,"restored","V061_EVIDENCE");
+            client.loginAccount("127.0.0.1",old.port(),view->property("certificate").toString(),{},"demo",password,false);
+            QTRY_COMPARE(client.property("state").toString(),"offline");
+            QVERIFY(!client.property("notice").toString().isEmpty());
+            QVERIFY(client.property("notice").toString()!="connection_timeout");
+            client.loginAccount("127.0.0.1",server.port(),view->property("certificate").toString(),{},"demo",password,false);
+            QTRY_COMPARE(client.property("state").toString(),"online");
+        }
+        QVERIFY(QResource::unregisterResource(file));
     }
     void accounts() {
         QTemporaryDir temp;

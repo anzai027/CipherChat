@@ -784,3 +784,16 @@ ctest --test-dir build/refine-dev -R '^cipherchat.panel$' --output-on-failure
 完整构建成功，串行 26/26 通过，1502.88 秒，其中 group_capacity 1007.47 秒，panel 27.45 秒。单独缩放测试在另一进程运行，panel 1/1 通过，23.45 秒，Qt Test 统计含初始化与清理共 9 通过、0 失败、0 跳过。[缩放截图](ui-review/round4/scaled.png)。本地日志 build/B5.log、build/Bdpi.log。未另跑百人压力测试或安全审计。
 
 [四轮窗口记录](ui-review/windows.md) 保留首轮自动化通过但气泡裁切的现象。早期 QML 扫描发现分号语法问题，已修正。tests/panel.cpp 增加气泡范围、上下文菜单事件、Esc、Shift+F10 与键盘回复、置顶和静音读回、资料弹窗可见性断言。src/network/window.cpp 锁定切换会暂停面板、隐藏顶层窗口再重新显示锁屏。真实系统锁屏、输入法候选、剪贴板、边缘菜单、超长历史锚点及跨屏缩放待实机人工验收。开发测试不等同于发布验收。
+
+## 桌面连接专项 · Windows 11 / Qt 6.12.1 / Release
+
+在原开发构建目录重新配置空 CIPHERCHAT_CA，执行以下命令。
+
+```powershell
+cmake --build build/refine-dev -j 5 --target panel_test cipherchat network_test desktop_test
+ctest -R "cipherchat[.](panel|desktop|network|startup)$" --test-dir build/refine-dev -j 1 --output-on-failure --no-tests=error
+```
+
+本机 build/Bnet2.log 记录 startup、network、desktop、panel 4/4 通过，共 53.37 秒。panel 含初始化和清理共 10 项通过。PanelTest::connections 在临时目录生成两套 CA，驱动首次未配置弹窗、自定义连接注册、销毁并重建 Panel 和 QML 引擎、恢复连接参数及用户名、密码为空、恢复默认、证书文件缺失、错误根、过期叶证书拒绝以及可信资源登录。重建使用同一测试进程，未验证系统重启。测试用 rcc 临时注册演示公钥资源，退出时注销。另在 build/ca-preview 用合成 CA 配置并执行 cmake --build build/ca-preview --target cipherchat_deployment，资源编译成功，路径为 :/trust/ca.pem。未打包或部署 Azure 客户端。未重复全量负载测试。
+
+[实际窗口截图](ui-review/connection/)
