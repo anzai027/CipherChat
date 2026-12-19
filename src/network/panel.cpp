@@ -272,6 +272,7 @@ void Panel::edit(QString name,QString avatar,QString bio) { accountAction("profi
 QVariantMap Panel::contact() const {
     if (roomSelected) return {};
     auto row=details.value(peer);
+    row["online"]=online.contains(peer);
     const auto status=statistics.value(peer).toMap();
     row.insert("pinned",status.value("pinned",false));
     row.insert("muted",status.value("muted",false));
@@ -311,6 +312,21 @@ QVariantList Panel::groupFriends() const {
     QVariantList rows;
     for (const auto &row : details) rows.append(row);
     return rows;
+}
+void Panel::configure(QString key,bool pinned,bool muted) {
+    if (!accountMode || suspended || state!="online") return;
+    for (int i=0;i<inbox.rowCount();++i) {
+        const auto item=inbox.data(inbox.index(i),Qt::UserRole).toMap();
+        if (item.value("key")!=key) continue;
+        const bool group=item.value("group").toBool();
+        const auto id=item.value(group ? "room" : "account").toString();
+        if (id.isEmpty() || (group && !item.value("joined").toBool())) return;
+        QMetaObject::invokeMethod(worker,[this,id,pinned,muted,group]{
+            if (group) wire->groupSettings(id,pinned,muted);
+            else wire->historySettings(id,pinned,muted);
+        });
+        return;
+    }
 }
 void Panel::settings(bool pinned,bool muted) {
     if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer,pinned,muted,group=roomSelected]{
@@ -439,6 +455,7 @@ void Panel::loadGroup(qint64 before) {
                 auto row=value.toMap();
                 fileRow(row);
                 const auto sender=row.value("sender").toString();
+                row["author"]=sender;
                 row["sender"]=row.value("mine").toBool() ? nick : names.value(sender,sender);
                 row["avatar"]=details.value(sender).value("avatar");
                 auto entries=row.value("targets").toList();
@@ -520,6 +537,8 @@ void Panel::clearHistory() {
 }
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {
+    boundary.clear();
+    incoming=statistics.value(id).toMap().value("unread").toInt();
     roomSelected=false;
     peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); cursor=searchCursor=0;
     term.clear(); matches.clear(); quote.clear(); quoted.clear();
@@ -527,6 +546,8 @@ void Panel::select(QString id) {
 }
 void Panel::selectGroup(QString id) {
     if (!rooms.contains(id)) return;
+    boundary.clear();
+    incoming=groupStats.value(id).toMap().value("unread").toInt();
     roomSelected=true; peer=id; cursor=searchCursor=0; encrypted=false; trust.clear();
     groupRows.clear(); term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); detailId.clear(); notice.clear();
     refresh(); loadGroup(0);
@@ -801,6 +822,26 @@ void Panel::refresh() {
     });
     inbox.reconcile(items);
     roster.replace(people);
+    if (incoming>0 && boundary.isEmpty()) {
+        int left=incoming;
+        for (auto it=rows.crbegin();it!=rows.crend();++it)
+            if (!it->value("mine").toBool() && --left==0) {
+                boundary=it->value("id").toString();
+                break;
+            }
+    }
+    QString day,author;
+    for (auto &row:rows) {
+        const auto stamp=row.value("time").toString();
+        const auto date=stamp.contains(' ') ? stamp.section(' ',0,0) : QDate::currentDate().toString("MM-dd");
+        const auto writer=row.value("author",row.value("sender")).toString();
+        const bool first=!boundary.isEmpty() && row.value("id")==boundary;
+        row["divider"]=day!=date ? date : QString{};
+        row["boundary"]=first;
+        row["byline"]=first || day!=date || author!=writer;
+        day=date;
+        author=writer;
+    }
     bool appended=rows.size()==feed.rowCount()+1 && feed.rowCount()>0;
     for (int i=0;appended && i<feed.rowCount();++i)
         appended=feed.data(feed.index(i),Qt::UserRole).toMap()==rows.at(i);

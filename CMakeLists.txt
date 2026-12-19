@@ -9,14 +9,14 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network)
-qt_standard_project_setup(REQUIRES 6.8)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Quick Network)
+qt_standard_project_setup(REQUIRES 6.9)
 
 add_subdirectory(src/client)
 
 include(CTest)
 if(BUILD_TESTING)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+    find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
     add_subdirectory(tests)
 endif()
 

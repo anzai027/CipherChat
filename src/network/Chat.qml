@@ -3,7 +3,6 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import QtCore
 import QtQuick.Dialogs as Native
-
 ApplicationWindow {
     id: win
     visible: true
@@ -30,8 +29,8 @@ ApplicationWindow {
     }
     Timer { id:toastTimer; interval:3500; onTriggered:toast.text="" }
     Label {
-        id:toast; visible:text!=="" && win.openSession; z:105
-        anchors.horizontalCenter:parent.horizontalCenter; y:18; padding:12
+        id:toast; visible:text!=="" && win.openSession && !memberDialog.visible && !details.visible; z:105
+        anchors.horizontalCenter:parent.horizontalCenter; y:win.height-height-99; padding:10
         width:Math.min(implicitWidth,parent.width-100); elide:Text.ElideRight; maximumLineCount:1
         color:t.ink; textFormat:Text.PlainText
         background:Rectangle { radius:12; color:t.wash; border.color:t.accent }
@@ -50,8 +49,49 @@ ApplicationWindow {
         exit:Transition { NumberAnimation { property:"opacity"; from:1; to:0; duration:motion.popup } }
     }
     property alias night: prefs.night
+    readonly property var colors:t
     Theme { id: t; dark: prefs.night; speed:motion.reduced ? 0 : 210 }
-    color: t.canvas
+    background: Rectangle {
+        gradient: Gradient {
+            orientation:Gradient.Horizontal
+            GradientStop { position:0; color:t.mist }
+            GradientStop { position:1; color:t.lilac }
+        }
+    }
+    palette.window:t.panel
+    palette.highlightedText:t.panel
+    component Icon: Tool { theme:t }
+    component PopupList: Menu {
+        width:204; padding:5
+        background:Rectangle { radius:10; color:t.panel; border.color:t.line }
+    }
+    component Choice: MenuItem {
+        id:choice
+        required property string symbol
+        property bool danger:false
+        implicitHeight: visible ? 34 : 0
+        enabled:visible
+        contentItem:RowLayout {
+            Glyph { symbol:choice.symbol; tint:choice.danger ? (t.dark?"#ffa7a4":"#a22929") : t.ink; Layout.preferredWidth:17; Layout.preferredHeight:17 }
+            Label { Layout.fillWidth:true; leftPadding:5; text:choice.text; color:choice.danger ? (t.dark?"#ffa7a4":"#a22929") : t.ink }
+        }
+        background:Rectangle { radius:6; color:choice.highlighted?t.wash:"transparent" }
+    }
+    Sheet {
+        id:relation
+        title:operation==="block" ? "确认加入黑名单？":"确认移除好友？"
+        property string account
+        property string operation
+        anchors.centerIn:parent; modal:true; standardButtons:Dialog.Ok | Dialog.Cancel
+        function ask(op) { account=details.person.account; operation=op; details.close(); open() }
+        onAccepted:if (win.openSession && chat.state==="online") chat.relate(account,operation)
+    }
+    function showInfo() {
+        if (chat.accounts && chat.peer) {
+            if (win.inGroup) memberDialog.open()
+            else if (chat.contact.account) details.open()
+        }
+    }
     palette.windowText: t.ink; palette.text: t.ink; palette.buttonText: t.ink
     palette.base: t.panel; palette.button: t.panel; palette.highlight: t.accent
     palette.placeholderText: t.muted
@@ -152,7 +192,7 @@ ApplicationWindow {
     }
     component Action: Button {
         id: button
-        implicitHeight: 38
+        implicitHeight: 34
         hoverEnabled:true
         background: Rectangle {
             radius:t.corner; color:button.down ? t.line : button.hovered ? t.wash : t.panel
@@ -162,80 +202,8 @@ ApplicationWindow {
     }
     component Field: TextField {
         id: field
-        leftPadding: 12
+        implicitHeight: 38; leftPadding: 12
         background: Rectangle { radius: 8; color: t.panel; border.color: field.activeFocus ? t.accent : t.line; Behavior on border.color { ColorAnimation { duration:motion.hover } } }
-    }
-    component MessageStatus: AbstractButton {
-        id: receipt
-        required property string mark
-        required property string explanation
-        implicitWidth:32; implicitHeight:24
-        Accessible.name:explanation
-        ToolTip.visible:hovered || activeFocus
-        ToolTip.text:explanation
-        ToolTip.delay:250
-        property color tint:mark==="read" ? (t.dark ? "#69ceff" : "#006cca") :
-                            mark==="failed" || mark==="invalid" ? (t.dark ? "#ff9386" : "#b32c20") : (t.dark ? "#b4bebd" : "#606e72")
-        Behavior on tint { ColorAnimation { duration:motion.hover } }
-        onTintChanged: symbol.requestPaint()
-        onMarkChanged: symbol.requestPaint()
-        contentItem: Canvas {
-            id:symbol
-            onPaint:{
-                const p=getContext("2d")
-                p.reset()
-                p.strokeStyle=receipt.tint
-                p.lineWidth=1.9
-                p.lineJoin="round"
-                p.lineCap="round"
-                const m=receipt.mark
-                p.beginPath()
-                if (m==="saved" || m==="read" || m==="double") {
-                    p.moveTo(4,12); p.lineTo(10,18); p.lineTo(21,6)
-                    if (m!=="saved") { p.moveTo(15,16); p.lineTo(17,18); p.lineTo(28,6) }
-                } else {
-                    p.arc(16,12,8,0,Math.PI*2)
-                    if (m==="failed") { p.moveTo(16,8); p.lineTo(16,12); p.moveTo(16,16); p.lineTo(16,16.2) }
-                    else if (m==="invalid") { p.moveTo(10,18); p.lineTo(22,6) }
-                    else if (m==="unknown") {
-                        p.moveTo(13,10); p.bezierCurveTo(13,5,23,8,16,13)
-                        p.moveTo(16,16); p.lineTo(16,16.2)
-                    } else {
-                        p.moveTo(16,7); p.lineTo(16,12); p.lineTo(20,14)
-                        if (m==="expired") { p.moveTo(9,19); p.lineTo(23,5) }
-                    }
-                }
-                p.stroke()
-            }
-        }
-    }
-    component GroupAvatar: Rectangle {
-        id: mosaic
-        required property var faces
-        width:38; height:38; radius:10; color:t.line
-        readonly property int columns:faces.length>4 ? 3 : 2
-        readonly property int lines:Math.ceil(faces.length/columns)
-        Repeater {
-            model:mosaic.faces
-            delegate:Rectangle {
-                required property var modelData
-                required property int index
-                readonly property int line:Math.floor(index/mosaic.columns)
-                readonly property int count:Math.min(mosaic.columns,mosaic.faces.length-line*mosaic.columns)
-                width:(mosaic.width-4)/mosaic.columns-1; height:width; radius:width/4
-                x:(mosaic.width-count*(width+1))/2+index%mosaic.columns*(width+1)
-                y:(mosaic.height-mosaic.lines*(height+1))/2+(mosaic.faces.length===3 ? 1-line : line)*(height+1)
-                color:index%2 ? t.panel : t.wash
-                Label { anchors.centerIn:parent; textFormat:Text.PlainText; color:t.accent; font.pixelSize:parent.width*0.74
-                    text:parent.modelData.avatar || (parent.modelData.name || "?").slice(0,1).toUpperCase() }
-            }
-        }
-    }
-    component Avatar: Rectangle {
-        property string name
-        property string glyph
-        width: 38; height: 38; radius: 13; color: t.wash
-        Label { anchors.centerIn: parent; color: t.accent; font.bold: true; textFormat: Text.PlainText; text: parent.glyph || parent.name.slice(0,1).toUpperCase() }
     }
     property bool switching:false
     Timer { id:themeSettle; interval:t.speed; onTriggered:win.switching=false }
@@ -249,9 +217,12 @@ ApplicationWindow {
         function onEndpoint(address, number, certificate, nickname) {
             host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
         }
-
         function onChanged() {
             if (win.previousPeer!==chat.peer) {
+                if(win.previousPeer){
+                    details.close();memberDialog.close();historyDialog.close()
+                    clearDialog.close();relation.close();groupConfirm.close();resendGroup.close()
+                }
                 win.previousPeer=chat.peer
                 switcher.restart()
             }
@@ -299,7 +270,7 @@ ApplicationWindow {
         }
     }
     Sheet {
-        id: memberDialog; objectName:"members"; modal:true; anchors.centerIn:parent; width:Math.min(580,win.width-48)
+        id: memberDialog; objectName:"members"; modal:true; x:win.width-width; y:0; height:win.height; width:Math.min(500,win.width-24)
         background:Rectangle { color:t.panel; radius:14; border.color:t.line }
         title:"群成员和安全"; standardButtons:Dialog.Close
         header:DialogHeading { text:memberDialog.title }
@@ -307,14 +278,19 @@ ApplicationWindow {
             width:parent.width
             Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
                 text:"群正文使用逐成员 Signal 会话。请分别核验设备安全号码。成员版本和摘要均经过签名验证。服务器仍知道群成员和投递状态。" }
+                    Caption { visible:win.inGroup && !!chat.group.action; Layout.fillWidth:true; wrapMode:Text.Wrap
+                        text:!visible ? "" : "群动态 · "+({"create":"群已创建","edit":"群资料已更新","invite":"已邀请新成员",
+                            "accept":"有成员加入群聊","decline":"有邀请被拒绝","remove":"有成员被移除","leave":"有成员退出",
+                            "promote":"已设置管理员","demote":"已撤销管理员","transfer":"群主已转让",
+                            "replace":"已更新设备绑定","dissolve":"群已解散","cancel":"邀请已撤销"}[chat.group.action] || "") }
             Caption { text:win.inGroup ? "成员版本 "+chat.group.epoch : "" }
             ListView {
-                Layout.fillWidth:true; Layout.preferredHeight:224; clip:true; spacing:6
+                Layout.fillWidth:true; Layout.preferredHeight:224; Layout.fillHeight:true; clip:true; spacing:6
                 model:win.inGroup ? chat.group.members || [] : []
                 delegate: RowLayout {
                     required property var modelData
                     width:ListView.view.width
-                    Avatar { name:modelData.name || modelData.account; glyph:modelData.avatar || "" }
+                    Avatar { t:win.colors; name:modelData.name || modelData.account; glyph:modelData.avatar || "" }
                     ColumnLayout { Layout.fillWidth:true
                         Label { Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText; text:modelData.name || modelData.account }
                         Caption { text:({"owner":"群主","admin":"管理员","member":"成员"}[modelData.role])+" · "+
@@ -350,6 +326,7 @@ ApplicationWindow {
             RowLayout {
                 Action { text:"邀请"; visible:win.inGroup && chat.group.joined && chat.group.role!=="member"; onClicked:{groupForm.mode="invite"; groupForm.open()} }
                 Action { text:"编辑群资料"; visible:win.inGroup && chat.group.joined && chat.group.role!=="member"; onClicked:{groupForm.mode="edit";groupForm.open()} }
+                Icon { text:"搜索记录"; symbol:"search"; onClicked:{memberDialog.close();historyDialog.open()} }
                 Action { text:"同步"; onClicked:chat.groupAction("sync") }
                 Action { text:win.inGroup && chat.group.role==="owner" ? "解散群聊" : "退出群聊"
                     visible:win.inGroup && chat.group.joined
@@ -448,21 +425,24 @@ ApplicationWindow {
         Caption { width:parent.width; wrapMode:Text.Wrap; text:"删除本设备的聊天记录。会话密钥和待发密文会保留。" }
     }
     Sheet {
-        id:details; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
+        id:details; objectName:"contactDetails"; modal:true; x:win.width-width; y:0; height:win.height; width:Math.min(395,win.width-24)
         title:"联系人资料"
         property var person: ({})
         onAboutToShow: person=chat.contact
         background:Rectangle { color:t.panel; radius:12; border.color:t.line }
         ColumnLayout {
-            width:parent.width
-            Avatar { name:details.person.name || ""; glyph:details.person.avatar || "" }
-            Heading { text:details.person.name || "" }
-            Caption { text:details.person.username ? "@"+details.person.username : "" }
+            width:parent.width; spacing:10
+            Avatar { t:win.colors; Layout.alignment:Qt.AlignHCenter; Layout.preferredWidth:64; Layout.preferredHeight:64; name:details.person.name || ""; glyph:details.person.avatar || "" }
+            Heading { Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; elide:Text.ElideRight; text:details.person.name || "" }
+            Caption { Layout.alignment:Qt.AlignHCenter; text:details.person.username ? "@"+details.person.username : "" }
             Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:details.person.bio || "" }
+            Caption { text:chat.accounts && chat.encrypted ? "TLS 1.3 · Signal 端到端加密" : "TLS 1.3" }
+            Action { visible:chat.accounts && !!chat.number; text:"安全号码与二维码"; onClicked:{details.close();safety.open()} }
+            Action { text:"搜索聊天记录"; onClicked:{details.close();historyDialog.open()} }
             Caption { text:chat.trust==="verified" ? "身份已核验" : chat.trust==="changed" ? "密钥已变化" : "身份未核验" }
             RowLayout {
-                Action { text:"移除好友"; onClicked:{ chat.relate(details.person.account,"remove"); details.close() } }
-                Action { text:"加入黑名单"; onClicked:{ chat.relate(details.person.account,"block"); details.close() } }
+                Action { palette.buttonText:t.dark?"#ffa7a4":"#a22929"; text:"移除好友"; onClicked:relation.ask("remove") }
+                Action { palette.buttonText:t.dark?"#ffa7a4":"#a22929"; text:"加入黑名单"; onClicked:relation.ask("block") }
                 Action { text:"关闭"; onClicked:details.close() }
             }
             RowLayout {
@@ -572,22 +552,23 @@ ApplicationWindow {
             Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
         }
     }
+    Rectangle { x:pages.x; y:pages.y; width:pages.width; height:pages.height; radius:16; color:t.canvas }
     RowLayout {
         anchors.fill: parent; spacing: 0
         Rectangle {
-            color: "#163c34"; Layout.fillHeight: true; Layout.preferredWidth: 76
+            color: "transparent"; Layout.fillHeight: true; Layout.preferredWidth: 62
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 8; spacing: 10
                 Image { Layout.alignment:Qt.AlignHCenter; Layout.topMargin:12; Layout.bottomMargin:20; Layout.preferredWidth:42; Layout.preferredHeight:42; source:"qrc:/brand.png"; mipmap:true }
                 Repeater {
                     model: chat.accounts ? [{key:"chat", label:"会话"}, {key:"contacts", label:"好友"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}] :
                                            [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
-                    delegate: Button {
+                    delegate: Icon {
                         required property var modelData
-                        Layout.fillWidth:true; implicitHeight:44
+                        Layout.alignment:Qt.AlignHCenter
                         text:modelData.label
-                        palette.buttonText: "#e2f3e8"
-                        background: Rectangle { radius:9; color:win.page === modelData.key ? "#356353" : "transparent" }
+                        checked:win.page===modelData.key
+                        symbol:({chat:"message-circle",contacts:"users",servers:"folder",settings:"settings"})[modelData.key]
                         onClicked: win.page = modelData.key
                     }
                 }
@@ -596,35 +577,53 @@ ApplicationWindow {
         }
         Rectangle {
             visible: win.page === "chat" && chat.state === "online"
-            color:t.panel; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 206 : 284
+            color:"transparent"; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 206 : 270
             ColumnLayout {
-                anchors.fill:parent; anchors.margins:16; spacing:10
+                anchors.fill:parent; anchors.margins:10; spacing:10
                 RowLayout {
                     Heading { text:"会话"; Layout.fillWidth:true }
-                    Action { visible:chat.accounts && chat.groupsReady; text:"+ 新建群"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
+                    Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"+ 新建群"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
                 Field { visible:chat.accounts; Layout.fillWidth:true; placeholderText:"搜索联系人和群聊"; onTextEdited:chat.filter(text) }
                 ListView {
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:3
                     model:chat.accounts ? chat.conversations : chat.people
                     delegate: ItemDelegate {
-                        id:tile
+                        id:tile; objectName:"conversationRow"
+                        readonly property bool manageable:chat.accounts && (!entry.group || !!entry.joined)
+                        Keys.onMenuPressed: options.popup()
+                        Keys.onPressed:event=>{if(event.key===Qt.Key_F10 && event.modifiers & Qt.ShiftModifier){options.popup();event.accepted=true}}
+                        ContextMenu.menu:PopupList {
+                            id:options
+                            objectName:"conversationMenu"
+                            Choice { symbol:"message-circle"; text:"打开会话"; onTriggered:tile.clicked() }
+                            Choice { symbol:"user-round"; visible:chat.accounts; text:entry.group?"群成员与安全":"联系人资料"; onTriggered:{ tile.clicked(); Qt.callLater(win.showInfo) } }
+                            Choice { symbol:"pin"; visible:tile.manageable; text:entry.pinned?"取消置顶":"置顶"; onTriggered:chat.configure(entry.key,!entry.pinned,!!entry.muted) }
+                            Choice { symbol:"bell-off"; visible:tile.manageable; text:entry.muted?"取消静音":"静音"; onTriggered:chat.configure(entry.key,!!entry.pinned,!entry.muted) }
+                        }
+                        Icon { anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter; z:4
+                            symbol:"ellipsis"; text:"会话操作"; visible:tile.hovered || tile.visualFocus || activeFocus
+                            background:Rectangle { color:t.panel; radius:8 }
+                            onClicked:options.popup()
+                        }
                         required property var entry
-                        width:ListView.view.width; height:68; padding:8
-                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.wash : tile.hovered ? t.canvas : "transparent"; radius:t.corner; Behavior on color { enabled:!win.switching; ColorAnimation { duration:motion.hover } } }
+                        width:ListView.view.width; height:64; padding:8
+                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.panel : tile.hovered || tile.visualFocus ? t.wash : "transparent"; radius:t.corner; border.color:tile.visualFocus?t.accent:"transparent"; Behavior on color { enabled:!win.switching; ColorAnimation { duration:motion.hover } } }
                         contentItem: RowLayout {
                             spacing:10
-                            Avatar { visible:!entry.group || !!entry.avatar; name:entry.name; glyph:entry.avatar || "" }
-                            GroupAvatar { visible:!!entry.group && !entry.avatar; faces:entry.faces || [] }
+                            Avatar { t:win.colors; visible:!entry.group || !!entry.avatar; name:entry.name; glyph:entry.avatar || "" }
+                            GroupAvatar { t:win.colors; visible:!!entry.group && !entry.avatar; faces:entry.faces || [] }
                             ColumnLayout {
                                 Layout.fillWidth:true; spacing:4
                                 RowLayout {
                                     Label { text:entry.name; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText }
-                                    Caption { text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),win.width<850 ? "hh:mm" : "MM-dd hh:mm") : ""; font.pixelSize:10 }
+                                    Caption { text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),win.width<850 ? "hh:mm" : (new Date(Number(entry.last)).toDateString()===new Date().toDateString()?"hh:mm":"MM-dd")) : ""; font.pixelSize:11 }
                                 }
                                 RowLayout {
+                                    Glyph { visible:!!entry.pinned; symbol:"pin"; tint:t.muted; Layout.preferredWidth:14; Layout.preferredHeight:14 }
+                                    Glyph { visible:!!entry.muted; symbol:"bell-off"; tint:t.muted; Layout.preferredWidth:14; Layout.preferredHeight:14 }
                                     Caption { Layout.fillWidth:true; elide:Text.ElideRight
-                                        text:(entry.pinned ? "置顶 · " : "")+(entry.muted ? "静音 · " : "")+
+                                        text:
                                              (entry.invited ? "入群邀请" : entry.preview || (entry.group ? (entry.joined ? entry.members.length+" 人" : "历史群聊") : entry.online ? "在线" : "离线")) }
                                     Rectangle { visible:entry.unread>0; implicitWidth:Math.max(19,badge.implicitWidth+8); implicitHeight:19; radius:10; color:entry.muted ? t.muted : t.accent
                                         Label { id:badge; anchors.centerIn:parent; text:entry.unread || 0; color:t.panel; font.pixelSize:11 }
@@ -645,6 +644,7 @@ ApplicationWindow {
         }
         StackLayout {
             id:pages
+            Layout.margins:9
             onCurrentIndexChanged:fade.restart()
             NumberAnimation { id:fade; target:pages; property:"opacity"; from:0.75; to:1; duration:motion.appear }
             Layout.fillHeight:true; Layout.fillWidth:true
@@ -653,7 +653,7 @@ ApplicationWindow {
                 ScrollView {
                     anchors.fill:parent; contentWidth:availableWidth; clip:true
                     ColumnLayout {
-                        width:Math.min(410,parent.width-48); x:(parent.width-width)/2; y:Math.max(24,(win.height-implicitHeight)/2); spacing:10
+                        width:Math.min(390,parent.width-48); x:(parent.width-width)/2; y:Math.max(14,(pages.height-implicitHeight)/2); spacing:7
                         Image { Layout.preferredWidth:48; Layout.preferredHeight:48; source:"qrc:/brand.png"; mipmap:true }
                         Heading { text:win.page === "servers" ? "服务器管理" : win.recovering ? "更换账号设备" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
                         Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
@@ -712,18 +712,31 @@ ApplicationWindow {
             }
             ColumnLayout {
                 spacing:0
-                Rectangle {
-                    Layout.fillWidth:true; implicitHeight:78; color:t.panel
-                    ColumnLayout { anchors.left:parent.left; anchors.leftMargin:24; anchors.right:headerAction.left; anchors.rightMargin:12; anchors.verticalCenter:parent.verticalCenter; spacing:2
-                        Heading { Layout.fillWidth:true; elide:Text.ElideRight; text:(chat.secure ? chat.title : chat.peer) || "聊天" }
-                        Caption { text:"TLS 1.3 · 服务器证书已验证" }
+                RowLayout {
+                    Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:14; Layout.preferredHeight:70
+                    ItemDelegate {
+                        Layout.fillWidth:true; enabled:chat.accounts && !!chat.peer
+                        background:Rectangle { color:parent.hovered || parent.visualFocus ? t.wash : "transparent"; radius:10 }
+                        contentItem:RowLayout {
+                            spacing:12
+                            GroupAvatar { t:win.colors; visible:win.inGroup && !chat.group.avatar; faces:win.inGroup ? (chat.group.members||[]).slice(0,9) : [] }
+                            Avatar { t:win.colors; visible:!!chat.peer && (!win.inGroup || !!chat.group.avatar); name:chat.secure ? chat.title : chat.peer; glyph:chat.accounts ? (win.inGroup?chat.group.avatar:chat.contact.avatar)||"" : "" }
+                            ColumnLayout {
+                                Layout.fillWidth:true; spacing:3
+                                Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:17; text:(chat.secure ? chat.title : chat.peer) || "会话" }
+                                Caption { Layout.fillWidth:true; elide:Text.ElideRight
+                                    text:!chat.accounts || !chat.peer ? "TLS 1.3 · 服务器证书已验证" : win.inGroup ?
+                                        (chat.group.members||[]).length+" 位成员 · TLS 1.3" :
+                                        (chat.contact.online?"在线":"离线") + " · "+(chat.encrypted?"Signal 端到端加密":"TLS 1.3") }
+                            }
+                        }
+                        onClicked:win.showInfo()
                     }
-                    Action { id:headerAction; anchors.right:parent.right; anchors.rightMargin:24; anchors.verticalCenter:parent.verticalCenter
-                        visible:chat.accounts && (win.inGroup || !!chat.contact.account)
-                        text:win.inGroup ? "群成员与安全" : "联系人资料"; onClicked:win.inGroup ? memberDialog.open() : details.open() }
+                    Icon { symbol:"search"; text:"搜索记录"; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
+                    Icon { symbol:"ellipsis"; objectName:"openDetails"; text:"会话详情"; visible:chat.accounts && !!chat.peer; onClicked:win.showInfo() }
                 }
                 ColumnLayout {
-                    visible:chat.secure && !!chat.peer && !win.inGroup
+                    visible:chat.secure && !!chat.peer && !win.inGroup && ["new","changed"].includes(chat.trust)
                     Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20
                     Caption { color:chat.secure && chat.trust==="changed" ? (t.dark ? "#ffaea3" : "#923824") : t.muted; text:!chat.secure ? "" : chat.trust === "changed" ? "警告：联系人身份已变化，发送已停止。" : chat.trust === "new" ? "首次联系，请确认是否信任此设备。" : (chat.encrypted ? "Signal 端到端加密" : "等待建立 Signal 会话") + " · " + (chat.trust === "verified" ? "身份已核验" : "身份未核验") }
                     Caption { visible:chat.secure && chat.trust==="new"; text:"设备所属账号  " + chat.peer }
@@ -735,19 +748,14 @@ ApplicationWindow {
                     Caption { visible:!!chat.notice; text:chat.notice; wrapMode:Text.Wrap }
                 }
                 ColumnLayout {
-                    visible:win.inGroup
+                    visible:win.inGroup && (!chat.group.canSend || (!!chat.notice && chat.notice!=="contact_updated"))
                     Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20; Layout.topMargin:8
-                    Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
+                    Caption { visible:win.inGroup && !chat.group.canSend; Layout.fillWidth:true; wrapMode:Text.Wrap
                         text:!win.inGroup ? "" : chat.group.invited ? "你收到一条已签名的入群邀请" :
                              chat.group.dissolved ? "此群已解散，保留已收到的本地历史" :
                              !chat.group.joined ? "你已离开此群" : chat.group.canSend ?
                              "成员已核验 · 发出时分别用 Signal 加密 · 版本 "+chat.group.epoch :
                              "暂不能发送 · 请核验每位成员的设备身份" }
-                    Caption { visible:win.inGroup && !!chat.group.action; Layout.fillWidth:true; wrapMode:Text.Wrap
-                        text:!visible ? "" : "群动态 · "+({"create":"群已创建","edit":"群资料已更新","invite":"已邀请新成员",
-                            "accept":"有成员加入群聊","decline":"有邀请被拒绝","remove":"有成员被移除","leave":"有成员退出",
-                            "promote":"已设置管理员","demote":"已撤销管理员","transfer":"群主已转让",
-                            "replace":"已更新设备绑定","dissolve":"群已解散","cancel":"邀请已撤销"}[chat.group.action] || "") }
                     Caption { visible:!!chat.notice && chat.notice!=="contact_updated"; Layout.fillWidth:true; wrapMode:Text.Wrap
                         text:({"group_identity_unverified":"请先核验该好友的安全号码。",
                                 "group_identity_or_history_conflict":"群成员签名、历史版本或设备身份无法核验。",
@@ -760,7 +768,7 @@ ApplicationWindow {
                                 "spool_storage":"服务器暂未保存这份密文，可以重试。" }[chat.notice] || chat.notice) }
                 }
                 Item {
-                    Layout.fillWidth:true; Layout.fillHeight:true
+                    Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:70
                     Caption { anchors.centerIn:parent; visible:!chat.peer; text:"选择一个会话开始聊天" }
                     Rectangle {
                         z:1; anchors.centerIn:parent; width:Math.min(parent.width-32,400); height:invite.implicitHeight+40
@@ -777,65 +785,123 @@ ApplicationWindow {
                         }
                     }
                     ListView {
-                        id:stream; objectName:"conversationMessages"; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
+                        id:stream; reuseItems:false; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
                         model:chat.messages
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.65; to:1; duration:motion.appear }
                         add:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:motion.appear } }
-                        onCountChanged:Qt.callLater(positionViewAtEnd)
+                        function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
+                        onContentHeightChanged:Qt.callLater(settle)
+                        property bool follow:true
+                        onContentYChanged:if(moving || dragging || flicking) follow=atYEnd
+                        property string conversation:chat.peer
+                        onConversationChanged:{follow=true; Qt.callLater(settle)}
+                        onMovementEnded:follow=atYEnd
+                        onCountChanged:if(follow) Qt.callLater(settle)
+                        header:Item {
+                            width:stream.width; height:chat.accounts && chat.older ? 38 : 0; visible:height>0
+                            Action { anchors.centerIn:parent; text:"加载更早记录"; onClicked:{stream.follow=false;chat.olderHistory()} }
+                        }
+                        Connections {
+                            target:chat.messages
+                            property string anchorId:""
+                            property real offset
+                            function onModelAboutToBeReset(){
+                                anchorId=""
+                                if(stream.follow)return
+                                const item=stream.itemAt(10,stream.contentY+2)
+                                if(item){ anchorId=item.entry.id||""; offset=item.y-stream.contentY }
+                            }
+                            function onModelReset(){
+                                const id=anchorId,top=offset
+                                Qt.callLater(function(){
+                                    if(stream.follow){stream.settle();return}
+                                    if(!id)return
+                                    for(let i=0;i<stream.count;i++){
+                                        const row=stream.model.data(stream.model.index(i,0),256)
+                                        if(row && row.id===id){
+                                            stream.positionViewAtIndex(i,ListView.Beginning)
+                                            const item=stream.itemAtIndex(i)
+                                            if(item)stream.contentY=item.y-top
+                                            break
+                                        }
+                                    }
+                                })
+                            }
+                        }
                         delegate: Item {
                             required property var entry
-                            width:ListView.view.width; height:bubble.height
+                            id:line; objectName:"messageRow"
+                            width:stream.width; height:bubble.height+labels.height
+                            Column {
+                                id:labels; width:parent.width; height:implicitHeight
+                                Caption { visible:!!entry.divider; anchors.horizontalCenter:parent.horizontalCenter; text:entry.divider||""; padding:6 }
+                                Caption { visible:!!entry.boundary; anchors.horizontalCenter:parent.horizontalCenter; text:"以下为未读消息"; color:t.accent; padding:6 }
+                            }
+                            activeFocusOnTab:true
+                            Keys.onMenuPressed:actions.popup()
+                            Keys.onPressed:event=>{if(event.key===Qt.Key_F10 && event.modifiers & Qt.ShiftModifier){actions.popup();event.accepted=true}}
+                            HoverHandler { id:over }
+                            Icon {
+                                symbol:"ellipsis"; text:"消息操作"; objectName:"messageMore"
+                                x:entry.mine ? bubble.x-width : bubble.width
+                                y:bubble.y; visible:over.hovered || line.activeFocus || activeFocus
+                                onClicked:actions.popup()
+                            }
                             Rectangle {
-                                HoverHandler { id:over }
-                                id:bubble; anchors.right:entry.mine ? parent.right : undefined
-                                width:Math.min(parent.width*0.84, Math.max(entry.file ? 340 : 150,words.implicitWidth+32))
-                                height:inside.implicitHeight+22; color:entry.mine ? t.wash : t.panel; radius:14
+                                y:labels.height
+                                border.color:line.visualFocus ? t.accent : "transparent"
+                                ContextMenu.menu: PopupList {
+                                    id:actions; objectName:"messageMenu"
+                                    Choice { symbol:"reply"; text:"回复"; visible:chat.accounts && !!entry.id && (!win.inGroup || !!chat.group.joined)
+                                        onTriggered:{chat.quoteMessage(entry.id,entry.body);body.forceActiveFocus()} }
+                                    Choice { symbol:"copy"; objectName:"copyMessage"; text:words.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
+                                        onTriggered:{if(!words.selectedText)words.selectAll();words.copy();words.deselect()} }
+                                    Choice { symbol:"folder"; text:"另存为"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
+                                        onTriggered:attachmentExport.suggest(entry) }
+                                    Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试密文"; onTriggered:chat.retry(entry.id) }
+                                    Choice { symbol:"send"; visible:chat.accounts && !!entry.resend; text:win.inGroup?"作为新消息发出":"重新发送"
+                                        onTriggered:{if(win.inGroup){resendGroup.message=entry.id;resendGroup.open()}else chat.resend(entry.id)} }
+                                    Choice { symbol:"shield-check"; visible:win.inGroup && !!entry.mine; text:"送达详情"; onTriggered:win.showDelivery(entry.id) }
+                                }
+                                id:bubble; objectName:"messageBubble"; anchors.right:entry.mine ? parent.right : undefined
+                                width:Math.min(parent.width-40,parent.width*0.81,Math.max(entry.file ? 312 : entry.reply || entry.retry ? 220 : 88,words.implicitWidth+28,byline.visible?byline.implicitWidth+58:0))
+                                height:inside.implicitHeight+14; color:entry.mine ? t.wash : t.panel; radius:10
                                 ColumnLayout {
-                                    id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:14; y:10; spacing:4
+                                    id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:12; y:7; spacing:2
                                     RowLayout {
-                                        visible:win.inGroup
-                                        Avatar { width:24; height:24; radius:8; name:entry.sender; glyph:entry.avatar || "" }
-                                        Caption { text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
+                                        visible:win.inGroup && !entry.mine && !!entry.byline
+                                        Avatar { t:win.colors; width:24; height:24; radius:8; name:entry.sender; glyph:entry.avatar || "" }
+                                        Caption { id:byline; text:entry.sender||""; elide:Text.ElideRight; Layout.fillWidth:true }
                                     }
-                                    Caption { visible:!win.inGroup; text:entry.sender+"  ·  "+entry.time; elide:Text.ElideRight; Layout.fillWidth:true }
-                                    Caption { visible:chat.accounts && !!entry.reply; text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
-                                    Label { id:words; text:entry.body; textFormat:Text.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
+                                    Caption { visible:chat.accounts && !!entry.reply; leftPadding:8; color:t.accent; background:Rectangle { width:3; color:t.accent } text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                    TextEdit { id:words; activeFocusOnTab:false; objectName:"messageBody"; readOnly:true; selectByMouse:true; font:win.font; text:entry.body; textFormat:TextEdit.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
                                     Caption { visible:!!entry.file; text:visible ?
                                         Qt.locale().formattedDataSize(entry.bytes)+" · "+entry.media+(entry.fileVerified ? " · 已认证保存" : "") : ""
                                         wrapMode:Text.Wrap; Layout.fillWidth:true }
                                     Image { visible:!!entry.file && !!entry.filePreview; source:visible ? entry.filePreview : ""
                                         cache:false; fillMode:Image.PreserveAspectFit
-                                        Layout.preferredWidth:248; Layout.preferredHeight:visible ? 156 : 0 }
+                                        Layout.preferredWidth:Math.min(248,bubble.width-24); Layout.preferredHeight:visible ? 156 : 0 }
                                     RowLayout {
-                                        visible:(chat.accounts && !!entry.id) || (chat.secure && !!entry.retry)
-                                        Action { visible:chat.accounts && !!entry.id; text:"回复"; implicitHeight:26
-                                            opacity:over.hovered || activeFocus ? 1 : 0.58
-                                            Behavior on opacity { NumberAnimation { duration:motion.hover } }
-                                            background:Rectangle { radius:6; color:parent.hovered ? t.line : "transparent" }
-                                            onClicked:{ chat.quoteMessage(entry.id,entry.body); body.forceActiveFocus() } }
-                                        Action { visible:chat.secure && !!entry.retry; text:"重试密文"; onClicked:chat.retry(entry.id) }
-                                        Action { visible:chat.accounts && !!entry.resend; text:win.inGroup ? "作为新消息发出" : "重新发送"
-                                            onClicked:{ if (win.inGroup) { resendGroup.message=entry.id; resendGroup.open() } else chat.resend(entry.id) } }
-                                        Item { Layout.fillWidth:true }
-                                        MessageStatus {
+                                        Layout.alignment:Qt.AlignRight; spacing:2
+                                        Caption { text:entry.time ? entry.time.split(" ").pop().slice(0,5):""; font.pixelSize:11 }
+                                        MessageStatus { t:win.colors;
                                             visible:entry.mine && chat.accounts
                                             mark:entry.mark || "sending"
                                             explanation:entry.status || "正在发送"
                                             onClicked:if (win.inGroup) win.showDelivery(entry.id); else ToolTip.show(explanation,2500)
                                         }
-                                        Action { visible:chat.accounts && !!entry.file; enabled:visible && chat.attachments && !chat.fileBusy && !chat.fileRetry
-                                            text:"另存为"; onClicked:{ attachmentExport.suggest(entry) } }
                                     }
                                     Caption { visible:entry.mine && (!chat.accounts || ["invalid","failed","unknown","expired"].includes(entry.mark)); text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
                                 }
                             }
                         }
                     }
+                    Icon { anchors.bottom:parent.bottom; anchors.right:parent.right; anchors.margins:12
+                        visible:!stream.atYEnd && stream.count>0; symbol:"chevron-right"; rotation:90; primary:true; text:"回到最新"
+                        onClicked:{stream.follow=true;stream.positionViewAtEnd()} }
                 }
                 RowLayout {
-                    visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); Layout.leftMargin:16
-                    Action { text:"加载更早记录"; enabled:chat.accounts && chat.older; onClicked:chat.olderHistory() }
-                    Action { text:"搜索记录"; onClicked:historyDialog.open() }
+                    visible:chat.accounts && !!chat.peer && !!chat.quote; Layout.leftMargin:16; Layout.fillWidth:true
                     Caption { visible:!!chat.quote; text:visible ? "回复："+chat.quote : ""; Layout.fillWidth:true; elide:Text.ElideRight }
                     Action { visible:!!chat.quote; text:"取消"; onClicked:chat.quoteMessage("","") }
                 }
@@ -851,14 +917,25 @@ ApplicationWindow {
                     Action { visible:chat.accounts && chat.fileRetry; enabled:chat.attachments; text:"重试传输"; onClicked:chat.retryFile() }
                     Action { visible:chat.accounts && (chat.fileBusy || chat.fileRetry); text:"取消传输"; onClicked:chat.cancelFile() }
                 }
-                RowLayout {
-                    visible:!!chat.peer && (!win.inGroup || !!chat.group.joined); Layout.fillWidth:true; Layout.margins:16
-                    Action { visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
+                Rectangle {
+                    visible:!!chat.peer && (!win.inGroup || !!chat.group.joined)
+                    Layout.fillWidth:true; Layout.margins:14; Layout.topMargin:4
+                    implicitHeight:compose.implicitHeight+16
+                    color:t.panel; radius:14; border.color:body.activeFocus?t.accent:t.line
+                    RowLayout { id:compose; anchors.fill:parent; anchors.margins:8
+                    Icon { symbol:"paperclip"; visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
                         enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:{ attachmentPicker.target=chat.destination(); attachmentPicker.open() } }
                     ScrollView {
                         Layout.fillWidth:true; Layout.preferredHeight:Math.min(104,Math.max(44,body.contentHeight+20)); clip:true
                         TextArea {
-                            id:body; padding:11; background: Rectangle { color:t.panel; radius:10; border.color:body.activeFocus ? t.accent : t.line } objectName:"composer"; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
+                            ContextMenu.menu: PopupList {
+                                objectName:"editorMenu"
+                                Choice { symbol:"copy"; text:"复制"; visible:!!body.selectedText; onTriggered:body.copy() }
+                                Choice { symbol:"x"; text:"剪切"; visible:!!body.selectedText; onTriggered:body.cut() }
+                                Choice { symbol:"folder"; text:"粘贴"; visible:body.canPaste; onTriggered:body.paste() }
+                                Choice { symbol:"menu"; text:"全选"; visible:body.length>0; onTriggered:body.selectAll() }
+                            }
+                            id:body; padding:11; background: Rectangle { color:"transparent" } objectName:"composer"; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
                             Keys.onPressed: event => {
                                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                     event.accepted=true; if (send.enabled) send.clicked()
@@ -866,9 +943,10 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Action { id:send; objectName:"sendMessage"; text:"发送"; opacity:enabled ? 1 : 0.55
+                    Icon { symbol:"send"; primary:true; id:send; objectName:"sendMessage"; text:"发送"; opacity:enabled ? 1 : 0.55
                         enabled:!!body.text.trim() && chat.state==="online" && (win.inGroup ? !!chat.group.canSend : !chat.secure || chat.trust==="verified" || chat.trust==="unverified")
                         onClicked:{ if (chat.send(body.text) !== false) body.clear(); body.forceActiveFocus() } }
+                    }
                 }
             }
             ScrollView {
@@ -940,7 +1018,7 @@ ApplicationWindow {
                     }
                     RowLayout {
                         visible:chat.accounts && !!chat.match.account; Layout.fillWidth:true
-                        Avatar { name:chat.accounts ? chat.match.name || "" : ""; glyph:chat.accounts ? chat.match.avatar || "" : "" }
+                        Avatar { t:win.colors; name:chat.accounts ? chat.match.name || "" : ""; glyph:chat.accounts ? chat.match.avatar || "" : "" }
                         Caption { Layout.fillWidth:true; text:chat.accounts && chat.match.account ? chat.match.name+"  @"+chat.match.username : "" }
                         Action { text:"发送申请"; onClicked:chat.relate(chat.match.account,"request") }
                     }
@@ -955,7 +1033,13 @@ ApplicationWindow {
                         delegate:RowLayout {
                             required property var modelData
                             Layout.fillWidth:true
-                            Caption { Layout.fillWidth:true; text:modelData.name+"  @"+modelData.username+(modelData.incoming ? "" : " · 等待同意") }
+                            Caption { id:request; ContextMenu.menu:PopupList {
+                                Choice { symbol:"copy"; text:"复制用户名"; onTriggered:{handle.text=modelData.username;handle.selectAll();handle.copy();handle.clear()} }
+                                Choice { symbol:"users"; text:"接受"; visible:!!modelData.incoming; onTriggered:chat.relate(modelData.account,"accept") }
+                                Choice { symbol:"x"; danger:true; text:"拒绝"; visible:!!modelData.incoming; onTriggered:chat.relate(modelData.account,"reject") }
+                            }
+                            TextEdit { id:handle; visible:false; textFormat:TextEdit.PlainText }
+ Layout.fillWidth:true; text:modelData.name+"  @"+modelData.username+(modelData.incoming ? "" : " · 等待同意") }
                             Action { visible:modelData.incoming; text:"接受"; onClicked:chat.relate(modelData.account,"accept") }
                             Action { visible:modelData.incoming; text:"拒绝"; onClicked:chat.relate(modelData.account,"reject") }
                         }

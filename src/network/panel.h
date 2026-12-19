@@ -73,6 +73,7 @@ public:
     Q_INVOKABLE void olderHistory();
     Q_INVOKABLE void searchHistory(QString search,bool more=false);
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void configure(QString key,bool pinned,bool muted);
     Q_INVOKABLE void settings(bool pinned,bool muted);
     Q_INVOKABLE void quoteMessage(QString id,QString text);
     Q_INVOKABLE QString reference(QString id) const;
@@ -119,6 +120,8 @@ private:
     QObject *worker;
     Messenger *wire = nullptr;
     Rows roster,feed,inbox;
+    QString boundary;
+    int incoming=0;
     QString needle;
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
     double fraction=-1;
