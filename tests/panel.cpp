@@ -229,6 +229,35 @@ private slots:
         QTRY_VERIFY(inbox->data(inbox->index(0),Qt::UserRole).toMap()["preview"].toString().contains("今晚"));
         alice.filter({});
         shot(a,"group-chat","V060_EVIDENCE");
+        auto *timeline=a->findChild<QQuickItem*>("conversationMessages");
+        QVERIFY(timeline);
+        auto rowItem=[timeline]() -> QQuickItem* {
+            for (auto *item:timeline->property("contentItem").value<QQuickItem*>()->childItems())
+                if (item->objectName()=="messageRow") return item;
+            return nullptr;
+        };
+        QTRY_VERIFY(rowItem());
+        auto *bubble=rowItem()->findChild<QQuickItem*>("messageBubble");
+        QVERIFY(bubble);
+        QTRY_VERIFY(bubble->mapToItem(timeline,QPointF()).y()>=0);
+        QTRY_VERIFY(bubble->mapToItem(timeline,QPointF(0,bubble->height())).y()<=timeline->height()+1);
+        const auto point=bubble->mapToScene(QPointF(8,8)).toPoint();
+        QContextMenuEvent request(QContextMenuEvent::Mouse,point,a->mapToGlobal(point));
+        QCoreApplication::sendEvent(a,&request);
+        auto *menu=bubble->findChild<QObject*>("messageMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        shot(a,"message-menu","V060_EVIDENCE");
+        QTest::keyClick(a,Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        rowItem()->forceActiveFocus();
+        QTest::keyClick(a,Qt::Key_F10,Qt::ShiftModifier);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTest::keyClick(a,Qt::Key_Down);
+        QTest::keyClick(a,Qt::Key_Return);
+        QTRY_VERIFY(!alice.property("quote").toString().isEmpty());
+        alice.quoteMessage({},{});
+
         QVERIFY(QMetaObject::invokeMethod(a,"showDelivery",Q_ARG(QVariant,entry(alice).value("id"))));
         QTRY_COMPARE(alice.property("targetDetails").toList().size(),2);
         shot(a,"group-deliveries","V060_EVIDENCE");
@@ -440,6 +469,16 @@ private slots:
         };
         QCOMPARE(mark(),"saved");
         shot(view,"offline","V05_EVIDENCE");
+        alice.configure("p/"+b,true,true);
+        QTRY_VERIFY(alice.contact().value("pinned").toBool() && alice.contact().value("muted").toBool());
+        alice.configure("p/"+b,false,false);
+        QTRY_VERIFY(!alice.contact().value("pinned").toBool() && !alice.contact().value("muted").toBool());
+        QVERIFY(QMetaObject::invokeMethod(view,"showInfo"));
+        auto *details=view->findChild<QObject*>("contactDetails");
+        QVERIFY(details);
+        QTRY_VERIFY(details->property("visible").toBool());
+        shot(view,"private-details","V05_EVIDENCE");
+        QVERIFY(QMetaObject::invokeMethod(details,"close"));
         QVERIFY(router.sweep(QDateTime::currentSecsSinceEpoch()+Spool::lifetime+1));
         QTRY_COMPARE(status(),"服务器密文已过期");
         const auto expired=[&] {
