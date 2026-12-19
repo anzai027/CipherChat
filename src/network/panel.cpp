@@ -33,7 +33,12 @@ void fileRow(QVariantMap &row) {
 }
 }
 
+bool Panel::bundled() const {
+    return QFile::exists(":/trust/ca.pem");
+}
+
 Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountMode(accounts) {
+    preferences=QUrl::fromLocalFile(QFileInfo(path+".connection.ini").absoluteFilePath());
     worker->moveToThread(&thread);
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
     thread.start();

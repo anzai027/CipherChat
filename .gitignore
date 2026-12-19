@@ -31,3 +31,8 @@ Thumbs.db
 __pycache__/
 *.vault
 *.vault.lock
+
+# Local deployment settings
+*.connection.ini
+/deploy-local/
+CMakeUserPresets.json

@@ -82,7 +82,13 @@ void Messenger::login(QString host, quint16 port, QString ca, QString name) {
     if (phase) return;
     if (!device.ready()) { emit stopped("device_storage_unavailable"); return; }
     if (!flushHistory()) { emit stopped("history_storage_unavailable"); return; }
-    const auto roots = QSslCertificate::fromPath(ca);
+    QFile source(ca);
+    if (!source.open(QIODevice::ReadOnly) || source.size()<=0 || source.size()>1024*1024) {
+        emit stopped("invalid_ca"); return;
+    }
+    const auto pem=source.read(1024*1024+1);
+    if (pem.size()!=source.size() || pem.contains("PRIVATE KEY")) { emit stopped("invalid_ca"); return; }
+    const auto roots = QSslCertificate::fromData(pem,QSsl::Pem);
     if (roots.isEmpty()) { emit stopped("invalid_ca"); return; }
     const auto key = device.identity();
     if (!key.ok()) { emit stopped("identity_unavailable"); return; }

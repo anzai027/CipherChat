@@ -13,12 +13,79 @@ ApplicationWindow {
     readonly property bool openSession:!gate || !gate.locked
     Connections {
         target:win.gate
-        function onSwitched() { attachmentPicker.close(); attachmentExport.close(); scanFile.close() }
+        function onSwitched() { picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: "Microsoft YaHei UI"
     font.pixelSize: 14
-    Settings { id: prefs; property int alerts:2; property bool reduced:false; property bool night: false; property string host: "localhost"; property int port: 8443; property string ca: "" }
+    Settings { id: prefs; property int alerts:2; property bool reduced:false; property bool night: false }
+    Settings {
+        id: prefsNet
+        location:chat.accounts ? chat.preferences : ""
+        category:"connection"
+        property string address:"127.0.0.1"
+        property int number:8443
+        property string mode:"builtin"
+        property string path:""
+        property string username:""
+    }
+    readonly property bool bundled:chat.accounts && chat.bundled
+    readonly property string certificate:prefsNet.mode==="custom" ? prefsNet.path :
+                                         prefsNet.mode==="builtin" && bundled ? ":/trust/ca.pem" : ""
+    function advanced() {
+        host.text=prefsNet.address
+        port.text=String(prefsNet.number)
+        if (prefsNet.mode==="custom") custom.checked=true
+        else built.checked=true
+        ca.text=prefsNet.path
+        connection.open()
+    }
+    Native.FileDialog {
+        id:picker
+        title:"选择可信 CA 的公开证书"
+        nameFilters:["PEM 证书 (*.pem *.crt *.cer)","所有文件 (*)"]
+        onAccepted:ca.text=chat.accounts ? chat.local(selectedFile) : decodeURIComponent(selectedFile.toString().replace("file:///",""))
+    }
+    Sheet {
+        id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:416; padding:22
+        background:Rectangle { radius:16; color:t.panel; border.color:t.line }
+        contentItem:ColumnLayout {
+            spacing:10
+            Heading { text:"高级连接设置" }
+            Caption { text:"服务器地址与端口" }
+            RowLayout {
+                Field { id:host; objectName:"address"; Layout.fillWidth:true; enabled:chat.state==="offline"; maximumLength:253 }
+                Field { id:port; objectName:"port"; Layout.preferredWidth:84; validator:IntValidator { bottom:1; top:65535 } }
+            }
+            Caption { text:"信任来源" }
+            RadioButton { id:built; text:"内置 CA 证书"; checked:true; palette.windowText:t.ink }
+            RadioButton { id:custom; objectName:"custom"; text:"自定义 CA 证书"; palette.windowText:t.ink }
+            RowLayout {
+                visible:custom.checked
+                Field { id:ca; objectName:"path"; Layout.fillWidth:true; placeholderText:"PEM 公开证书路径" }
+                Action { text:"浏览…"; onClicked:picker.open() }
+            }
+            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:custom.checked ? "只选择管理员提供并已核对的公开证书。切换服务器前请确认地址。" :
+                     win.bundled ? "已随客户端提供。连接时会验证服务器名称和证书。" : "当前版本未内置 CA，请选择自定义证书后再登录。" }
+            RowLayout {
+                Action { objectName:"defaults"; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
+                Item { Layout.fillWidth:true }
+                Action { text:"取消"; onClicked:connection.reject() }
+                Action { objectName:"apply"; text:"保存"; enabled:host.enabled && !!host.text.trim() && port.acceptableInput && (!custom.checked || !!ca.text.trim())
+                    onClicked:{
+                        password.clear(); recovery.clear()
+                        prefsNet.address=host.text.trim(); prefsNet.number=Number(port.text)
+                        prefsNet.mode=custom.checked?"custom":"builtin"; prefsNet.path=ca.text.trim()
+                        prefsNet.sync(); connection.accept()
+                    }
+                }
+            }
+            Action { visible:chat.accounts && !win.signup && !win.recovering; text:"原设备已丢失"; onClicked:{
+                connection.reject(); win.recovering=true; win.page="login"; password.clear(); recovery.clear()
+            } }
+        }
+    }
     readonly property var info:chat.secure ? chat.security || ({}) : ({})
     Binding { target:chat.secure ? chat : null; property:"notification"; value:prefs.alerts }
     Connections {
@@ -215,7 +282,7 @@ ApplicationWindow {
             if (accepted && win.inGroup && chat.peer === room && body.text === text) body.clear()
         }
         function onEndpoint(address, number, certificate, nickname) {
-            host.text = address; port.text = String(number); ca.text = certificate; nick.text = nickname
+            prefsNet.address=address; prefsNet.number=number; prefsNet.mode="custom"; prefsNet.path=certificate; nick.text=nickname
         }
         function onChanged() {
             if (win.previousPeer!==chat.peer) {
@@ -225,6 +292,10 @@ ApplicationWindow {
                 }
                 win.previousPeer=chat.peer
                 switcher.restart()
+            }
+            if (chat.accounts && chat.state==="online" && chat.profile.username && prefsNet.username!==chat.profile.username) {
+                prefsNet.username=chat.profile.username
+                prefsNet.sync()
             }
             if (chat.state === "offline") body.clear()
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
@@ -556,7 +627,7 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent; spacing: 0
         Rectangle {
-            color: "transparent"; Layout.fillHeight: true; Layout.preferredWidth: 62
+            visible:chat.state==="online"; color: "transparent"; Layout.fillHeight: true; Layout.preferredWidth: 62
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 8; spacing: 10
                 Image { Layout.alignment:Qt.AlignHCenter; Layout.topMargin:12; Layout.bottomMargin:20; Layout.preferredWidth:42; Layout.preferredHeight:42; source:"qrc:/brand.png"; mipmap:true }
@@ -656,20 +727,13 @@ ApplicationWindow {
                         width:Math.min(390,parent.width-48); x:(parent.width-width)/2; y:Math.max(14,(pages.height-implicitHeight)/2); spacing:7
                         Image { Layout.preferredWidth:48; Layout.preferredHeight:48; source:"qrc:/brand.png"; mipmap:true }
                         Heading { text:win.page === "servers" ? "服务器管理" : win.recovering ? "更换账号设备" : win.signup ? "注册 CipherChat" : "登录 CipherChat" }
-                        Caption { text:chat.state === "online" ? "已连接 · TLS 1.3" : chat.state === "connecting" ? "正在验证并登录…" : "使用服务器提供的 CA 证书连接"; Layout.bottomMargin:8 }
-                        Label { text:"服务器地址与端口" }
-                        RowLayout {
-                            Field { id:host; Layout.fillWidth:true; text:prefs.host; enabled:chat.state === "offline" }
-                            Field { id:port; Layout.preferredWidth:78; text:String(prefs.port); validator:IntValidator { bottom:1; top:65535 } enabled:host.enabled }
-                        }
-                        Label { text:"CA 证书路径" }
-                        Field { id:ca; Layout.fillWidth:true; text:prefs.ca; placeholderText:"ca.pem 文件的完整路径"; enabled:host.enabled }
+                        Caption { visible:chat.state!=="offline"; text:chat.state==="online" ? "已连接 · TLS 1.3" : "正在验证并登录…" }
                         Label { visible:!chat.accounts || win.signup; text:chat.accounts ? "显示昵称" : "临时昵称" }
-                        Field { id:nick; visible:!chat.accounts || win.signup; Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled; onAccepted:join.clicked() }
+                        Field { id:nick; objectName:"nickname"; visible:!chat.accounts || win.signup; Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled; onAccepted:join.clicked() }
                         Label { visible:chat.accounts; text:"用户名" }
-                        Field { id:user; visible:chat.accounts; Layout.fillWidth:true; placeholderText:"3–24 位英文字母、数字或下划线"; enabled:host.enabled }
+                        Field { id:user; objectName:"username"; text:prefsNet.username; visible:chat.accounts; Layout.fillWidth:true; placeholderText:"3–24 位英文字母、数字或下划线"; enabled:host.enabled }
                         Label { visible:chat.accounts; text:"密码" }
-                        Field { id:password; visible:chat.accounts; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; onAccepted:join.clicked() }
+                        Field { id:password; objectName:"password"; visible:chat.accounts; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; onAccepted:join.clicked() }
                         Caption { visible:win.recovering; Layout.fillWidth:true; wrapMode:Text.Wrap
                             text:"在新的本机资料目录操作。向服务管理员领取一次性恢复码。旧会话、离线队列和信任状态不会转入新设备。" }
                         Field { id:recovery; visible:win.recovering; Layout.fillWidth:true; echoMode:TextInput.Password; enabled:host.enabled; placeholderText:"一次性恢复码" }
@@ -688,25 +752,28 @@ ApplicationWindow {
                             visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824"
                         }
                         Action {
-                            id:join; palette.buttonText: t.panel; background: Rectangle { radius:t.corner; color:t.accent; opacity:join.down ? 0.72 : join.hovered ? 0.88 : 1; Behavior on opacity { NumberAnimation { duration:motion.hover } } } Layout.fillWidth:true; Layout.topMargin:8
-                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "连接并登录"
+                            id:join; objectName:"join"; palette.buttonText: t.panel; background: Rectangle { radius:t.corner; color:t.accent; opacity:join.down ? 0.72 : join.hovered ? 0.88 : 1; Behavior on opacity { NumberAnimation { duration:motion.hover } } } Layout.fillWidth:true; Layout.topMargin:8
+                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
-                                prefs.host=host.text; prefs.port=Number(port.text); prefs.ca=ca.text
+                                if (!win.certificate) { win.advanced(); return }
                                 win.page="login"
                                 if (chat.accounts) {
-                                    if (win.recovering) chat.recoverAccount(host.text,Number(port.text),ca.text,user.text,password.text,recovery.text)
-                                    else chat.loginAccount(host.text,Number(port.text),ca.text,nick.text,user.text,password.text,win.signup)
+                                    if (win.recovering) chat.recoverAccount(prefsNet.address,prefsNet.number,win.certificate,user.text,password.text,recovery.text)
+                                    else chat.loginAccount(prefsNet.address,prefsNet.number,win.certificate,nick.text,user.text,password.text,win.signup)
                                     password.clear(); recovery.clear()
-                                } else chat.login(host.text,Number(port.text),ca.text,nick.text)
+                                } else chat.login(prefsNet.address,prefsNet.number,win.certificate,nick.text)
                             }
                         }
+                        RowLayout { Layout.fillWidth:true
                         Action { visible:chat.accounts && host.enabled && !win.recovering; text:win.signup ? "已有账号，返回登录" : "创建账号"
                             onClicked:{ win.signup=!win.signup; win.page="login"; password.clear() } }
-                        Action { visible:chat.accounts && host.enabled && !win.signup; text:win.recovering ? "返回登录" : "原设备已丢失"
-                            onClicked:{ win.recovering=!win.recovering; win.page="login"; password.clear(); recovery.clear() } }
+                        Action { visible:win.recovering; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear()} }
+                        Item { Layout.fillWidth:true }
+                        Action { visible:host.enabled; text:"高级连接设置"; onClicked:win.advanced() }
+                        }
                         Action { visible:chat.accounts && chat.state==="online"; text:"修改密码"; onClicked:passwordDialog.open() }
-                        Caption { text:chat.secure ? "此设备使用独立身份。首次聊天时请确认联系人的安全号码。" : "TLS 测试连接，服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
+                        Caption { visible:!chat.accounts || win.signup || chat.state==="online"; text:chat.secure ? "此设备使用独立身份。首次聊天时请确认联系人的安全号码。" : "TLS 测试连接，服务器可读取正文。"; wrapMode:Text.Wrap; Layout.fillWidth:true }
                     }
                 }
             }

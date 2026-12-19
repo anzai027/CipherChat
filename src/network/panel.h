@@ -5,6 +5,8 @@
 
 class Panel final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QUrl preferences MEMBER preferences CONSTANT)
+    Q_PROPERTY(bool bundled READ bundled CONSTANT)
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
     Q_PROPERTY(QVariantMap security MEMBER security NOTIFY changed)
     Q_PROPERTY(int notification MEMBER notification)
@@ -45,6 +47,8 @@ public:
     explicit Panel(const QString &path, bool accounts = false);
     ~Panel() override;
     bool secure() const { return true; }
+    bool bundled() const;
+    Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
     bool accounts() const { return accountMode; }
     Rows *conversations() { return &inbox; }
     Q_INVOKABLE void filter(QString text) { needle=text.trimmed(); refresh(); }
@@ -148,6 +152,7 @@ private:
     qint64 cursor=0, searchCursor=0;
     QString nick, peer, notice, number, trust = "new", state = "offline";
     std::atomic_bool suspended{false};
+    QUrl preferences;
     bool reading = false, encrypted = false, accountMode;
     bool roomSelected = false, roomsAvailable = false, groupSubmitting = false;
 };
