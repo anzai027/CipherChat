@@ -7,7 +7,13 @@ ApplicationWindow {
     font.family:"Microsoft YaHei UI"; font.pixelSize:14
     Settings { id:prefs; property bool night:false }
     Theme { id:t; dark:prefs.night }
-    color:t.canvas
+    background:Rectangle {
+        gradient:Gradient {
+            orientation:Gradient.Horizontal
+            GradientStop { position:0; color:t.mist }
+            GradientStop { position:1; color:t.lilac }
+        }
+    }
     Rectangle {
         width:390; height:378; anchors.centerIn:parent; radius:20; color:t.panel; border.color:t.line
         ColumnLayout {
