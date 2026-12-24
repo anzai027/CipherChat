@@ -46,6 +46,9 @@ class PanelTest : public QObject {
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
+    void init() {
+        QTest::failOnWarning(QRegularExpression("Binding loop detected"));
+    }
     void localLock() {
         QCoreApplication::setOrganizationName("CipherChatTests");
         QTemporaryDir temp;

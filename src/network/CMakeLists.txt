@@ -215,7 +215,7 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     qt_add_resources(visual_test scenes PREFIX "/" FILES Lock.qml ${desktop_views})
     target_link_libraries(visual_test PRIVATE cipherchat_panel Qt6::Test)
     add_test(NAME cipherchat.visual COMMAND visual_test art contrast scenes layout navigation menus receipts alerts paging
-        matrix:800x600 cycles catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
+        matrix:800x600 cycles alignment catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
     add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit
         -o "${CMAKE_BINARY_DIR}/ui_exit-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.visual cipherchat.ui_exit PROPERTIES TIMEOUT 90

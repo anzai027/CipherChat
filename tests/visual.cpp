@@ -1430,6 +1430,64 @@ private slots:
         p.refresh();
     }
 
+    void alignment() {
+        seed();
+        auto &p=*panel;
+        size(1024,768);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        conversation(true,true);
+        const auto all=p.groupRows;
+        const auto key=room+"/msg8";
+        const auto preview=p.filePreviews.value(key);
+        auto gap=[&]() {
+            if (p.groupRows.isEmpty()) return -1.0;
+            auto *entry=bubble(p.groupRows.last().value("id").toString());
+            if (!entry) return -2.0;
+            return stream->height()-entry->mapRectToItem(stream,entry->boundingRect()).bottom();
+        };
+        int displaced=0;
+        auto check=[&](const QString &name) {
+            const auto first=view->grabWindow();
+            QVERIFY(!first.isNull());
+            if (!folder.isEmpty() && !name.isEmpty()) QVERIFY(first.save(folder+"/"+name+"-first.png"));
+            if (qAbs(gap())>1.0) {
+                qInfo()<<"bottom gap"<<name<<gap()<<stream->property("topMargin")<<stream->property("contentHeight");
+                ++displaced;
+            }
+            QTRY_VERIFY(qAbs(gap())<=1.0 && stream->property("atYEnd").toBool());
+            QVERIFY(fits());
+            if (!name.isEmpty()) shot(name);
+        };
+        p.groupRows.clear();
+        p.refresh();
+        QVERIFY(!view->grabWindow().isNull());
+        p.groupRows={all[0]};
+        p.refresh();
+        check("single");
+        if (QTest::currentTestFailed()) return;
+        p.authenticatedFiles.remove(key);
+        p.filePreviews.remove(key);
+        p.groupRows.append(all[8]);
+        p.refresh(true);
+        QTRY_VERIFY(bubble("msg8") && stream->property("atYEnd").toBool() && qAbs(gap())<=1.0 &&
+                    bubble("msg8")->parentItem()->opacity()>=1.0);
+        shot("incoming");
+        p.authenticatedFiles.insert(key);
+        p.filePreviews.insert(key,preview);
+        p.refresh();
+        check("expanded");
+        if (QTest::currentTestFailed()) return;
+        for (int i=0;i<8;++i) {
+            p.groupRows=i%2 ? all.mid(0,2) : all;
+            p.refresh();
+            size(i%2 ? 740 : 1024,i%2 ? 744 : 600);
+            check(i==0 ? "grow" : i==1 ? "shrink" : "");
+            if (QTest::currentTestFailed()) return;
+        }
+        QCOMPARE(displaced,0);
+    }
+
     void cycles() {
         seed();
         auto &p=*panel;

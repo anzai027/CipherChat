@@ -2191,7 +2191,7 @@ ApplicationWindow {
                         spacing:0; clip:true
                         ScrollBar.vertical:ScrollBar { width:6; policy:ScrollBar.AsNeeded }
                         model:chat.messages
-                        topMargin:count && contentHeight>0 ? Math.max(0,Math.floor(height-contentHeight)) : 0
+                        property bool aligning:false
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
                         readonly property bool detached:chat.accounts && chat.detached
                         function showsFile(key) {
@@ -2212,13 +2212,23 @@ ApplicationWindow {
                             settle()
                         }
                         function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
-                        onContentHeightChanged:{
-                            if (!follow || moving || !count) return
-                            const last=itemAtIndex(count-1)
-                            if (last && height>0) contentY=last.y+last.height-height
-                            Qt.callLater(settle)
+                        function alignLatest(){
+                            if (aligning) {
+                                Qt.callLater(alignLatest)
+                                return
+                            }
+                            aligning=true
+                            // 消息高度会随可见行改变，不能把它直接绑定到列表边距。
+                            topMargin=count && contentHeight>0 ? Math.max(0,Math.floor(height-contentHeight)) : 0
+                            if (follow && !moving && count) {
+                                const last=itemAtIndex(count-1)
+                                if (last && height>0) contentY=last.y+last.height-height
+                                Qt.callLater(settle)
+                            }
+                            aligning=false
                         }
-                        onHeightChanged:Qt.callLater(settle)
+                        onContentHeightChanged:alignLatest()
+                        onHeightChanged:alignLatest()
                         onWidthChanged:Qt.callLater(settle)
                         property bool follow:true
                         onContentYChanged:if(moving || dragging || flicking) follow=atYEnd
@@ -2226,7 +2236,7 @@ ApplicationWindow {
                         onConversationChanged:{follow=true; Qt.callLater(settle)}
                         onMovementStarted:anchor.cancel()
                         onMovementEnded:follow=atYEnd
-                        onCountChanged:if(follow) Qt.callLater(settle)
+                        onCountChanged:Qt.callLater(alignLatest)
                         header:Item {
                             width:stream.width; height:chat.accounts && chat.older ? 38 : 0; visible:height>0
                             Action { anchors.centerIn:parent; objectName:"loadEarlier"; text:"加载更早记录"; onClicked:{stream.follow=false;chat.olderHistory()} }
