@@ -2072,7 +2072,7 @@ ApplicationWindow {
                         readonly property int reserve:244+(noticeDock.visible ? noticeDock.width+4 : 0)+
                                                        (down.visible ? down.width+4 : 0)
                         readonly property int space:parent.width-reserve
-                        implicitWidth:space<82 ? t.button : Math.min(145,space)
+                        implicitWidth:space<(transfer.elsewhere ? 98 : 82) ? t.button : Math.min(145,space)
                         implicitHeight:t.bar-4
                     }
                     Icon {
@@ -2447,7 +2447,10 @@ ApplicationWindow {
                     readonly property bool problem:!!win.dropError || (chat.accounts && !chat.fileBusy && !!chat.fileStatus)
                     readonly property bool docked:active && !problem && !!chat.peer
                     readonly property bool small:docked && width<134
+                    readonly property bool elsewhere:!win.dropError && chat.accounts && chat.fileElsewhere
                     readonly property string status:win.dropError || (chat.accounts ? chat.fileStatus : "")
+                    readonly property string description:elsewhere ? "其他聊天 · "+status : status
+                    readonly property string cancel:elsewhere ? "取消其他聊天的传输" : "取消传输"
                     // 传输进度不挤动正在阅读或点选的文件。
                     parent:docked ? flight : errors
                     visible:active
@@ -2463,12 +2466,20 @@ ApplicationWindow {
                             tint:transfer.problem ? t.warning : t.accent
                             Layout.preferredWidth:18; Layout.preferredHeight:18 }
                         ColumnLayout {
-                            Layout.fillWidth:true; spacing:5
+                            Layout.fillWidth:true; spacing:transfer.docked ? 1 : 5
                             visible:!transfer.docked || transfer.width>=82
+                            Caption {
+                                objectName:"fileContext"
+                                Layout.fillWidth:true
+                                visible:transfer.docked && transfer.elsewhere && transfer.width>=98
+                                text:"其他聊天"; font.pixelSize:t.small
+                                horizontalAlignment:Text.AlignRight
+                            }
                             Caption {
                                 objectName:"fileCaption"
                                 Layout.fillWidth:true
-                                text:transfer.small ? (transfer.status.match(/\d+%$/) || ["传输中"])[0] : transfer.status
+                                text:!transfer.docked ? transfer.description :
+                                      transfer.small ? (transfer.status.match(/\d+%$/) || ["传输中"])[0] : transfer.status
                                 wrapMode:Text.Wrap; color:transfer.problem ? t.warning : t.accent
                                 horizontalAlignment:transfer.docked ? Text.AlignRight : Text.AlignLeft
                             }
@@ -2476,7 +2487,7 @@ ApplicationWindow {
                             Rectangle {
                                 visible:transfer.active && !transfer.problem
                                 Accessible.role:Accessible.ProgressBar
-                                Accessible.name:transfer.status
+                                Accessible.name:transfer.description
                                 parent:transfer.docked ? strip : track
                                 anchors.fill:parent
                                 color:transfer.docked ? t.wash : t.line; radius:2; clip:true
@@ -2502,8 +2513,8 @@ ApplicationWindow {
                             objectName:"stopTransfer"
                             symbol:transfer.problem ? "x" : "stop"
                             size:transfer.problem ? 17 : 20
-                            text:transfer.small ? "取消传输 · "+transfer.status :
-                                 !win.dropError && chat.accounts && (chat.fileBusy || chat.fileRetry) ? "取消传输" : "关闭提示"
+                            text:transfer.small ? transfer.cancel+" · "+transfer.status :
+                                 !win.dropError && chat.accounts && (chat.fileBusy || chat.fileRetry) ? transfer.cancel : "关闭提示"
                             onClicked:{
                                 if(win.dropError) win.dropError=""
                                 else if(chat.fileBusy || chat.fileRetry) chat.cancelFile()

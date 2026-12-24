@@ -315,6 +315,8 @@ private slots:
         QVERIFY(illustration.save(source));
         QTRY_VERIFY(alice.property("attachments").toBool());
         alice.sendFile(QUrl::fromLocalFile(source));
+        QVERIFY(alice.property("fileBusy").toBool() && !alice.fileElsewhere());
+        QCOMPARE(alice.property("fraction").toDouble(),-1.0);
         QTRY_COMPARE_WITH_TIMEOUT(bob.messages()->rowCount(),2,15000);
         const auto last=[](Panel &panel){
             auto *rows=panel.messages();
@@ -363,6 +365,8 @@ private slots:
         }
 #endif
         bob.saveFile(last(bob).value("id").toString(),QUrl::fromLocalFile(saved));
+        QVERIFY(bob.property("fileBusy").toBool() && !bob.fileElsewhere());
+        QCOMPARE(bob.property("fraction").toDouble(),-1.0);
         QTRY_VERIFY_WITH_TIMEOUT(last(bob).value("fileVerified").toBool(),15000);
         QVERIFY(last(bob).value("filePreview").toString().startsWith("data:image/png;base64,"));
         QVERIFY(last(bob).value("fileSource").toString().startsWith("image://saved/"));
@@ -665,7 +669,8 @@ private slots:
         const auto entry=[&]{auto *rows=alice.contacts(); return rows->data(rows->index(0),Qt::UserRole).toMap();};
         QTRY_VERIFY(!entry().value("online").toBool());
         view->setProperty("page","chat");
-        QVERIFY(alice.send("你好！这条消息已经在服务器安全排队。"));
+        const auto invitation=QStringLiteral("你好！周末一起去看日落吗？我带相机。");
+        QVERIFY(alice.send(invitation));
         const auto status=[&]{auto *rows=alice.messages(); return rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap().value("status").toString();};
         QTRY_COMPARE(status(),"服务器已保存 · 待送达");
         const auto mark=[&] {
@@ -712,6 +717,8 @@ private slots:
         alice.select(b);
         QTRY_COMPARE(alice.messages()->rowCount(),2);
         const auto record=[&](int i) { return alice.messages()->data(alice.messages()->index(i),Qt::UserRole).toMap(); };
+        QCOMPARE(record(0).value("body").toString(),invitation);
+        QCOMPARE(record(1).value("body").toString(),invitation);
         QCOMPARE(record(0).value("id").toString(),expired);
         QCOMPARE(record(0).value("mark").toString(),"expired");
         QCOMPARE(record(1).value("id").toString(),pending);

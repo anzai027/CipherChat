@@ -56,6 +56,7 @@ class Panel final : public QObject {
     Q_PROPERTY(double fraction MEMBER fraction NOTIFY changed)
     Q_PROPERTY(bool fileBusy MEMBER fileBusy NOTIFY changed)
     Q_PROPERTY(bool fileRetry MEMBER fileRetry NOTIFY changed)
+    Q_PROPERTY(bool fileElsewhere READ fileElsewhere NOTIFY changed)
     Q_PROPERTY(QString fileStatus MEMBER fileStatus NOTIFY changed)
 public:
     explicit Panel(const QString &path, bool accounts = false, const QString &folder = {});
@@ -130,11 +131,12 @@ public:
     Q_INVOKABLE QString destination() const;
     Q_INVOKABLE QString checkFiles(const QList<QUrl> &urls) const;
     Q_INVOKABLE void submitFiles(const QList<QUrl> &urls,const QString &target);
+    bool fileElsewhere() const { return !origin.isEmpty() && !peer.isEmpty() && origin!=selection(); }
     Q_INVOKABLE void sendFile(const QUrl &source);
     Q_INVOKABLE void saveFile(QString id,const QUrl &target);
     Q_INVOKABLE void cancelFile();
     Q_INVOKABLE void dismissFile() {
-        if (!fileBusy && !fileRetry) { fileStatus.clear(); emit changed(); }
+        if (!fileBusy && !fileRetry) { origin.clear(); fileStatus.clear(); emit changed(); }
     }
     Q_INVOKABLE void retryFile();
 signals:
@@ -187,7 +189,9 @@ private:
     void list();
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
     double fraction=-1;
-    QString fileStatus,fileMessage,recipient;
+    QString fileStatus,fileMessage,recipient,origin;
+    QString selection() const { return (roomSelected ? "g/" : "p/")+peer; }
+    void startFile(const QString &text);
     QList<QUrl> queue;
     void advance();
     QSet<QString> authenticatedFiles;

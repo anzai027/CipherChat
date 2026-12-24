@@ -147,7 +147,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
                 boundary.clear(); quoted.clear(); quote.clear(); needle.clear();
                 groupRows.clear(); rooms.clear(); groupStats.clear();
                 statistics.clear(); unread.clear();
-                authenticatedFiles.clear(); filePreviews.clear();
+                origin.clear(); authenticatedFiles.clear(); filePreviews.clear();
                 // 保留此资料内仍需确认或重试的发送，其余记录从加密历史取回。
                 history.removeIf([](const auto &row){ return !row.value("pending").toBool(); });
             }
@@ -212,6 +212,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
                 fileStatus+="其余文件已停止发送。";
             }
             fileMessage.clear();
+            if (fileStatus.isEmpty()) origin.clear();
             advance();
             refresh();
         });
@@ -912,7 +913,7 @@ void Panel::clear(const QString &id,bool group) {
     });
 }
 void Panel::logout() {
-    queue.clear(); recipient.clear(); fileMessage.clear(); fileStatus.clear();
+    queue.clear(); recipient.clear(); origin.clear(); fileMessage.clear(); fileStatus.clear();
     QMetaObject::invokeMethod(worker,[this]{
         wire->cancelFile();
         wire->logout();
@@ -1120,6 +1121,7 @@ QString Panel::checkFiles(const QList<QUrl> &urls) const {
 
 void Panel::submitFiles(const QList<QUrl> &urls,const QString &target) {
     if (fileBusy || fileRetry || !queue.isEmpty()) return;
+    origin.clear();
     fileStatus=checkFiles(urls);
     if (target.isEmpty() || target!=destination()) fileStatus="收件人或设备已变化，请重新选择。";
     if (!fileStatus.isEmpty()) { emit changed(); return; }
@@ -1139,11 +1141,18 @@ void Panel::advance() {
     sendFile(queue.takeFirst());
 }
 
+void Panel::startFile(const QString &text) {
+    // 来源只用于显示，收件人仍由原发送流程核对。
+    origin=selection();
+    fraction=-1;
+    fileBusy=true;
+    fileStatus=text;
+    emit changed();
+}
+
 void Panel::sendFile(const QUrl &source) {
     if (!filesAvailable || fileBusy || fileRetry || peer.isEmpty() || !source.isLocalFile()) return;
-    fileBusy=true;
-    fileStatus="正在准备附件";
-    emit changed();
+    startFile(QStringLiteral("正在准备附件"));
     QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected,path=source.toLocalFile(),target=destination()]{
         bool matches=false;
         if (group) {
@@ -1157,10 +1166,8 @@ void Panel::sendFile(const QUrl &source) {
 
 void Panel::saveFile(QString id,const QUrl &target) {
     if (!filesAvailable || fileBusy || fileRetry || peer.isEmpty() || !target.isLocalFile()) return;
-    fileBusy=true;
     fileMessage=peer+"/"+id;
-    fileStatus="正在准备下载";
-    emit changed();
+    startFile(QStringLiteral("正在准备下载"));
     QMetaObject::invokeMethod(worker,[this,id=std::move(id),room=peer,group=roomSelected,path=target.toLocalFile()]{
         if (!wire->saveFile(room,group,id,path)) emit wire->fileComplete({},"blob_export");
     });
@@ -1330,7 +1337,7 @@ void Panel::refresh(bool live) {
 void Panel::present(QList<QVariantMap> rows,bool live) {
     using namespace Qt::Literals::StringLiterals;
     const auto today=QDate::currentDate();
-    const auto target=(roomSelected ? "g/" : "p/")+peer;
+    const auto target=selection();
     const auto owner=profile.value(u"account"_s).toString();
     qsizetype keep=0;
     if (timeline.day==today && timeline.target==target &&
