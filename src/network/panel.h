@@ -5,6 +5,7 @@
 
 class Panel final : public QObject {
     Q_OBJECT
+    friend class VisualTest;
     Q_PROPERTY(QUrl preferences MEMBER preferences CONSTANT)
     Q_PROPERTY(bool bundled READ bundled CONSTANT)
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
