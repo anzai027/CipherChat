@@ -2036,6 +2036,7 @@ ApplicationWindow {
                     color:t.panel
                     Layout.fillWidth:true
                     implicitHeight:t.bar; visible:!!chat.peer; objectName:"chatHeader"
+                    Item { id:strip; z:1; width:parent.width; height:3; anchors.bottom:parent.bottom }
                     Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:1; color:t.line }
                     RowLayout {
                         anchors.fill:parent; anchors.leftMargin:win.inset-8; anchors.rightMargin:win.inset-4; spacing:4
@@ -2065,8 +2066,17 @@ ApplicationWindow {
                         id:noticeDock
                         visible:toast.docked; implicitWidth:toast.width; implicitHeight:t.bar-4
                     }
+                    Item {
+                        id:flight
+                        visible:transfer.docked
+                        readonly property int reserve:244+(noticeDock.visible ? noticeDock.width+4 : 0)+
+                                                       (down.visible ? down.width+4 : 0)
+                        readonly property int space:parent.width-reserve
+                        implicitWidth:space<82 ? t.button : Math.min(145,space)
+                        implicitHeight:t.bar-4
+                    }
                     Icon {
-                        objectName:"downToLatest"
+                        id:down; objectName:"downToLatest"
                         enabled:!stream.detached && !stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
                         visible:opacity>0 && (enabled || !switcher.running); opacity:enabled ? 1 : 0
                         Behavior on opacity { enabled:!switcher.running; NumberAnimation { duration:t.select; easing.type:t.curve } }
@@ -2423,26 +2433,53 @@ ApplicationWindow {
                     visible:toast.chatting && !toast.docked
                     Layout.fillWidth:true; implicitHeight:toast.implicitHeight+8
                 }
-                Rectangle {
-                    id:transfer; objectName:"transfer"
-                    readonly property bool problem:!!win.dropError || (chat.accounts && !chat.fileBusy && !!chat.fileStatus)
-                    visible:!!win.dropError || (chat.accounts && !!chat.fileStatus)
+                Item {
+                    id:errors
+                    visible:transfer.active && !transfer.docked
                     Layout.fillWidth:true
                     Layout.leftMargin:Math.max(win.inset,(pages.width-1040)/2); Layout.rightMargin:Layout.leftMargin
-                    implicitHeight:transferRow.implicitHeight+8
-                    color:Qt.alpha(t.panel,0.92); radius:12
+                    Layout.bottomMargin:inputBar.visible ? 0 : 16
+                    implicitHeight:transfer.height
+                }
+                Rectangle {
+                    id:transfer; objectName:"transfer"
+                    readonly property bool active:!!win.dropError || (chat.accounts && !!chat.fileStatus)
+                    readonly property bool problem:!!win.dropError || (chat.accounts && !chat.fileBusy && !!chat.fileStatus)
+                    readonly property bool docked:active && !problem && !!chat.peer
+                    readonly property bool small:docked && width<134
+                    readonly property string status:win.dropError || (chat.accounts ? chat.fileStatus : "")
+                    // 传输进度不挤动正在阅读或点选的文件。
+                    parent:docked ? flight : errors
+                    visible:active
+                    width:parent ? parent.width : 0; height:transferRow.implicitHeight+8
+                    anchors.verticalCenter:parent.verticalCenter
+                    color:docked ? "transparent" : Qt.alpha(t.panel,0.92)
+                    radius:12
                     RowLayout {
-                        id:transferRow; x:10; width:parent.width-16; y:4; spacing:8
+                        id:transferRow; x:transfer.docked ? 0 : 10; width:parent.width-(transfer.docked ? 0 : 16)
+                        y:4; spacing:transfer.docked ? 4 : 8
                         Glyph { symbol:transfer.problem ? "alert" : "file"
+                            visible:!transfer.docked
                             tint:transfer.problem ? t.warning : t.accent
                             Layout.preferredWidth:18; Layout.preferredHeight:18 }
                         ColumnLayout {
                             Layout.fillWidth:true; spacing:5
-                            Caption { Layout.fillWidth:true; text:win.dropError || (chat.accounts ? chat.fileStatus : "")
-                                wrapMode:Text.Wrap; color:transfer.problem ? t.warning : t.ink }
+                            visible:!transfer.docked || transfer.width>=82
+                            Caption {
+                                objectName:"fileCaption"
+                                Layout.fillWidth:true
+                                text:transfer.small ? (transfer.status.match(/\d+%$/) || ["传输中"])[0] : transfer.status
+                                wrapMode:Text.Wrap; color:transfer.problem ? t.warning : t.accent
+                                horizontalAlignment:transfer.docked ? Text.AlignRight : Text.AlignLeft
+                            }
+                            Item { id:track; visible:!transfer.docked && !transfer.problem; Layout.fillWidth:true; implicitHeight:4 }
                             Rectangle {
-                                visible:chat.accounts && chat.fileBusy && !win.dropError
-                                Layout.fillWidth:true; implicitHeight:4; color:t.line; radius:2; clip:true
+                                visible:transfer.active && !transfer.problem
+                                Accessible.role:Accessible.ProgressBar
+                                Accessible.name:transfer.status
+                                parent:transfer.docked ? strip : track
+                                anchors.fill:parent
+                                color:transfer.docked ? t.wash : t.line; radius:2; clip:true
                                 Rectangle {
                                     id:progress; objectName:"progress"
                                     readonly property bool busy:chat.accounts && chat.fraction<0
@@ -2450,19 +2487,23 @@ ApplicationWindow {
                                     Behavior on amount { NumberAnimation { duration:motion.press; easing.type:t.curve } }
                                     height:parent.height; radius:2; color:t.solid
                                     width:parent.width*(busy ? 0.28 : amount)
-                                    x:0
-                                    NumberAnimation on x {
+                                    property real phase:0
+                                    x:busy ? (t.reduced ? (parent.width-width)/2 : phase*(parent.width+width)-width) : 0
+                                    NumberAnimation on phase {
                                         running:progress.visible && progress.busy && !t.reduced
-                                        from:-progress.width; to:progress.parent.width; duration:960; loops:Animation.Infinite
-                                        onRunningChanged:if(!running) progress.x=0
+                                        from:0; to:1; duration:960; loops:Animation.Infinite
                                     }
                                 }
                             }
                         }
                         Action { visible:!win.dropError && chat.accounts && chat.fileRetry; text:"重试"; quiet:true
                             enabled:chat.accounts && chat.attachments; onClicked:chat.retryFile() }
-                        Icon { symbol:"x"; size:17
-                            text:!win.dropError && chat.accounts && (chat.fileBusy || chat.fileRetry) ? "取消传输" : "关闭提示"
+                        Icon {
+                            objectName:"stopTransfer"
+                            symbol:transfer.problem ? "x" : "stop"
+                            size:transfer.problem ? 17 : 20
+                            text:transfer.small ? "取消传输 · "+transfer.status :
+                                 !win.dropError && chat.accounts && (chat.fileBusy || chat.fileRetry) ? "取消传输" : "关闭提示"
                             onClicked:{
                                 if(win.dropError) win.dropError=""
                                 else if(chat.fileBusy || chat.fileRetry) chat.cancelFile()

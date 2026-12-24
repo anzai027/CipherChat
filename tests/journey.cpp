@@ -250,7 +250,12 @@ class Journey : public QObject {
             QCOMPARE(center.x(),first.x());
             QVERIFY(qAbs(first.y()-center.y())<=9.01);
             QVERIFY(button->contains(button->mapFromScene(point)));
+            QPointer<QQuickItem> list=locate("conversationMessages");
+            const auto height=list ? list->height() : -1;
             QTest::mouseMove(view,point);
+            if (button && !button->contains(button->mapFromScene(point)))
+                qInfo()<<"save moved"<<first<<center<<button->mapToScene(button->boundingRect().center())
+                       <<"list heights"<<height<<(list ? list->height() : -1);
             QTRY_VERIFY(button && button->property("hovered").toBool());
             shot(message.value("media").toString().startsWith("image/") ? "hover-save" : "hover-file");
             QVERIFY(button && button->contains(button->mapFromScene(point)));

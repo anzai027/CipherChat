@@ -1853,6 +1853,156 @@ private slots:
         p.refresh();
     }
 
+    void downloads() {
+        configured();
+        seed();
+        auto &p=*panel;
+        size(1024,680);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        conversation(false);
+        p.history.clear();
+        p.authenticatedFiles.clear();
+        p.history.append(note(me,"两份文件都发给你了。","15:42",0));
+        for (const auto &name:{"集合地点.txt","沿途补给.txt"}) {
+            auto file=note(lin,name,"15:43",int(p.history.size()));
+            file["file"]=file["fileEnvelope"]=true;
+            file["media"]="text/plain";
+            file["bytes"]=16;
+            p.history.append(file);
+        }
+        recap();
+        p.refresh();
+        QTRY_VERIFY(fits() && bubble("msg1") && bubble("msg2"));
+        shot("download-ready");
+        QPointer<QQuickItem> button=locate("saveFileIcon",bubble("msg1"));
+        QVERIFY(button && button->isEnabled());
+        auto center=[&]{
+            return button ? button->mapToScene(button->boundingRect().center()) : QPointF(-1,-1);
+        };
+        const auto before=center();
+        const auto height=stream->height();
+        QSignalSpy shifts(stream,&QQuickItem::heightChanged);
+        int frames=0;
+        qreal movement=0;
+        QObject monitor;
+        const auto trace=connect(view,&QQuickWindow::afterAnimating,&monitor,[&]{
+            ++frames;
+            movement=qMax(movement,QLineF(before,center()).length());
+        });
+        p.fileBusy=true;
+        p.fraction=0.24;
+        p.fileStatus="下载 24%";
+        emit p.changed();
+        QVERIFY(button && !button->isEnabled());
+        QTRY_VERIFY(locate("progress") && locate("progress")->property("amount").toReal()==0.24);
+        shot("download-active");
+        const auto during=center();
+        const auto active=stream->height();
+        p.fraction=0.87;
+        p.fileStatus="下载 87%";
+        emit p.changed();
+        record("01-download",440);
+        QTRY_VERIFY(locate("progress") && locate("progress")->property("amount").toReal()==0.87);
+        shot("download-almost");
+        p.fileBusy=false;
+        p.fileStatus.clear();
+        p.authenticatedFiles.insert(lin+"/msg2");
+        p.refresh();
+        // 立即使用按钮恢复可用时的原坐标。
+        QVERIFY(button && button->isEnabled());
+        const auto ready=center();
+        const auto point=ready.toPoint();
+        QVERIFY(button->contains(button->mapFromScene(point)));
+        QTest::mouseMove(view,point);
+        const auto moved=center();
+        record("02-finish",430);
+        shot("download-next");
+        disconnect(trace);
+        qInfo()<<"save centers"<<before<<during<<ready<<moved<<center()
+               <<"list heights"<<height<<active<<stream->height()<<"resizes"<<shifts.size()
+               <<"frames"<<frames<<"max shift"<<movement;
+        QVERIFY(button && button->contains(button->mapFromScene(point)));
+        QCOMPARE(center(),before);
+        QCOMPARE(during,before);
+        QCOMPARE(ready,before);
+        QCOMPARE(moved,before);
+        QCOMPARE(shifts.size(),0);
+        QVERIFY(frames>0);
+        QCOMPARE(movement,qreal(0));
+        QCOMPARE(active,height);
+        QCOMPARE(stream->height(),height);
+        QVERIFY(!locate("progress") && !locate("transfer"));
+        QVERIFY(!item(1).value("fileVerified").toBool() && item(2).value("fileVerified").toBool());
+        QVERIFY(fits());
+        QTRY_VERIFY(button && button->property("hovered").toBool());
+        QCOMPARE(button->property("symbol").toString(),"download");
+        QTest::mouseMove(view,QPoint(1,1));
+        size(700,520);
+        view->setProperty("night",true);
+        conversation(true,true);
+        QTRY_VERIFY(fits() && stream->property("atYEnd").toBool());
+        shot("download-room");
+        auto rect=[](const QQuickItem *item) {
+            return item ? item->mapRectToScene(item->boundingRect()) : QRectF{};
+        };
+        const auto area=rect(stream);
+        const auto last=rect(bubble("msg9"));
+        QVERIFY(!last.isEmpty());
+        p.fileBusy=true;
+        p.fraction=-1;
+        p.fileStatus="正在检查文件…";
+        emit p.changed();
+        QTRY_VERIFY(locate("progress"));
+        record("03-checking",735);
+        engine.rootContext()->setContextProperty("reducedMotion",true);
+        shot("download-checking");
+        auto *stop=locate("stopTransfer");
+        const auto header=rect(locate("chatHeader"));
+        QVERIFY(stop && stop->isEnabled() && header.contains(rect(stop)));
+        QVERIFY(header.contains(rect(locate("fileCaption"))));
+        QVERIFY(header.contains(rect(locate("progress"))));
+        const auto segment=rect(locate("progress"));
+        QVERIFY(segment.left()>header.left() && segment.right()<header.right());
+        QVERIFY(qAbs(segment.center().x()-header.center().x())<1);
+        QCOMPARE(rect(stream),area);
+        QCOMPARE(rect(bubble("msg9")),last);
+        emit p.banner("林小满 · 另一条会话发来了新消息");
+        QTRY_VERIFY(locate("feedback"));
+        shot("download-banner");
+        const auto tip=rect(locate("feedback"));
+        QVERIFY(!tip.isEmpty() && header.contains(tip));
+        QVERIFY(!tip.intersects(rect(stop)) && !tip.intersects(rect(locate("openDetails"))));
+        QVERIFY(!rect(stop).intersects(rect(locate("moreChat"))));
+        QVERIFY(locate("progress") && header.contains(rect(locate("progress"))));
+        QCOMPARE(rect(stream),area);
+        QCOMPARE(rect(bubble("msg9")),last);
+        QCOMPARE(stop->property("symbol").toString(),QStringLiteral("stop"));
+        QVERIFY(stop->property("text").toString().contains("取消传输"));
+        const auto position=rect(stop);
+        find("feedback")->setProperty("text","");
+        QTRY_VERIFY(locate("fileCaption"));
+        QCOMPARE(rect(stop),position);
+        p.roomSelected=false;
+        p.peer.clear();
+        p.refresh();
+        QTRY_VERIFY(!locate("chatHeader") && locate("progress") && locate("fileCaption"));
+        shot("download-away");
+        auto band=rect(locate("transfer"));
+        QVERIFY(!band.isEmpty() && view->contentItem()->boundingRect().contains(band));
+        QVERIFY(band.bottom()<=view->height()-12);
+        QVERIFY(band.contains(rect(stop)) && band.contains(rect(locate("progress"))));
+        QVERIFY(!rect(stop).intersects(rect(locate("fileCaption"))));
+        p.fileBusy=false;
+        p.fraction=0;
+        p.fileStatus.clear();
+        emit p.changed();
+        QTRY_VERIFY(!locate("stopTransfer"));
+        engine.rootContext()->setContextProperty("reducedMotion",false);
+        view->setProperty("night",false);
+        size(1280,720);
+    }
+
     void attachments() {
         configured();
         seed();
