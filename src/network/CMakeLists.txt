@@ -276,7 +276,8 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     set_tests_properties(cipherchat.groups_state PROPERTIES TIMEOUT 30
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
-    add_test(NAME cipherchat.group_delay COMMAND groups_test messaging)
+    add_test(NAME cipherchat.group_delay COMMAND groups_test messaging
+        -o "${CMAKE_BINARY_DIR}/group-delay-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.group_delay PROPERTIES TIMEOUT 30
         ENVIRONMENT "CIPHERCHAT_DELAY_CLAIM=1;CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE}"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")

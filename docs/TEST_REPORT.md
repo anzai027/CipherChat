@@ -815,3 +815,9 @@ ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_
 - 阶段内出现过输入法回车、测试保存路径、过期重发目标变化、界面残留、异步图片和窗口超时等问题。已修复可复现的问题，未对所有历史超时归因。未放宽时限。保留原记录，不用后一次成功覆盖前一次失败。
 - 预演包 preview-recheck.zip 共 31,552,174 字节。解压后 1,555 个文件，移除开发套件路径，正常与减少动画的启动冒烟均退出 0。该记录用于验证脚本，交付包另行从干净目录生成。
 - 固定场景与真实双端分开看，测试依赖本机临时资料。真实中文输入法、辅助技术、跨显示器和新电脑环境仍需人工复核。未安排额外百人和长期测试。
+
+### 2026-12-25 · 群消息超时的复现与定位
+
+- 第一次干净目录构建为 `dbf5aaa08dc0968fb95534a75093fd38c355bae7`，本地分支 `refactor/desktop-premium-ui`，独立源码 build/q1。Windows x64 的 CMake Release 构建 195/195 完成。执行 `ctest --test-dir build/bp1 -j 1 --output-on-failure --no-tests=error --output-log build/clean-tests.log`，27/30，1967.70 秒，返回 8。群状态、延迟消息和重启恢复分别超时 33.15、30.04、45.11 秒。20 人群与群文件用例通过。保留首次结果。
+- 观察到群聊测试的事件循环存在数秒采样空档。普通计时与精确定时交替对照、失败步骤见[性能与渲染](ui-redesign/performance.md)。按桌面客户端的 500 毫秒周期统计群聊测试事件间隔，补充收发阶段和延迟场景的独立结果文件。没有改变产品、测试判定、收发重试或时限。
+- 执行 `cmake --build build/premium -j 6 --target groups_test` 编译成功。执行 `ctest --test-dir build/premium -j 1 --no-tests=error -R '^cipherchat\.(groups_state|group_delay|groups_crash|attachments_storage|attachments_large)$'`，5/5，88.11 秒。随后在相同条件用 `-R '^cipherchat\.(journey|groups_state|group_delay|groups_crash)$'`，4/4，78.40 秒。日志目录 build/ui/inspect-g7 和 inspect-g8。后续新候选在独立目录从头构建并做完整回归，结果和压缩包校验值随本机交付物记录。

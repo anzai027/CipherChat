@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QFile>
 #include <QElapsedTimer>
+#include <QTimer>
 #include <QProcess>
 #include <QSqlQuery>
 #include <QScopeGuard>
@@ -44,7 +45,36 @@ using Role = GroupState::Role;
 
 class GroupProof : public QObject {
     Q_OBJECT
+    QElapsedTimer elapsed;
+    QTimer pulse;
+    qint64 last=0, peak=0;
+    int samples=0;
+
+    void mark(const char *stage) const {
+        qInfo()<<"group-ms"<<stage<<elapsed.elapsed();
+    }
 private slots:
+    void initTestCase() {
+        elapsed.start();
+        // 按桌面窗口的周期记录测试事件循环停顿。
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,12,0) && QT_VERSION < QT_VERSION_CHECK(6,13,0)
+        pulse.setTimerType(Qt::PreciseTimer);
+#endif
+        connect(&pulse,&QTimer::timeout,this,[this]{
+            const auto now=elapsed.elapsed();
+            const auto gap=now-last;
+            if (gap>1500) qInfo()<<"group gap-ms"<<gap<<"at"<<now;
+            peak=qMax(peak,gap);
+            last=now;
+            ++samples;
+        });
+        pulse.start(500);
+        QVERIFY(pulse.isActive());
+    }
+    void cleanupTestCase() {
+        pulse.stop();
+        qInfo()<<"group samples"<<samples<<"max-ms"<<qMax(peak,elapsed.elapsed()-last);
+    }
     void roles();
     void chain();
     void identity();
@@ -1014,6 +1044,7 @@ void GroupProof::managed() {
 }
 
 void GroupProof::messaging() {
+    mark("begin");
     QTemporaryDir folder;
     QVERIFY(folder.isValid());
     const auto cert=folder.filePath("cert"), path=folder.filePath("accounts.sqlite");
@@ -1039,6 +1070,7 @@ void GroupProof::messaging() {
     QTRY_COMPARE(a.size(),1);
     QTRY_COMPARE(b.size(),1);
     QTRY_COMPARE(c.size(),1);
+    mark("online");
     auto pair=[&](Messenger &sender,Messenger &target) {
         sender.accountAction("contact",{{"to",target.address()},{"action","request"}});
         QTRY_COMPARE(accounts.relations(QUuid(target.address())).value("requests").toArray().size(),1);
@@ -1092,6 +1124,7 @@ void GroupProof::messaging() {
         return row.value("targets").toList().value(0).toMap().value("progress").toInt();
     };
     QTRY_COMPARE(prior(),2);
+    mark("delivered");
     const auto confirmed=current(ga).value("epoch").toInteger();
     const auto repeated=alice.resendGroup(room,confirmed,"Carol 加入前的正文",{});
     QVERIFY(!repeated.isEmpty() && repeated!=beforeCarol);
@@ -1139,6 +1172,7 @@ void GroupProof::messaging() {
     bob.groupSeen(room);
     carol.groupSeen(room);
     QTRY_VERIFY(delivered(alice,0,3));
+    mark("read");
 
     const auto carolId=carol.address();
     QSignalSpy closed(&carol,&Messenger::stopped);
@@ -1193,6 +1227,7 @@ void GroupProof::messaging() {
     QTRY_COMPARE(rows(restored).size(),3);
     QCOMPARE(rows(restored).last().toMap().value("id").toString(),third);
     QTRY_VERIFY(delivered(alice,2));
+    mark("reconnected");
     QCOMPARE(restored.groupHistory(room,0,"一个目标").value("rows").toList().size(),1);
 
     QFile file(path);
@@ -1216,6 +1251,7 @@ void GroupProof::messaging() {
     QTRY_COMPARE(target(3,carolId).value("progress").toInt(),-1);
     QTRY_COMPARE(target(3,bob.address()).value("progress").toInt(),2);
     QVERIFY(!alice.retryGroup(expiry));
+    mark("expired");
 
     QVERIFY(!alice.sendGroup(room,"离群后不可再交给旧目标").isEmpty());
     QTRY_COMPARE(target(4,carolId).value("progress").toInt(),1);
@@ -1254,6 +1290,7 @@ void GroupProof::messaging() {
     QVERIFY(!simultaneousA.isEmpty() && !simultaneousB.isEmpty());
     QTRY_COMPARE(rows(alice).size(),8);
     QTRY_COMPARE(rows(bob).size(),9);
+    mark("parallel");
     const auto oldBob=bob.address();
     QSignalSpy oldClosed(&bob,&Messenger::stopped);
     bob.logout();
@@ -1284,6 +1321,7 @@ void GroupProof::messaging() {
     bob.loginAccount("localhost",server.port(),cert+"/ca.pem","Bob","bob",password,false);
     QTRY_COMPARE(oldClosed.size(),2);
     QVERIFY(bob.sendGroup(room,"已被替换的旧设备").isEmpty());
+    mark("replaced");
     const auto profile=accounts.profile(QUuid(alice.address()));
     const GroupMember owner{QUuid(alice.address()),profile.value("device").toInt(),profile.value("generation").toInteger(),
                             QByteArray::fromBase64(profile.value("key").toString().toLatin1())};
@@ -1305,6 +1343,7 @@ void GroupProof::messaging() {
     QTRY_VERIFY(current(ga).value("blocked").toBool());
     QVERIFY(alice.sendGroup(room,"收到回滚信息后不能发出").isEmpty());
     QCOMPARE(rows(alice).size(),9);
+    mark("blocked");
 }
 
 void GroupProof::migration() {
@@ -1411,6 +1450,7 @@ void GroupProof::migration() {
 }
 
 void GroupProof::restartDelivery() {
+    mark("begin");
     QTemporaryDir folder;
     QVERIFY(folder.isValid());
     const auto cert=folder.filePath("cert"), path=folder.filePath("accounts.sqlite");
@@ -1433,6 +1473,7 @@ void GroupProof::restartDelivery() {
     bob->loginAccount("localhost",port,cert+"/ca.pem","Bob","bob",password,true);
     QTRY_COMPARE(a.size(),1);
     QTRY_COMPARE(b.size(),1);
+    mark("online");
     const auto sender=alice->address(), recipient=bob->address();
     alice->accountAction("contact",{{"to",recipient},{"action","request"}});
     QTRY_COMPARE(accounts.relations(QUuid(recipient)).value("requests").toArray().size(),1);
@@ -1474,6 +1515,7 @@ void GroupProof::restartDelivery() {
     child.kill();
     QVERIFY(child.waitForFinished() && child.exitStatus()==QProcess::CrashExit);
     QTRY_VERIFY(router.waiting.first().first.isNull());
+    mark("sender-stop");
     router.waiting.clear();
 
     alice=std::make_unique<Messenger>(alicePath,true);
@@ -1484,6 +1526,7 @@ void GroupProof::restartDelivery() {
     QCOMPARE(router.waiting.first().second.fields,original);
     router.release();
     QTRY_COMPARE(spool.status(QUuid(sender),QUuid(recipient),delivery).value,"queued");
+    mark("queued");
     QSignalSpy closed(alice.get(),&Messenger::stopped);
     alice->logout();
     QTRY_COMPARE(closed.size(),1);
@@ -1509,6 +1552,7 @@ void GroupProof::restartDelivery() {
     process.kill();
     QVERIFY(process.waitForFinished() && process.exitStatus()==QProcess::CrashExit);
     QVERIFY(listening());
+    mark("server-restart");
     bob=std::make_unique<Messenger>(bobPath,true);
     alice=std::make_unique<Messenger>(alicePath,true);
     QSignalSpy live(bob.get(),&Messenger::online);
@@ -1523,6 +1567,7 @@ void GroupProof::restartDelivery() {
         return row.value("targets").toList().value(0).toMap().value("progress").toInt();
     };
     QTRY_COMPARE(progress(),2);
+    mark("recovered");
     QCOMPARE(bob->groupHistory(room).value("rows").toList().size(),1);
     process.kill();
     QVERIFY(process.waitForFinished());
