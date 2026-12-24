@@ -27,7 +27,7 @@ Item {
         visible:preview.status!==Image.Ready
         readonly property color hue: face.t.tones[face.badge.tone]
         gradient: Gradient {
-            GradientStop { position:0; color:Qt.lighter(disc.hue,1.07) }
+            GradientStop { position:0; color:Qt.lighter(disc.hue,face.t.sheen) }
             GradientStop { position:1; color:Qt.darker(disc.hue,1.06) }
         }
         Label {

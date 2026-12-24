@@ -24,7 +24,7 @@ ApplicationWindow {
         anchors.left:art.right; anchors.right:parent.right; height:parent.height
         ColumnLayout {
             anchors.centerIn:parent; width:Math.min(parent.width-64,344); spacing:14
-            Image { source:"qrc:/brand.png"; visible:!art.visible; mipmap:true
+            Brand { t:theme; visible:!art.visible
                 Layout.preferredWidth:52; Layout.preferredHeight:52 }
             Glyph { symbol:"lock-keyhole"; tint:theme.accent; visible:art.visible; Layout.preferredWidth:31; Layout.preferredHeight:31 }
             Label { text:"CipherChat 已锁定"; font.pixelSize:theme.title; font.weight:theme.bold; color:theme.ink }

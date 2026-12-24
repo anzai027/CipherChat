@@ -11,10 +11,10 @@ Rectangle {
         y:Math.round(Math.max(32,(scene.height-height)*0.26))
         anchors.horizontalCenter:parent.horizontalCenter
         spacing:14
-        Image {
+        Brand {
+            t:scene.t
             anchors.horizontalCenter:parent.horizontalCenter
             width:Math.round(Math.max(50,Math.min(84,scene.ratio*74))); height:width
-            source:"qrc:/brand.png"; mipmap:true; smooth:true
         }
         Text {
             text:"CipherChat"

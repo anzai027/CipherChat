@@ -13,6 +13,7 @@ $bin = (Resolve-Path $Build).Path
 $folder = (New-Item -Path "build/ui/$Stage" -ItemType Directory -Force).FullName
 $env:Path = "$PWD\build\sdk\bin;$env:Path"
 $env:CIPHERCHAT_SCENES = $folder
+$env:CIPHERCHAT_SCALE = [string]$Scale
 $env:CIPHERCHAT_PROFILE = Join-Path $folder 'isolated'
 $env:QT_SCALE_FACTOR = ($Scale / $Desktop).ToString('G12', [CultureInfo]::InvariantCulture)
 $env:QT_QUICK_BACKEND = if ($Gpu) { $null } else { 'software' }

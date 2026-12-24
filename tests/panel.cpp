@@ -324,7 +324,7 @@ private slots:
                 clock.start();
                 bool found=false;
                 while (clock.elapsed()<10000) {
-                    auto window=FindWindowW(L"#32770",L"另存为 · 导出文件不受本地加密历史保护");
+                    auto window=FindWindowW(L"#32770",L"另存为 · 保存的文件不受聊天加密保护");
                     DWORD process=0;
                     if (window && GetWindowThreadProcessId(window,&process) && process==GetCurrentProcessId()) {
                         EnumChildWindows(window,[](HWND control,LPARAM result)->BOOL {

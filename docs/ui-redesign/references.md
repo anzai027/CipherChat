@@ -14,3 +14,10 @@
 查阅了 Qt 的 [列表与复用](https://doc.qt.io/qt-6/qml-qtquick-listview.html)、[四角半径](https://doc.qt.io/qt-6/qml-qtquick-rectangle.html)、[菜单](https://doc.qt.io/qt-6/qml-qtquick-controls-menu.html)、[弹层与过渡](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html#popup-transitions)、[连接错误分类](https://doc.qt.io/qt-6/qsslsocket.html#sslHandshakeErrors)、[输入法状态](https://doc.qt.io/qt-6/qml-qtquick-textedit.html)、[图片读取](https://doc.qt.io/qt-6/qimagereader.html)、[完整字符边界](https://doc.qt.io/qt-6/qtextboundaryfinder.html)、[软件渲染判断](https://doc.qt.io/qt-6/qml-qtquick-graphicsinfo.html)、[局部图层](https://doc.qt.io/qt-6/qml-qtquick-item.html#layer.enabled-prop) 和 [窗口抓帧](https://doc.qt.io/qt-6/qquickwindow.html)。直接使用现有 SDK 构建。
 
 保留 [正式品牌 B](../brand/B.svg) 和原有应用标识。固定测试画面中的山湖插图由 tests/visual.cpp 用 Qt 绘制，属于合成数据，仅编进测试程序。
+
+## 缩放与可读性
+
+- 采用 [Qt 6 的高分屏测试方法](https://doc.qt.io/qt-6/highdpi.html#testing)，按系统原比例计算 QT_SCALE_FACTOR。比较实际窗口尺寸、设备像素比和抓帧像素数。大于显示器的测试单独标记。
+- 色彩计算参考万维网联盟的[文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)与[非文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)。对常用文字和底色组合按 4.5 比 1 检查，图标配色也采用该值作为内部目标。只覆盖列出的主题色和合成背景，未对整个桌面环境进行无障碍认证。
+- Brand.qml 按本项目的 B.svg 路径绘制，沿用原色和圆角。窗口资源仍为原来的 brand.ico 与 brand.png。
+- 软件后端按 [Qt 的局部重绘说明](https://doc.qt.io/qt-6/qtquick-visualcanvas-adaptations-software.html)、[图层坐标设置](https://doc.qt.io/qt-6/qml-qtquick-item.html#layer.textureMirroring-prop)和 [QSGSoftwareLayer 代码](https://codebrowser.dev/qt6/qtdeclarative/src/quick/scenegraph/adaptations/software/qsgsoftwarelayer.cpp.html)排查。没有移植 Qt 源码。在本机 6.12.1 上以实际渲染方向为准，同时检查尺寸和方向。

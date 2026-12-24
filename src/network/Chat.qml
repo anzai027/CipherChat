@@ -234,7 +234,7 @@ ApplicationWindow {
     property alias night: prefs.night
     readonly property var colors:t
     readonly property bool simplified:t.reduced
-    Theme { id:t; dark:prefs.night; art:chat.accounts ? chat.art : null; reduced:prefs.reduced || win.systemReduced || Qt.application.arguments.includes("--reduce-motion") }
+    Theme { id:t; objectName:"chatColors"; dark:prefs.night; art:chat.accounts ? chat.art : null; reduced:prefs.reduced || win.systemReduced || Qt.application.arguments.includes("--reduce-motion") }
     background: Rectangle { color:t.canvas }
     palette.window:t.panel
     palette.highlightedText:t.solidText
@@ -347,12 +347,12 @@ ApplicationWindow {
             target=chat.destination()
             label=chat.title
             files=event.urls
-            issue=!target ? "请先选择可发送的会话并核验身份" :
+            issue=!target ? "请先选择聊天对象并核验身份" :
                   chat.fileBusy || chat.fileRetry ? "请先完成当前传输" : chat.checkFiles(files)
         }
         onDropped: event => {
             if (issue || !target || target!==chat.destination() || chat.fileBusy || chat.fileRetry) {
-                win.dropError=issue || "会话或身份发生变化，请重新拖入"
+                win.dropError=issue || "聊天对象或身份已变，请重新拖入"
                 return
             }
             files=event.urls
@@ -425,7 +425,7 @@ ApplicationWindow {
             selectedFile=info.url
             open()
         }
-        title: "另存为 · 导出文件不受本地加密历史保护"
+        title: "另存为 · 保存的文件不受聊天加密保护"
         fileMode: Native.FileDialog.SaveFile
         onAccepted: if (win.openSession && destination===chat.peer) chat.saveFile(message,selectedFile)
     }
@@ -1042,7 +1042,7 @@ ApplicationWindow {
                 Caption {
                     visible:hits.count===0
                     anchors.centerIn:parent; font.pixelSize:t.body
-                    text:!chat.accounts || !chat.keyword ? "输入关键词，查找这个会话的本机记录" :
+                    text:!chat.accounts || !chat.keyword ? "输入关键词，查找本机聊天记录" :
                         chat.moreMatches ? "这批记录中没有匹配的消息" : "没有匹配的消息"
                 }
             }
@@ -1114,7 +1114,7 @@ ApplicationWindow {
                 Command { visible:chat.accounts && !!chat.number; text:"安全号码与二维码"; objectName:"viewNumber"; symbol:"lock-keyhole"; onClicked:{details.close();safety.open()} }
                 Command { visible:win.page==="contacts"; text:"发消息"; symbol:"message-circle"; onClicked:{details.close();win.talk(chat.peer)} }
                 Command { text:"搜索聊天记录"; symbol:"search"; onClicked:{details.close();historyDialog.open()} }
-                Command { text:chat.accounts && chat.contact.pinned ? "取消置顶" : "置顶会话"
+                Command { text:chat.accounts && chat.contact.pinned ? "取消置顶" : "置顶聊天"
                     symbol:chat.accounts && chat.contact.pinned ? "unpin" : "pin"; onClicked:chat.settings(!chat.contact.pinned,chat.contact.muted) }
                 Command { text:chat.accounts && chat.contact.muted ? "取消静音" : "消息静音"
                     symbol:chat.accounts && chat.contact.muted ? "bell" : "bell-off"; onClicked:chat.settings(chat.contact.pinned,!chat.contact.muted) }
@@ -1373,16 +1373,15 @@ ApplicationWindow {
             ColumnLayout {
                 anchors.fill:parent
                 spacing:8
-                Image {
+                Brand {
+                    t:win.colors
                     Layout.alignment:Qt.AlignHCenter
                     Layout.topMargin:16
                     Layout.bottomMargin:18
                     Layout.preferredWidth:36
                     Layout.preferredHeight:36
-                    source:"qrc:/brand.png"
-                    mipmap:true
                 }
-                Destination { page:"chat"; symbol:"message-circle"; text:"会话" }
+                Destination { page:"chat"; symbol:"message-circle"; text:"聊天" }
                 Destination {
                     page:"contacts"; symbol:"users"; text:win.pending ? "好友 · "+win.pending+" 条新申请" : "好友"
                     visible:chat.accounts
@@ -1427,7 +1426,7 @@ ApplicationWindow {
                 spacing:0
                 RowLayout {
                     Layout.leftMargin:18; Layout.rightMargin:12; Layout.preferredHeight:t.bar; Layout.fillWidth:true
-                    Heading { text:"会话"; Layout.fillWidth:true; font.pixelSize:22 }
+                    Heading { text:"聊天"; Layout.fillWidth:true; font.pixelSize:22 }
                     Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"新建群聊"; objectName:"newGroup"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
                 Field {
@@ -1454,7 +1453,7 @@ ApplicationWindow {
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:0
                     boundsBehavior:Flickable.StopAtBounds
                     Caption { visible:inbox.count===0; anchors.horizontalCenter:parent.horizontalCenter; y:42
-                        text:searchBox.text ? "没有匹配的会话" : "暂无会话" }
+                        text:searchBox.text ? "没有匹配的聊天" : "暂无聊天" }
                     model:chat.accounts ? chat.conversations : chat.people
                     delegate: ItemDelegate {
                         id:tile; objectName:"conversationRow"
@@ -1467,9 +1466,9 @@ ApplicationWindow {
                         ContextMenu.menu:PopupList {
                             id:options
                             objectName:"conversationMenu"
-                            Choice { symbol:"message-circle"; text:"打开会话"; onTriggered:tile.clicked() }
+                            Choice { symbol:"message-circle"; text:"打开聊天"; onTriggered:tile.clicked() }
                             Choice { symbol:"user-round"; visible:chat.accounts; text:entry.group?"群资料":"联系人资料"; onTriggered:{ tile.clicked(); Qt.callLater(win.showInfo) } }
-                                Choice { symbol:entry.pinned ? "unpin" : "pin"; visible:tile.manageable; text:entry.pinned?"取消置顶":"置顶会话"; onTriggered:chat.configure(entry.key,!entry.pinned,!!entry.muted) }
+                                Choice { symbol:entry.pinned ? "unpin" : "pin"; visible:tile.manageable; text:entry.pinned?"取消置顶":"置顶聊天"; onTriggered:chat.configure(entry.key,!entry.pinned,!!entry.muted) }
                                 Choice { symbol:entry.muted ? "bell" : "bell-off"; visible:tile.manageable; text:entry.muted?"取消静音":"消息静音"; onTriggered:chat.configure(entry.key,!!entry.pinned,!entry.muted) }
                                 Choice { objectName:"markLocal"; symbol:"ticks"; visible:tile.manageable && entry.unread>0; text:"标记已读"; onTriggered:chat.markRead(entry.key) }
                                 Choice { objectName:"clearLocal"; symbol:"trash"; separate:true; danger:true; visible:tile.manageable; text:"清空本机记录"; onTriggered:clearDialog.ask(entry.key,entry.name) }
@@ -1544,7 +1543,7 @@ ApplicationWindow {
                                         implicitWidth:21; implicitHeight:18
                                         Icon {
                                             id:more; anchors.centerIn:parent; implicitWidth:24
-                                            symbol:"ellipsis"; text:"会话操作"; size:17
+                                            symbol:"ellipsis"; text:"聊天操作"; size:17
                                             onClicked:options.near(more)
                                         }
                                     }
@@ -1706,7 +1705,7 @@ ApplicationWindow {
                     RowLayout {
                         anchors.fill:parent; anchors.leftMargin:win.inset-8; anchors.rightMargin:win.inset-4; spacing:4
                     ItemDelegate {
-                        objectName:"openDetails"; Accessible.name:"会话详情"; Layout.fillWidth:true; enabled:chat.accounts && !!chat.peer
+                        objectName:"openDetails"; Accessible.name:"聊天详情"; Layout.fillWidth:true; enabled:chat.accounts && !!chat.peer
                         background:Rectangle { color:parent.hovered || parent.visualFocus ? t.over : "transparent"; radius:t.corner
                             Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } } }
                         contentItem:RowLayout {
@@ -1747,7 +1746,7 @@ ApplicationWindow {
                                 visible:win.inGroup || !!conversationTools.current.account; onTriggered:win.showInfo() }
                             Choice { symbol:"shield-check"; text:"安全号码与二维码"; visible:chat.accounts && !win.inGroup && !!chat.number; onTriggered:safety.open() }
                             Choice { symbol:conversationTools.current.pinned ? "unpin" : "pin"; visible:conversationTools.manage
-                                text:conversationTools.current.pinned ? "取消置顶" : "置顶会话"
+                                text:conversationTools.current.pinned ? "取消置顶" : "置顶聊天"
                                 onTriggered:chat.settings(!conversationTools.current.pinned,!!conversationTools.current.muted) }
                             Choice { symbol:conversationTools.current.muted ? "bell" : "bell-off"; visible:conversationTools.manage
                                 text:conversationTools.current.muted ? "取消静音" : "消息静音"
@@ -1807,11 +1806,11 @@ ApplicationWindow {
                     Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:70
                     Column {
                         visible:!chat.peer; anchors.centerIn:parent; spacing:14
-                        Image { anchors.horizontalCenter:parent.horizontalCenter; source:"qrc:/brand.png"; width:58; height:58; mipmap:true }
+                        Brand { t:win.colors; anchors.horizontalCenter:parent.horizontalCenter; width:58; height:58 }
                         Heading { anchors.horizontalCenter:parent.horizontalCenter; text:"CipherChat" }
                         Caption {
                             anchors.horizontalCenter:parent.horizontalCenter; font.pixelSize:t.body
-                            text:inbox.count>0 || !!searchBox.text ? "选择左侧会话开始聊天" : "添加好友后就可以开始聊天"
+                            text:inbox.count>0 || !!searchBox.text ? "从左侧选择好友或群聊" : "添加好友后就可以开始聊天"
                         }
                         Action { visible:chat.accounts && inbox.count===0 && !searchBox.text; anchors.horizontalCenter:parent.horizontalCenter
                             text:"添加好友"; primary:true; onClicked:win.page="contacts" }
@@ -1872,9 +1871,11 @@ ApplicationWindow {
                         spacing:0; clip:true
                         ScrollBar.vertical:ScrollBar { width:6; policy:ScrollBar.AsNeeded }
                         model:chat.messages
+                        topMargin:count && contentHeight>0 ? Math.max(0,Math.floor(height-contentHeight)) : 0
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
                         readonly property bool detached:chat.accounts && chat.detached
                         function latest(){
+                            anchor.cancel()
                             follow=true
                             if(chat.accounts)chat.latestHistory()
                             settle()
@@ -1887,6 +1888,7 @@ ApplicationWindow {
                         onContentYChanged:if(moving || dragging || flicking) follow=atYEnd
                         property string conversation:(win.inGroup?"g/":"p/")+chat.peer
                         onConversationChanged:{follow=true; Qt.callLater(settle)}
+                        onMovementStarted:anchor.cancel()
                         onMovementEnded:follow=atYEnd
                         onCountChanged:if(follow) Qt.callLater(settle)
                         header:Item {
@@ -1899,16 +1901,17 @@ ApplicationWindow {
                             property string author:""
                             property real offset
                             property Item pin
+                            function cancel(){pin=null; anchorId=""}
                             function adjust(){
-                                if(pin && !stream.follow && !stream.moving)stream.contentY=pin.y+pin.inset-offset
+                                if(pin && pin.entry && pin.entry.id===anchorId && (pin.entry.author||"")===author &&
+                                    !stream.follow && !stream.moving)stream.contentY=pin.y+pin.inset-offset
                             }
                             function finish(){
                                 adjust()
-                                pin=null
+                                cancel()
                             }
                             function onModelAboutToBeReset(){
-                                pin=null
-                                anchorId=""
+                                cancel()
                                 if(stream.follow)return
                                 const item=stream.itemAt(10,stream.contentY+2) || stream.itemAtIndex(0)
                                 if(item){
@@ -1924,7 +1927,6 @@ ApplicationWindow {
                             function restore(){
                                 if(stream.follow || !anchorId)return
                                 const id=anchorId,sender=author
-                                anchorId=""
                                 stream.forceLayout()
                                 for(let i=0;i<stream.count;i++){
                                     const row=stream.model.data(stream.model.index(i,0),256)
@@ -1934,8 +1936,9 @@ ApplicationWindow {
                                     pin=stream.itemAtIndex(i)
                                     adjust()
                                     Qt.callLater(anchor.finish)
-                                    break
+                                    return
                                 }
+                                cancel()
                             }
                         }
                         Connections {
@@ -1961,6 +1964,7 @@ ApplicationWindow {
                                 win.openSession && win.page==="chat" && !t.reduced) arrival.restart()
                             ListView.onReused:bubble.animate=true
                             ListView.onPooled:{
+                                if(anchor.pin===line)anchor.cancel()
                                 bubble.animate=false
                                 arrival.stop(); opacity=1; lift.y=0
                                 bubble.editor.deselect()

@@ -65,7 +65,7 @@ Rectangle {
             visible:!!bubble.quote
             width:parent.width
             height:snippet.implicitHeight+10
-            color:Qt.alpha(bubble.t.accent,bubble.t.dark ? 0.11 : 0.075)
+            color:Qt.alpha(bubble.t.accent,bubble.t.tint)
             radius:6
             Rectangle { height:parent.height; width:3; radius:1.5; color:bubble.t.accent }
             Label {
@@ -73,7 +73,7 @@ Rectangle {
                 x:9; y:5; width:parent.width-16
                 textFormat:Text.PlainText
                 font.pixelSize:bubble.t.caption
-                color:bubble.t.accent
+                color:bubble.t.quote
                 text:bubble.quote
                 wrapMode:Text.Wrap
                 maximumLineCount:2

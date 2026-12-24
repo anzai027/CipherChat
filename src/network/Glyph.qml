@@ -7,10 +7,12 @@ Item {
     required property color tint
     implicitWidth: 20
     implicitHeight: 20
+    // 软件图层在原点绘制，翻转路径以免高分屏裁切。
+    layer.enabled:GraphicsInfo.api===GraphicsInfo.Software
+    layer.smooth:true
+    layer.textureMirroring:ShaderEffectSource.NoMirroring
     Shape {
-        // 软件渲染时用小图层约束矢量路径的绘制范围。
-        layer.enabled:GraphicsInfo.api===GraphicsInfo.Software
-        layer.smooth:true
+        transform:Scale { origin.y:12; yScale:root.layer.enabled ? -1 : 1 }
         preferredRendererType: Shape.CurveRenderer
         width: 24; height: 24
         anchors.centerIn: parent

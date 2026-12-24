@@ -7,9 +7,12 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QScreen>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <array>
+#include <cmath>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <psapi.h>
@@ -139,6 +142,7 @@ class VisualTest : public QObject {
 
     void conversation(bool group,bool files=false) {
         auto &p=*panel;
+        stream->setProperty("follow",true);
         p.pages={};
         p.cursor=0;
         p.peer=group?room:lin;
@@ -196,8 +200,35 @@ class VisualTest : public QObject {
         QTRY_COMPARE(view->contentItem()->size(),QSizeF(width,height));
     }
 
+    void strokes(const QImage &image) {
+        for (auto name:{"nav-chat","sendMessage"}) {
+            auto *button=locate(name);
+            QVERIFY(button);
+            const auto scale=view->devicePixelRatio();
+            const auto center=button->mapToScene(button->boundingRect().center())*scale;
+            const int radius=qRound((button->property("size").toInt()/2+1)*scale);
+            const auto frame=QRect(center.toPoint()-QPoint(radius,radius),QSize(2*radius,2*radius));
+            QVERIFY(image.rect().contains(frame));
+            const auto base=image.pixelColor(frame.topLeft());
+            QRect bounds;
+            QPoint tip;
+            for (int y=frame.top();y<=frame.bottom();++y) for (int x=frame.left();x<=frame.right();++x) {
+                auto ink=image.pixelColor(x,y);
+                const int gap=qAbs(base.red()-ink.red())+qAbs(base.green()-ink.green())+qAbs(base.blue()-ink.blue());
+                if (gap>60) {
+                    if (x>tip.x()) tip=QPoint(x,y);
+                    bounds|=QRect(x,y,1,1);
+                }
+            }
+            if (bounds.height()<radius*1.3 || bounds.width()<radius*1.3)
+                qInfo()<<"strokes"<<name<<frame<<bounds;
+            QVERIFY2(bounds.height()>=radius*1.3 && bounds.width()>=radius*1.3,name);
+            if (button->objectName()=="sendMessage") QVERIFY(tip.y()<frame.center().y());
+        }
+    }
+
     void shot(QString name) {
-        if (folder.isEmpty()) return;
+        if (QTest::currentTestFailed()) return;
         expose();
         QTRY_COMPARE(view->contentItem()->size(),QSizeF(view->size()));
         QImage image;
@@ -209,8 +240,10 @@ class VisualTest : public QObject {
             return stable>=3;
         },3000);
         QVERIFY2(settled,qPrintable(name));
-        QVERIFY(image.save(folder+"/"+name+".png"));
+        QCOMPARE(image.size(),view->size()*view->devicePixelRatio());
+        if (!folder.isEmpty()) QVERIFY(image.save(folder+"/"+name+".png"));
         qInfo().noquote()<<name<<view->size()<<image.size()<<view->devicePixelRatio();
+        if (name=="group" || name.endsWith("-light-direct") || name.endsWith("-dark-direct")) strokes(image);
     }
 
     QList<QQuickItem *> bubbles() const {
@@ -409,7 +442,14 @@ private slots:
             QCOMPARE(qAlpha(png.pixel(96,96)),255);
             QCOMPARE(a.portrait("g/1"),"");
             QVERIFY(a.wallpaper(0,false).isEmpty());
-            QVERIFY(a.wallpaper(1,false)!=a.wallpaper(1,true));
+            QElapsedTimer timer;
+        timer.start();
+        const auto tile=a.wallpaper(1,false);
+        const auto elapsed=timer.nsecsElapsed();
+        timer.restart();
+        QCOMPARE(tile,a.wallpaper(1,false));
+        qInfo()<<"tile-ms"<<elapsed/1e6<<"cached-ms"<<timer.nsecsElapsed()/1e6<<"characters"<<tile.size();
+        QVERIFY(a.wallpaper(1,false)!=a.wallpaper(1,true));
         }
         Art b(path);
         QCOMPARE(b.portrait("p/1"),url);
@@ -518,7 +558,7 @@ private slots:
         QTRY_VERIFY(stream->property("atYBeginning").toBool());
         shot("unread");
         auto *down=view->findChild<QQuickItem *>("downToLatest");
-        QVERIFY(down && down->isVisible());
+        QTRY_VERIFY(down && down->isVisible() && down->opacity()>0.95);
         QVERIFY(down->mapRectToItem(stream,down->boundingRect()).bottom()<=0);
         QVERIFY(view->contentItem()->contains(down->mapToScene(down->boundingRect().center())));
         QTest::mouseClick(view,Qt::LeftButton,{},down->mapToScene(down->boundingRect().center()).toPoint());
@@ -851,7 +891,7 @@ private slots:
         file["targets"]=list;
         p.refresh();
         view->setProperty("night",true);
-        QTRY_VERIFY(fits() && bubble("msg9"));
+        QTRY_VERIFY(fits() && bubble("msg9") && stream->property("atYEnd").toBool());
         record("04-evening");
         details("msg9","");
         QTRY_VERIFY(contained(dialog));
@@ -1011,11 +1051,18 @@ private slots:
         QCOMPARE(p.reference("msg181"),words.at(181%8));
         QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtBeginning"));
         QTRY_VERIFY(stream->property("atYBeginning").toBool() && bubble("msg180"));
+        shot("second-page");
+        auto earlier=bubble("msg180")->mapToItem(stream,QPointF()).y();
         p.prepend(121,page(120));
         QCOMPARE(p.messages()->rowCount(),180);
         QVERIFY(p.detached());
         QCOMPARE(additions.size(),1);
         QTRY_VERIFY(bubble("msg180"));
+        shot("third-page");
+        QVERIFY(bubble("msg180"));
+        const auto restored=bubble("msg180")->mapToItem(stream,QPointF()).y();
+        qInfo()<<"next offset"<<earlier<<restored;
+        QVERIFY(qAbs(earlier-restored)<=1);
         QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtEnd"));
         QTRY_VERIFY(stream->property("atYEnd").toBool());
         shot("past");
@@ -1049,6 +1096,147 @@ private slots:
         QCOMPARE(p.messages()->rowCount(),60);
         p.cursor=0;
         p.refresh();
+    }
+
+    void contrast() {
+        auto *theme=find("chatColors");
+        QVERIFY(theme);
+        auto luminance=[](QColor color) {
+            auto linear=[](double value) {
+                return value<=0.04045 ? value/12.92 : std::pow((value+0.055)/1.055,2.4);
+            };
+            return linear(color.redF())*0.2126+linear(color.greenF())*0.7152+linear(color.blueF())*0.0722;
+        };
+        auto ratio=[&](QColor foreground,QColor background) {
+            const auto a=luminance(foreground)+0.05,b=luminance(background)+0.05;
+            return qMax(a,b)/qMin(a,b);
+        };
+        auto color=[&](const char *name) { return theme->property(name).value<QColor>(); };
+        const auto initial=view->property("night");
+        const auto reset=qScopeGuard([&]{view->setProperty("night",initial);});
+        for (const bool dark:{false,true}) {
+            view->setProperty("night",dark);
+            QTRY_VERIFY(!theme->property("switching").toBool());
+            QCOMPARE(theme->property("dark").toBool(),dark);
+            double least=21;
+            for (auto background:{"panel","canvas","sunken","paper","sent","received","wash","pressed","over"}) {
+                const auto base=color(background);
+                QVERIFY2(base.isValid(),background);
+                for (auto name:{"ink","muted","accent","danger","warning","read","icon"}) {
+                    const auto foreground=color(name);
+                    QVERIFY2(foreground.isValid(),name);
+                    const auto result=ratio(foreground,base);
+                    least=qMin(least,result);
+                    const auto pair=QString("%1 / %2 = %3").arg(name,background).arg(result);
+                    QVERIFY2(result>=4.5,qPrintable(pair));
+                }
+            }
+            auto palette=[&](const char *name){
+                const auto shades=theme->property(name);
+                if (shades.canConvert<QJSValue>()) return shades.value<QJSValue>().toVariant().toList();
+                return shades.toList();
+            };
+            const auto tones=palette("tones"),names=palette("names");
+            QCOMPARE(tones.size(),10);
+            QCOMPARE(names.size(),tones.size());
+            double badges=21;
+            for (int i=0;i<tones.size();++i) {
+                const auto top=QColor(tones[i].toString()).lighter(qRound(100*theme->property("sheen").toReal()));
+                badges=qMin(badges,ratio(Qt::white,top));
+                QVERIFY(ratio(QColor(names[i].toString()),color("received"))>=4.5);
+            }
+            QVERIFY(badges>=4.5);
+            QVERIFY(ratio(color("solidText"),color("solid"))>=4.5);
+            QVERIFY(ratio(color("railInk"),color("rail"))>=4.5);
+            QImage tint(1,1,QImage::Format_RGB32);
+            tint.fill(color("sent"));
+            auto accent=color("accent");
+            accent.setAlphaF(theme->property("tint").toReal());
+            QPainter painter(&tint);
+            painter.fillRect(tint.rect(),accent);
+            painter.end();
+            const auto quote=ratio(color("quote"),tint.pixelColor(0,0));
+            QVERIFY(quote>=4.5);
+            qInfo()<<"night"<<dark<<"min"<<least<<"time"<<ratio(color("muted"),color("sent"))
+                   <<"quote"<<quote<<"badge"<<badges;
+        }
+    }
+
+    void matrix_data() {
+        QTest::addColumn<QSize>("area");
+        for (const auto &area:{QSize(800,600),QSize(1024,768),QSize(1280,720),QSize(1440,900),QSize(1920,1080)})
+            QTest::addRow("%dx%d",area.width(),area.height())<<area;
+    }
+    void matrix() {
+        QFETCH(QSize,area);
+        seed();
+        const auto minimum=view->minimumSize(),maximum=view->maximumSize();
+        const auto reset=qScopeGuard([&]{view->setMaximumSize(maximum); view->setMinimumSize(minimum);});
+        const auto desktop=view->screen()->availableGeometry().size();
+        if (area.width()>desktop.width() || area.height()>desktop.height()) {
+            // 仅测试窗口允许客户区超出本机桌面。
+            qInfo()<<"oversize"<<area<<"screen"<<view->screen()->size();
+            view->setMinimumSize(area);
+            view->setMaximumSize(area);
+        }
+        size(area.width(),area.height());
+        QCOMPARE(view->size(),area);
+        const auto tag=QString("%1x%2-").arg(area.width()).arg(area.height());
+        const int scale=qRound(100*view->devicePixelRatio());
+        if (qEnvironmentVariableIsSet("CIPHERCHAT_SCALE")) QCOMPARE(scale,qEnvironmentVariableIntValue("CIPHERCHAT_SCALE"));
+        view->setProperty("page","chat");
+        view->setProperty("wallpaper",1);
+        QTest::mouseMove(view,QPoint(1,1));
+        auto rect=[&](const QString &name){
+            auto *item=locate(name);
+            if (!item) return QRectF{};
+            return item->mapRectToScene(item->boundingRect());
+        };
+        auto valid=[&]{
+            if (!fits()) return false;
+            const auto client=view->contentItem()->boundingRect().adjusted(-1,-1,1,1);
+            for (auto name:{"conversationRow","openDetails","moreChat","composer","inputBar","sendMessage"}) {
+                const auto box=rect(name);
+                if (box.isEmpty() || !client.contains(box)) return false;
+            }
+            const auto chat=stream->mapRectToScene(stream->boundingRect());
+            return !chat.intersects(rect("openDetails")) && !chat.intersects(rect("inputBar")) &&
+                   !rect("composer").intersects(rect("sendMessage")) &&
+                   rect("conversationRow").right()<chat.left() &&
+                   !rect("moreChat").intersects(rect("openDetails"));
+        };
+        for (const bool dark:{false,true}) {
+            const auto title=tag+(dark ? "dark" : "light");
+            QTest::mouseMove(view,QPoint(1,1));
+            view->setProperty("night",dark);
+            conversation(true);
+            QTRY_VERIFY(valid() && bubble("msg7"));
+            const auto close=[&](const QString &id){
+                const auto *last=bubble(id);
+                if (!last) return false;
+                const auto box=last->mapRectToItem(stream,last->boundingRect());
+                return qAbs(stream->height()-box.bottom())<=1;
+            };
+            QTRY_VERIFY(close("msg7"));
+            shot(title);
+            conversation(false,true);
+            QTRY_VERIFY(valid() && bubble("msg9"));
+            QTRY_VERIFY(close("msg9"));
+            shot(title+"-direct");
+            if (area.width()==800) {
+                auto *file=bubble("msg9");
+                QVERIFY(file);
+                auto *menu=file->findChild<QObject *>("messageMenu");
+                context(file->mapToScene(QPointF(file->width()-6,file->height()-8)).toPoint());
+                QTRY_VERIFY(contained(menu));
+                shot(title+"-menu");
+                escape(menu);
+                click(locate("openDetails"));
+                QTRY_VERIFY(contained(find("contactDetails")));
+                shot(title+"-info");
+                escape(find("contactDetails"));
+            }
+        }
     }
 
     void profile() {

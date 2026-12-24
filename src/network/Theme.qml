@@ -2,6 +2,9 @@ import QtQuick
 
 QtObject {
     property var art: null
+    readonly property real sheen:1.04
+    readonly property real tint:dark ? 0.11 : 0.075
+    readonly property color quote:dark ? "#9de6cf" : accent
     function sizeLabel(value) {
         const bytes=Number(value)
         if (!Number.isFinite(bytes) || bytes<0) return ""
@@ -59,7 +62,7 @@ QtObject {
     readonly property color received: dark ? "#25383e" : "#ffffff"
     readonly property color sent: dark ? "#15564a" : "#ccf3de"
     readonly property color ink: dark ? "#eef7f5" : "#192f32"
-    readonly property color muted: dark ? "#a6bfbe" : "#586d70"
+    readonly property color muted: dark ? "#adc6c4" : "#53676b"
     readonly property color icon: dark ? "#b2cac9" : "#476460"
     readonly property color accent: dark ? "#79ddba" : "#09664e"
     readonly property color solid: dark ? "#74dcba" : "#0c7056"
