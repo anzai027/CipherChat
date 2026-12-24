@@ -311,6 +311,14 @@ void Panel::search(QString user) {
     accountAction("search",{{"username",user.trimmed()}});
 }
 void Panel::relate(QString account,QString action) { accountAction("contact",{{"to",account},{"action",action}}); }
+QString Panel::profileIssue(QString name,QString avatar,QString bio) const {
+    static const QRegularExpression nick(QStringLiteral("^[\\p{L}\\p{N}_-]{1,24}\\z"));
+    static const QRegularExpression control(QStringLiteral("[\\p{Cc}]"));
+    if (!nick.match(name.trimmed()).hasMatch()) return QStringLiteral("昵称可用中英文、数字、下划线或短横线，最多 24 个字符。");
+    if (avatar.toUtf8().size()>12 || avatar.contains(control)) return QStringLiteral("头像符号太长或含特殊字符，请换一个。");
+    if (bio.toUtf8().size()>192 || bio.contains(control)) return QStringLiteral("简介太长或含特殊字符，请精简后保存。");
+    return {};
+}
 void Panel::edit(QString name,QString avatar,QString bio) { accountAction("profile",{{"name",name.trimmed()},{"avatar",avatar},{"bio",bio}}); }
 QVariantMap Panel::contact() const {
     if (roomSelected) return {};

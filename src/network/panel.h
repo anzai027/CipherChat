@@ -83,6 +83,7 @@ public:
     Q_INVOKABLE void changePassword(QString previous,QString password);
     Q_INVOKABLE void search(QString user);
     Q_INVOKABLE void relate(QString account,QString action);
+    Q_INVOKABLE QString profileIssue(QString name,QString avatar,QString bio) const;
     Q_INVOKABLE void edit(QString name,QString avatar,QString bio);
     Q_INVOKABLE void olderHistory();
     Q_INVOKABLE void searchHistory(QString search,bool more=false);

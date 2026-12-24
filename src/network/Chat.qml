@@ -450,6 +450,12 @@ ApplicationWindow {
     property bool recovering: false
     onPageChanged: {
         toast.text=""
+        if (page==="servers") {
+            configuration.browse("devices")
+            page="settings"
+            return
+        }
+        if (page!=="settings" && configuration) configuration.browse("general")
         if (page==="settings" && chat.secure) chat.audit()
         chat.reading = page === "chat" && win.active
         if (page!=="chat") dropError=""
@@ -933,53 +939,127 @@ ApplicationWindow {
     Sheet {
         id:profileDialog; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
         title:"个人资料"
-        onAboutToShow:{ display.text=chat.profile.name || ""; glyph.text=chat.profile.avatar || ""; bio.text=chat.profile.bio || "" }
+        confirm:true; acceptText:"保存"
+        onAboutToShow:{
+            win.photoError=""
+            display.text=chat.profile.name || ""
+            glyph.text=chat.profile.avatar || ""
+            bio.text=chat.profile.bio || ""
+        }
+        ready:!!display.text.trim() && !profileIssue.text
+        onAccepted:chat.edit(display.text,glyph.text,bio.text)
         objectName:"profileDialog"
         ColumnLayout {
-            width:parent.width
-            Avatar { t:win.colors; Layout.alignment:Qt.AlignHCenter; implicitWidth:64
-                key:chat.accounts && chat.profile.account ? "p/"+chat.profile.account : ""; name:display.text; glyph:glyph.text }
-            PhotoTools { account:chat.accounts && chat.profile.account ? "p/"+chat.profile.account : "" }
+            width:parent.width; spacing:10
+            RowLayout {
+                spacing:16; Layout.fillWidth:true
+                Avatar { t:win.colors; Layout.preferredWidth:62; Layout.preferredHeight:62
+                    key:chat.accounts && chat.profile.account ? "p/"+chat.profile.account : ""; name:display.text; glyph:glyph.text }
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:0
+                    Caption { leftPadding:14; text:chat.accounts && chat.profile.username ? "@"+chat.profile.username : "" }
+                    PhotoTools { Layout.alignment:Qt.AlignLeft; account:chat.accounts && chat.profile.account ? "p/"+chat.profile.account : "" }
+                }
+            }
             PhotoError {}
-            Caption { text:chat.accounts && chat.profile.username ? "@"+chat.profile.username : "" }
-            Field { id:display; Layout.fillWidth:true; placeholderText:"显示昵称"; maximumLength:24 }
-            Field { id:glyph; Layout.fillWidth:true; placeholderText:"头像符号，例如 🌿"; maximumLength:6 }
-            Field { id:bio; Layout.fillWidth:true; placeholderText:"个人简介"; maximumLength:192 }
-            Action { primary:true; text:"保存"; onClicked:{ chat.edit(display.text,glyph.text,bio.text); profileDialog.close() } }
+            GridLayout {
+                Layout.fillWidth:true; columns:2; rowSpacing:10; columnSpacing:14
+                Caption { text:"昵称" }
+                Field { id:display; objectName:"displayName"; Layout.fillWidth:true; placeholderText:"你的昵称"; maximumLength:24
+                    Accessible.name:"昵称"; onAccepted:glyph.forceActiveFocus() }
+                Caption { text:"头像符号" }
+                Field { id:glyph; objectName:"avatarSymbol"; Layout.fillWidth:true; placeholderText:"可选，好友也能看到"; maximumLength:6
+                    Accessible.name:"头像符号"; onAccepted:bio.forceActiveFocus() }
+                Caption { text:"个人简介" }
+                Field { id:bio; objectName:"about"; Layout.fillWidth:true; placeholderText:"简单介绍自己"; maximumLength:192
+                    Accessible.name:"个人简介"; onAccepted:if (profileDialog.ready) profileDialog.accept() }
+            }
+            Caption {
+                id:profileIssue; objectName:"profileIssue"; visible:!!text
+                Layout.fillWidth:true; color:t.danger; wrapMode:Text.Wrap
+                text:profileDialog.visible && chat.accounts ? chat.profileIssue(display.text,glyph.text,bio.text) : ""
+            }
         }
     }
     Sheet {
         id: passwordDialog; modal:true; anchors.centerIn:parent; width:Math.min(420,win.width-48)
-        title:"修改密码"
-        onClosed:{ oldPassword.clear(); newPassword.clear() }
-        objectName:"passwordDialog"
+        title:"修改密码"; objectName:"passwordDialog"
+        confirm:true; acceptText:"保存"
+        ready:!!oldPassword.text && !!newPassword.text && newPassword.text===again.text
+        onOpened:oldPassword.forceActiveFocus()
+        onClosed:{ oldPassword.clear(); newPassword.clear(); again.clear() }
+        onAccepted:chat.changePassword(oldPassword.text,newPassword.text)
         ColumnLayout {
-            width:parent.width
-            Field { id:oldPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"当前密码" }
-            Field { id:newPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新密码" }
-            Action { primary:true; text:"保存"; enabled:!!oldPassword.text && !!newPassword.text
-                onClicked:{ chat.changePassword(oldPassword.text,newPassword.text); passwordDialog.close() } }
+            width:parent.width; spacing:10
+            Field { id:oldPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"当前密码"
+                Accessible.name:"当前密码"; onAccepted:newPassword.forceActiveFocus() }
+            Field { id:newPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新密码，建议至少 12 个字符"
+                Accessible.name:"新密码"; onAccepted:again.forceActiveFocus() }
+            Field { id:again; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"再次输入新密码"
+                Accessible.name:"确认新密码"; onAccepted:if (passwordDialog.ready) passwordDialog.accept() }
+            Caption { visible:!!again.text && again.text!==newPassword.text; color:t.danger; text:"两次输入的新密码不一致" }
         }
     }
     Sheet {
         id:lockForm; anchors.centerIn:parent; modal:true; width:Math.min(440,win.width-48)
         objectName:"lockForm"; title:"本机应用锁"
-        onAboutToShow:duration.currentIndex=[0,1,5,15,30].indexOf(win.gate.minutes)
-        onClosed:{ previous.clear(); secret.clear(); repeat.clear() }
+        readonly property bool active:!!win.gate && win.gate.enabled
+        readonly property bool replacing:!active || replace.checked
+        readonly property bool valid:(!active || !!previous.text) &&
+            (!replacing || (secret.text.length>=8 && secret.text===repeat.text))
+        property bool attempted:false
+        function save() {
+            if (!valid || !win.openSession || !win.gate) return
+            attempted=true
+            if (win.gate.configure(previous.text,replacing ? secret.text : previous.text,
+                                   [0,1,5,15,30][duration.currentIndex],false)) close()
+        }
+        onAboutToShow:{
+            attempted=false
+            replace.checked=false
+            duration.currentIndex=[0,1,5,15,30].indexOf(win.gate.minutes)
+        }
+        onClosed:{ previous.clear(); secret.clear(); repeat.clear(); disableLock.close() }
         ColumnLayout {
-            width:parent.width; spacing:12
-            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"应用锁口令与账号密码分开。锁定会中断传输并退出登录。忘记口令无法在本机找回，请妥善保管账号恢复码。" }
-            Field { id:previous; visible:!!win.gate && win.gate.enabled; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"原应用锁口令" }
-            Field { id:secret; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新应用锁口令，至少 8 个字符" }
-            Field { id:repeat; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"再次输入新口令" }
-            Selector { t:win.colors; objectName:"lockDuration"; Accessible.name:"空闲锁定"; id:duration; Layout.fillWidth:true; model:["关闭空闲锁定","空闲 1 分钟","空闲 5 分钟","空闲 15 分钟","空闲 30 分钟"] }
-            Caption { text:repeat.text!==secret.text ? "两次输入不一致" : win.gate ? win.gate.warning : "" }
+            width:parent.width; spacing:10
+            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:"锁定会中断文件传输并退出登录。应用锁口令独立于登录密码，忘记后无法在本机找回。" }
+            Field { id:previous; objectName:"oldSecret"; visible:lockForm.active; Layout.fillWidth:true
+                echoMode:TextInput.Password; placeholderText:"当前应用锁口令"; Accessible.name:placeholderText }
+            Check { id:replace; objectName:"replaceSecret"; visible:lockForm.active; text:"更换应用锁口令" }
+            Field { id:secret; objectName:"newSecret"; visible:lockForm.replacing; Layout.fillWidth:true
+                echoMode:TextInput.Password; placeholderText:"新应用锁口令，至少 8 个字符"; Accessible.name:placeholderText
+                onAccepted:repeat.forceActiveFocus() }
+            Field { id:repeat; objectName:"repeatSecret"; visible:lockForm.replacing; Layout.fillWidth:true
+                echoMode:TextInput.Password; placeholderText:"再次输入新口令"; Accessible.name:placeholderText; onAccepted:lockForm.save() }
             RowLayout {
-                Action { primary:true; text:"保存"; enabled:secret.text.length>=8 && secret.text===repeat.text
-                    onClicked:if (win.gate.configure(previous.text,secret.text,[0,1,5,15,30][duration.currentIndex],false)) lockForm.close() }
-                Action { text:"关闭应用锁"; visible:previous.visible; onClicked:if (win.gate.configure(previous.text,"",0,true)) lockForm.close() }
-                Action { text:"取消"; onClicked:lockForm.close() }
+                Layout.fillWidth:true
+                Caption { text:"自动锁定"; Layout.fillWidth:true }
+                Selector { t:win.colors; objectName:"lockDuration"; Accessible.name:"自动锁定"; id:duration
+                    model:["仅手动锁定","空闲 1 分钟","空闲 5 分钟","空闲 15 分钟","空闲 30 分钟"] }
             }
+            Caption {
+                objectName:"lockIssue"; color:t.danger; Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!text
+                text:lockForm.replacing && !!repeat.text && repeat.text!==secret.text ? "两次输入不一致" :
+                    lockForm.attempted && win.gate ? win.gate.warning : ""
+            }
+            RowLayout {
+                Layout.fillWidth:true; spacing:8; Layout.topMargin:8
+                Action { text:"关闭应用锁"; danger:true; objectName:"disableLock"; enabled:!!previous.text
+                    visible:lockForm.active; onClicked:disableLock.open() }
+                Item { Layout.fillWidth:true }
+                Action { text:"取消"; quiet:true; onClicked:lockForm.close() }
+                Action { text:"保存"; objectName:"saveLock"; primary:true; enabled:lockForm.valid; onClicked:lockForm.save() }
+            }
+        }
+    }
+    Sheet {
+        id:disableLock; objectName:"confirmUnlock"; modal:true; anchors.centerIn:parent; width:380
+        title:"关闭应用锁？"; confirm:true; destructive:true; acceptText:"确认关闭"
+        contentItem:Caption { wrapMode:Text.Wrap; text:"关闭后，这台电脑上的聊天不再需要应用锁口令才能查看。" }
+        onAccepted:{
+            lockForm.attempted=true
+            if (lockForm.visible && win.gate && win.gate.configure(previous.text,"",0,true)) lockForm.close()
         }
     }
     Native.FileDialog {
@@ -1290,7 +1370,7 @@ ApplicationWindow {
             onCurrentIndexChanged:fade.restart()
             NumberAnimation { id:fade; target:pages; property:"opacity"; from:0.85; to:1; duration:t.appear; easing.type:t.curve }
             Layout.fillHeight:true; Layout.fillWidth:true
-            currentIndex: chat.state!=="online" || win.page==="servers" ? 0 : win.page==="settings" ? 2 : win.page==="contacts" ? 3 : 1
+            currentIndex: chat.state!=="online" ? 0 : win.page==="settings" ? 2 : win.page==="contacts" ? 3 : 1
             Rectangle {
                 color:t.panel
                 readonly property bool connected:chat.state==="online"
@@ -1333,24 +1413,14 @@ ApplicationWindow {
                         x:Math.round((signIn.availableWidth-width)/2)
                         y:Math.max(24,Math.floor((signIn.height-implicitHeight)/2))
                         spacing:9
-                        Glyph { visible:access.connected; symbol:"server"; tint:t.accent; Layout.preferredWidth:36; Layout.preferredHeight:36 }
                         Heading {
-                            text:access.connected ? "服务器连接" : access.welcome ? "欢迎使用 CipherChat" : win.recovering ? "更换账号设备" : win.signup ? "创建账号" : "欢迎回来"
+                            text:access.welcome ? "欢迎使用 CipherChat" : win.recovering ? "更换账号设备" : win.signup ? "创建账号" : "欢迎回来"
                             font.pixelSize:26; Layout.bottomMargin:12
                         }
                         RowLayout {
-                            visible:chat.state!=="offline"
-                            Rectangle { width:9; height:9; radius:5; color:access.connected ? t.online : t.warning }
-                            Label { color:t.ink; text:access.connected ? "已安全连接" :
-                                "正在连接…" }
-                        }
-                        Caption {
-                            visible:access.connected; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            text:chat.accounts ? "当前账号  @"+(chat.profile.username || "") : "临时昵称  "+chat.nick
-                        }
-                        Caption {
-                            visible:access.connected && chat.accounts; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            text:"要更换服务器或证书，请先退出登录。"
+                            visible:chat.state==="connecting"
+                            Rectangle { width:9; height:9; radius:5; color:t.warning }
+                            Label { color:t.ink; text:"正在连接…" }
                         }
                         Label { visible:nick.visible; text:chat.accounts ? "显示昵称" : "临时昵称"; color:t.ink }
                         Field {
@@ -1388,8 +1458,8 @@ ApplicationWindow {
                             text:"第一次使用，需要先设置安全连接。请向管理员获取服务器地址和证书文件，设置好就可以注册或登录了。"
                         }
                         Action {
-                            id:join; objectName:"join"; primary:!access.connected; danger:access.connected; Layout.fillWidth:true; Layout.preferredHeight:42; Layout.topMargin:8
-                            text:access.connected ? "退出登录" : chat.state==="connecting" ? "取消连接" :
+                            id:join; objectName:"join"; primary:true; Layout.fillWidth:true; Layout.preferredHeight:42; Layout.topMargin:8
+                            text:chat.state==="connecting" ? "取消连接" :
                                  access.welcome ? "设置连接" :
                                  win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
                             onClicked: {
@@ -1410,7 +1480,6 @@ ApplicationWindow {
                         Item { Layout.fillWidth:true }
                             Action { quiet:true; horizontalPadding:0; visible:host.enabled && (!chat.accounts || !!win.certificate); text:"连接设置"; objectName:"networkSetup"; onClicked:win.advanced() }
                         }
-                        Action { visible:chat.accounts && access.connected; quiet:true; Layout.fillWidth:true; text:"修改密码"; onClicked:passwordDialog.open() }
                         Caption {
                             visible:!chat.secure
                             text:"测试连接。服务器可读取聊天内容。"
@@ -1790,12 +1859,11 @@ ApplicationWindow {
                 }
             }
             Preferences {
-                id:configuration; t:win.colors; client:chat; prefs:win.preferences; gate:win.gate; info:win.info
+                id:configuration; objectName:"settings"; t:win.colors; client:chat; prefs:win.preferences; gate:win.gate; info:win.info
                 onProfile:profileDialog.open()
                 onPassword:passwordDialog.open()
                 onLock:lockForm.open()
                 onSilence:toast.text=""
-                onServers:win.page="servers"
             }
             RowLayout {
                 id:directory

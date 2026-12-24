@@ -117,7 +117,8 @@ bool Guard::configure(QString previous,QString password,int interval,bool disabl
     if (!disable) {
         auto bytes=password.toUtf8();
         auto wipe=qScopeGuard([&]{sodium_memzero(bytes.data(),bytes.size());});
-        if (password.size()<8 || bytes.size()>256) return error(QStringLiteral("请设置至少 8 个字符，最多 256 字节"));
+        if (password.size()<8) return error(QStringLiteral("请设置至少 8 个字符。"));
+        if (bytes.size()>256) return error(QStringLiteral("口令过长，请缩短后再试。"));
         next.resize(crypto_pwhash_STRBYTES);
         if (crypto_pwhash_str_alg(next.data(),bytes.constData(),bytes.size(),3,64*1024*1024,
                                   crypto_pwhash_ALG_ARGON2ID13)!=0) return error(QStringLiteral("口令保护失败"));
