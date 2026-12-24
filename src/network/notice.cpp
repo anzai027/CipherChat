@@ -3,7 +3,7 @@
 
 namespace {
 const QHash<QString,QString> risks={
-    {"certificate_rejected","服务器证书验证失败，已停止连接。请向管理员核对地址和证书。"},
+    {"certificate_rejected","服务器证书验证失败，已停止连接。\n请向管理员核对地址和证书。"},
     {"secure_connection_failed","无法建立安全连接，已停止登录。请联系管理员。"},
     {"invalid_ca","无法读取信任证书，请在连接设置中重新选择。"},
     {"device_storage_unavailable","无法读取本机身份，已停止登录。请检查本机资料。"},

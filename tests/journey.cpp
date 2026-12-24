@@ -514,10 +514,18 @@ private slots:
         begin(b,"profile");
         click("nav-contacts");
         QTRY_VERIFY(locate("friendRow"));
+        QVERIFY(!view->grabWindow().isNull());
         auto *contact=locate("friendRow");
-        QTest::mouseMove(view,contact->mapToScene(contact->boundingRect().center()).toPoint());
+        QVERIFY(contact);
+        auto place=contact->mapToScene(contact->boundingRect().center()).toPoint();
+        QTest::mouseMove(view,place);
         QTRY_VERIFY(locate("friendDetails"));
         shot("contact-hover");
+        QTest::mouseMove(view,place+QPoint(1,0));
+        QTRY_VERIFY(locate("friendDetails"));
+        auto *action=locate("friendDetails");
+        QTest::mouseMove(view,action->mapToScene(action->boundingRect().center()).toPoint());
+        QTRY_VERIFY(locate("friendDetails") && locate("friendDetails")->property("hovered").toBool());
         click("friendDetails");
         open("contactDetails");
         QCOMPARE(view->property("page").toString(),"contacts");
@@ -540,6 +548,17 @@ private slots:
         click("nav-chat");
         QTRY_VERIFY(locate("composer") && !view->property("inGroup").toBool());
         const auto key=a.panel.group().value("room").toString();
+        auto bounds=[&](QQuickItem *item) {
+            return item ? item->mapRectToScene(item->boundingRect()) : QRectF{};
+        };
+        qInfo()<<"before layout"<<bounds(groupRow(view->contentItem()))<<bounds(locate("filter"));
+        const auto frame=view->grabWindow();
+        QVERIFY(!frame.isNull());
+        if (!folder.isEmpty()) QVERIFY(frame.save(folder+"/switch-ready.png"));
+        const auto initial=bounds(groupRow(view->contentItem()));
+        const auto headerbox=bounds(locate("filter"));
+        qInfo()<<"after layout"<<initial<<headerbox;
+        QVERIFY(!initial.isEmpty() && !headerbox.isEmpty() && initial.top()>=headerbox.bottom());
         int blank=0;
         QElapsedTimer clock;
         clock.start();
@@ -548,7 +567,12 @@ private slots:
             auto *tile=groupRow(view->contentItem(),group);
             QVERIFY(tile);
             const auto center=tile->mapToScene(tile->boundingRect().center()).toPoint();
+            QVERIFY(view->contentItem()->contains(center));
             QTest::mouseClick(view,Qt::LeftButton,{},center);
+            if (view->property("inGroup").toBool()!=group) {
+                qInfo()<<"miss"<<i<<center<<bounds(tile)<<view->isActive();
+                if (!folder.isEmpty()) view->grabWindow().save(folder+"/miss.png");
+            }
             step.clicks<<(group ? "groupRow" : "privateRow");
             QCOMPARE(view->property("inGroup").toBool(),group);
             QCOMPARE(b.panel.property("peer").toString(),group ? key : a.id());

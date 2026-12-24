@@ -151,3 +151,13 @@
 - 三倍放大同样的头像，发现软件后端小圆边缘有阶梯。仅此后端改为纯色，其余沿用微渐变，复查群头像和个人头像。15b 的设置小图看不清，15c 放大后，录屏第一帧出现空框且有纹理缩放警告。15d 的测试变量与 Windows 宏重名，改名后重编。15e/f 生成独立小图，首帧即有图，警告已消除。影片 6.97 秒。两版各 7 项通过，startup、desktop、panel 各 3/3，分别 38.45 和 37.22 秒。
 - 修改 Avatar、Chat、Preferences、art.h、wallpaper.cpp、panel、window.cpp 和 tests 下的 visual、journey、panel。图片提供器在正式和测试窗口走同一注册路径，检查不合法请求、尺寸、深浅色和缓存。 关闭截图的 dry-15f 另测 visual、journey 共 2/2，51.17 秒。
 - 自评 15/15/10/10/9/9/10/5/5/9，合计 97。高分只反映上述视觉维度。完整浏览后还发现，空聊天区重复标题，首次连接时有不可选的证书来源，换机入口也放错了位置。下一轮调整首次使用和账号操作。
+
+## 16 · 第一次连接、登录与换机
+
+[原连接](screenshots/round-16/network-before.webp) · [首次连接](screenshots/round-16/network.webp) · [原登录](screenshots/round-16/login-before.webp) · [新登录](screenshots/round-16/login.webp) · [更换设备](screenshots/round-16/recover.webp) · [确认](screenshots/round-16/confirm.webp) · [提示残留](screenshots/round-16/error-before.webp) · [修正](screenshots/round-16/error.webp) · [空对话原状](screenshots/round-16/empty-before.webp) · [新版](screenshots/round-16/empty.webp)
+
+- 无内置证书时原本要看两项单选和“恢复默认”，而且换机藏在连接设置里。现在首次打开只填地址、端口和管理员提供的证书。保存后聚焦用户名，有记住的用户名时聚焦密码。换机入口从两次点击减为一次。新确认框写明账号和旧设备影响。原检查仍由业务层执行，既不预装演示证书，也不保存密码。空聊天页去掉了重复的白色标题栏。
+- 修改 Chat、notice.cpp、panel、tests/visual.cpp、tests/panel.cpp 和 tests/journey.cpp。16a 通过 5 项与 3/3 冒烟。扩展场景 forms-16pre 实际复现错误密码跟到注册页。16b 切换表单只清除输入错误，证书错误仍显示，文案分为原因和处理办法。实测旧地址设置可读、还原后无证书不能登录、错误及过期证书被拒绝。注入一次性测试值，验证倒数一位缺失时不能继续，打开换机确认未提交，Esc 返回后切回登录清空两项凭据。该图只验证操作，没有在真实账号上换机。
+- 16b 界面 5 项通过，启动、桌面和面板 3/3，43.63 秒。视频 9 秒，复查换机、身份警告、重连的开头和过渡帧。
+- walk-16 首次点群聊未切换，16c 在联系人悬停后没点到资料入口。增加首帧检查、记录目标位置，并把鼠标移到动作图标核对悬停后再点。16d 群聊行在前后两帧位置相同，原偶发误点原因尚未确定。真实双端 26.14 秒通过，24 次切换零空白，12 条消息依次送达耗时 1155 毫秒。关闭截图再测 dry-16d 的 visual、journey 2/2，59.73 秒。800×600 有一次 DelegateModel::cancel 索引警告，保留日志并跟进。
+- 自评 15/15/10/10/9/9/10/5/5/8，合计 96。首次配置还需要管理员提供地址和证书。下一轮检查搜索结果的姓名、空白大弹层、键盘选择和上述列表警告。

@@ -501,6 +501,10 @@ private slots:
             QVERIFY(view->property("certificate").toString().isEmpty());
             QVERIFY(QMetaObject::invokeMethod(find("join"),"clicked"));
             QTRY_VERIFY(find("connection")->property("visible").toBool());
+            QVERIFY(find("address")->property("text").toString().isEmpty());
+            QVERIFY(!find("custom")->property("visible").toBool());
+            QVERIFY(!find("defaults")->property("visible").toBool());
+            QVERIFY(!find("apply")->property("enabled").toBool());
             find("address")->setProperty("text","");
             shot(view,"advanced","V061_EVIDENCE");
             find("address")->setProperty("text","localhost");

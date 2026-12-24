@@ -4,6 +4,7 @@
 #include "attachment.h"
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QSet>
 #include <QStandardPaths>
 #include <QDir>
 #include <QDateTime>
@@ -276,6 +277,18 @@ void Panel::acknowledge() {
 }
 
 Panel::~Panel() { thread.quit(); thread.wait(); }
+
+void Panel::resetForm() {
+    // 换表单只清理上次输入错误。
+    static const QSet<QString> fields{
+        "invalid_credentials","invalid_registration","invalid_login","empty_name",
+        "invalid_username","invalid_password","short_password","long_password",
+        "missing_recovery","invalid_recovery","registration_unavailable"
+    };
+    if (state!="offline" || Notice::urgent(notice) || !fields.contains(notice)) return;
+    notice.clear();
+    emit changed();
+}
 
 void Panel::login(QString host,int port,QString ca,QString name) {
     if (accountMode) { emit endpoint(host,port,ca,name); return; }

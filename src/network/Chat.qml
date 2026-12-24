@@ -66,7 +66,7 @@ ApplicationWindow {
     readonly property string certificate:prefsNet.mode==="custom" ? prefsNet.path :
                                          prefsNet.mode==="builtin" && bundled ? ":/trust/ca.pem" : ""
     function advanced() {
-        host.text=prefsNet.address
+        host.text=chat.accounts && !win.certificate && prefsNet.address==="127.0.0.1" ? "" : prefsNet.address
         port.text=String(prefsNet.number)
         if (prefsNet.mode==="custom" || !win.bundled) custom.checked=true
         else built.checked=true
@@ -80,29 +80,49 @@ ApplicationWindow {
         onAccepted:ca.text=chat.accounts ? chat.local(selectedFile) : decodeURIComponent(selectedFile.toString().replace("file:///",""))
     }
     Sheet {
-        id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:416; padding:22
+        id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:440; padding:22
         title:"连接设置"
         onOpened:{ host.forceActiveFocus(); host.selectAll() }
+        onClosed:access.focusField()
         contentItem:ColumnLayout {
             spacing:10
-            Caption { text:"服务器地址与端口" }
             RowLayout {
-                Field { id:host; objectName:"address"; Layout.fillWidth:true; enabled:chat.state==="offline"; maximumLength:253 }
-                Field { id:port; objectName:"port"; Layout.preferredWidth:84; validator:IntValidator { bottom:1; top:65535 } }
+                spacing:10
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:6
+                    Caption { text:"服务器地址" }
+                    Field {
+                        id:host; objectName:"address"; Layout.fillWidth:true; maximumLength:253
+                        enabled:chat.state==="offline"; placeholderText:"管理员提供的地址"
+                        Accessible.name:"服务器地址"; onAccepted:port.forceActiveFocus()
+                    }
+                }
+                ColumnLayout {
+                    spacing:6
+                    Caption { text:"端口" }
+                    Field {
+                        id:port; objectName:"port"; Layout.preferredWidth:88
+                        Accessible.name:"端口"; validator:IntValidator { bottom:1; top:65535 }
+                        onAccepted:if(ca.visible) ca.forceActiveFocus()
+                    }
+                }
             }
-            Caption { text:"信任证书" }
-            Source { id:built; enabled:!chat.accounts || win.bundled; opacity:enabled ? 1 : 0.6; text:"使用内置证书"; checked:true; palette.windowText:t.ink }
-            Source { id:custom; objectName:"custom"; text:"选择本机证书"; palette.windowText:t.ink }
+            Caption { text:"信任证书"; Layout.topMargin:4 }
+            Source { id:built; objectName:"builtin"; visible:!chat.accounts || win.bundled; text:"使用内置证书"; checked:true }
+            Source { id:custom; objectName:"custom"; visible:built.visible; text:"选择本机证书" }
             RowLayout {
-                visible:custom.checked
-                Field { id:ca; objectName:"path"; Layout.fillWidth:true; placeholderText:"证书文件位置" }
+                visible:custom.checked || !built.visible
+                Field {
+                    id:ca; objectName:"path"; Layout.fillWidth:true; placeholderText:"选择证书文件"
+                    onTextChanged:if (!win.bundled && text.trim()) custom.checked=true
+                }
                 Action { text:"浏览…"; onClicked:picker.open() }
             }
             Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
-                text:custom.checked ? "请先向管理员核对服务器地址和证书，切勿使用来源不明的文件。" :
-                     win.bundled ? "连接时会自动核对服务器名称和证书。" : "没有内置证书，请选择管理员提供的公开证书。" }
+                text:custom.checked ? "请向管理员核对地址和证书，切勿使用来源不明的文件。" :
+                     win.bundled ? "连接时会自动核对服务器名称和证书。" : "恢复默认后，需要重新选择管理员提供的公开证书。" }
             RowLayout {
-                Action { objectName:"defaults"; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
+                Action { objectName:"defaults"; visible:!!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
                 Item { Layout.fillWidth:true }
                 Action { text:"取消"; quiet:true; onClicked:connection.reject() }
                 Action { objectName:"apply"; primary:true; text:"保存"; enabled:host.enabled && !!host.text.trim() && port.acceptableInput && (!custom.checked || !!ca.text.trim())
@@ -114,9 +134,25 @@ ApplicationWindow {
                     }
                 }
             }
-            Action { visible:chat.accounts && !!win.certificate && !win.signup && !win.recovering; text:"原设备丢失了？"; onClicked:{
-                connection.reject(); win.recovering=true; win.page="login"; password.clear(); recovery.clear()
-            } }
+        }
+    }
+    Sheet {
+        id:handoff; objectName:"changeDevice"; modal:true; anchors.centerIn:parent; width:410
+        title:"确认更换登录设备？"; confirm:true; destructive:true; acceptText:"更换设备"
+        ready:win.openSession && win.recovering && host.enabled && !!win.certificate &&
+              !!user.text.trim() && !!password.text && recovery.text.trim().length===32
+        ColumnLayout {
+            width:parent.width; spacing:8
+            Heading { text:"@"+user.text.trim(); elide:Text.ElideRight; Layout.fillWidth:true; font.pixelSize:t.body }
+            Caption {
+                Layout.fillWidth:true; wrapMode:Text.Wrap; lineHeight:1.2
+                text:"原设备会退出登录。旧聊天记录、待收消息和核验结果不会转入新设备。好友需要重新确认你的身份。"
+            }
+        }
+        onAccepted:{
+            if (!ready) return
+            chat.recoverAccount(prefsNet.address,prefsNet.number,win.certificate,user.text,password.text,recovery.text)
+            password.clear(); recovery.clear()
         }
     }
     readonly property var info:chat.secure ? chat.security || ({}) : ({})
@@ -483,6 +519,8 @@ ApplicationWindow {
     }
     property bool signup: false
     property bool recovering: false
+    onRecoveringChanged:if(chat.accounts) chat.resetForm()
+    onSignupChanged:if(chat.accounts) chat.resetForm()
     onPageChanged: {
         toast.text=""
         if (page==="servers") {
@@ -1579,6 +1617,14 @@ ApplicationWindow {
                 color:t.panel
                 readonly property bool connected:chat.state==="online"
                 id:access
+                function focusField() {
+                    if (!visible || connection.visible || chat.state!=="offline") return
+                    if (welcome) join.forceActiveFocus()
+                    else if (nick.visible) nick.forceActiveFocus()
+                    else if (user.text) password.forceActiveFocus()
+                    else user.forceActiveFocus()
+                }
+                Component.onCompleted:Qt.callLater(focusField)
                 readonly property bool welcome:chat.accounts && !win.certificate && !connected
                 readonly property bool reconnecting:chat.state==="connecting" && chat.notice==="reconnecting"
                 Landscape {
@@ -1618,7 +1664,7 @@ ApplicationWindow {
                         y:Math.max(24,Math.floor((signIn.height-implicitHeight)/2))
                         spacing:9
                         Heading {
-                            text:access.welcome ? "欢迎使用 CipherChat" : win.recovering ? "更换账号设备" : win.signup ? "创建账号" : "欢迎回来"
+                            text:access.welcome ? "欢迎使用 CipherChat" : win.recovering ? "更换登录设备" : win.signup ? "创建账号" : "欢迎回来"
                             font.pixelSize:26; Layout.bottomMargin:12
                         }
                         RowLayout {
@@ -1639,40 +1685,61 @@ ApplicationWindow {
                             Accessible.name:"用户名"; placeholderText:win.signup ? "3–24 位英文字母、数字或下划线" : ""
                             enabled:host.enabled; onAccepted:password.forceActiveFocus()
                         }
-                        Label { visible:password.visible; text:"密码"; color:t.ink; Layout.topMargin:4 }
+                        RowLayout {
+                            visible:password.visible; Layout.fillWidth:true; Layout.topMargin:4
+                            Label { text:"密码"; color:t.ink; Layout.fillWidth:true }
+                            Action {
+                                objectName:"recoverDevice"; text:"更换设备"; quiet:true
+                                visible:host.enabled && !win.signup && !win.recovering
+                                horizontalPadding:0; verticalPadding:0; Layout.preferredHeight:23
+                                font.pixelSize:t.caption
+                                onClicked:{
+                                    win.recovering=true; win.page="login"
+                                    password.clear(); recovery.clear(); access.focusField()
+                                }
+                            }
+                        }
                         Field {
                             id:password; objectName:"password"; placeholderText:win.signup ? "建议至少使用 12 个字符" : ""; visible:chat.accounts && !access.connected && !access.welcome
                             Layout.fillWidth:true; echoMode:TextInput.Password; Accessible.name:"密码"
-                            enabled:host.enabled; onAccepted:if(win.recovering) recovery.forceActiveFocus(); else join.clicked()
+                            enabled:host.enabled; onAccepted:if(win.recovering) recovery.forceActiveFocus(); else if(join.enabled) join.clicked()
                         }
                         Caption { visible:win.recovering && !access.connected && !access.welcome; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            text:"请在新设备上使用管理员提供的一次性恢复码。原聊天记录、待收消息和核验结果不会转入新设备。" }
-                        Field { id:recovery; visible:win.recovering && !access.connected && !access.welcome; Layout.fillWidth:true
-                            echoMode:TextInput.Password; enabled:host.enabled; placeholderText:"一次性恢复码"; onAccepted:join.clicked() }
-                        Label {
-                            objectName:"loginNotice"
-                            text:chat.secure ? chat.problem : chat.notice ? "连接未完成，请检查设置。" : ""
-                            visible:!!text; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText
-                            color:t.danger; font.pixelSize:t.caption
+                            text:"请向管理员申请 32 位一次性恢复码。" }
+                        Field { id:recovery; objectName:"recoveryCode"; visible:win.recovering && !access.connected && !access.welcome; Layout.fillWidth:true
+                            echoMode:TextInput.Password; enabled:host.enabled; placeholderText:"一次性恢复码"; onAccepted:if(join.enabled) join.clicked() }
+                        RowLayout {
+                            visible:!!prompt.text; Layout.fillWidth:true; spacing:7
+                            Glyph {
+                                symbol:"alert"; tint:t.danger; Layout.preferredWidth:17; Layout.preferredHeight:17
+                                Layout.alignment:Qt.AlignTop; Layout.topMargin:1
+                            }
+                            Label {
+                                id:prompt; objectName:"loginNotice"
+                                text:chat.secure ? chat.problem : chat.notice ? "连接未完成，请检查设置。" : ""
+                                Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText
+                                color:t.danger; font.pixelSize:t.caption; lineHeight:1.2
+                            }
                         }
                         Caption {
                             visible:access.welcome && host.enabled && !chat.problem
                             Layout.fillWidth:true; wrapMode:Text.Wrap
                             font.pixelSize:t.body; lineHeight:1.35
-                            text:"第一次使用，需要先设置安全连接。请向管理员获取服务器地址和证书文件，设置好就可以注册或登录了。"
+                            text:"请向管理员获取服务器地址和证书文件。完成连接设置后，就可以注册或登录了。"
                         }
                         Action {
                             id:join; objectName:"join"; primary:true; Layout.fillWidth:true; Layout.preferredHeight:42; Layout.topMargin:8
                             text:chat.state==="connecting" ? "取消连接" :
                                  access.welcome ? "设置连接" :
-                                 win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
+                                 win.recovering ? "下一步" : win.signup ? "注册并登录" : "登录"
+                            enabled:!win.recovering || !host.enabled || access.welcome || handoff.ready
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
                                 if (!win.certificate) { win.advanced(); return }
                                 win.page="login"
                                 if (chat.accounts) {
-                                    if (win.recovering) chat.recoverAccount(prefsNet.address,prefsNet.number,win.certificate,user.text,password.text,recovery.text)
-                                    else chat.loginAccount(prefsNet.address,prefsNet.number,win.certificate,nick.text,user.text,password.text,win.signup)
+                                    if (win.recovering) { if (handoff.ready) handoff.open(); return }
+                                    chat.loginAccount(prefsNet.address,prefsNet.number,win.certificate,nick.text,user.text,password.text,win.signup)
                                     password.clear(); recovery.clear()
                                 } else chat.login(prefsNet.address,prefsNet.number,win.certificate,nick.text)
                             }
@@ -1685,7 +1752,7 @@ ApplicationWindow {
                                 else if (user.text) password.forceActiveFocus()
                                 else user.forceActiveFocus()
                             } }
-                        Action { quiet:true; horizontalPadding:0; visible:win.recovering && !access.welcome; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear()} }
+                        Action { quiet:true; horizontalPadding:0; objectName:"cancelRecovery"; visible:win.recovering && host.enabled && !access.welcome; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear();access.focusField()} }
                         Item { Layout.fillWidth:true }
                             Action { quiet:true; horizontalPadding:0; visible:host.enabled && (!chat.accounts || !!win.certificate); text:"连接设置"; objectName:"networkSetup"; onClicked:win.advanced() }
                         }
@@ -1702,7 +1769,7 @@ ApplicationWindow {
                 Rectangle {
                     color:t.panel
                     Layout.fillWidth:true
-                    implicitHeight:t.bar
+                    implicitHeight:t.bar; visible:!!chat.peer; objectName:"chatHeader"
                     Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:1; color:t.line }
                     RowLayout {
                         anchors.fill:parent; anchors.leftMargin:win.inset-8; anchors.rightMargin:win.inset-4; spacing:4
@@ -1719,7 +1786,7 @@ ApplicationWindow {
                                     glyph:chat.accounts ? chat.contact.avatar || "" : "" }
                             ColumnLayout {
                                 Layout.fillWidth:true; spacing:3
-                                Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:(chat.secure ? chat.title : chat.peer) || "CipherChat" }
+                                Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:chat.secure ? chat.title : chat.peer }
                                 Caption { Layout.fillWidth:true; elide:Text.ElideRight
                                 visible:!!text
                                 text:!chat.peer ? "" : win.inGroup ? (chat.group.members||[]).length+" 位成员" :
@@ -1812,7 +1879,7 @@ ApplicationWindow {
                         Heading { anchors.horizontalCenter:parent.horizontalCenter; text:"CipherChat" }
                         Caption {
                             anchors.horizontalCenter:parent.horizontalCenter; font.pixelSize:t.body
-                            text:inbox.count>0 || !!searchBox.text ? "从左侧选择好友或群聊" : "添加好友后就可以开始聊天"
+                            text:inbox.count>0 ? "从左侧选择好友或群聊" : searchBox.text ? "换个关键词试试" : "添加好友，开始第一次聊天"
                         }
                         Action { visible:chat.accounts && inbox.count===0 && !searchBox.text; anchors.horizontalCenter:parent.horizontalCenter
                             text:"添加好友"; primary:true; onClicked:win.page="contacts" }

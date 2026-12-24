@@ -79,6 +79,7 @@ public:
     void setReading(bool value);
     void suspend();
     Q_INVOKABLE void audit();
+    Q_INVOKABLE void resetForm();
     Q_INVOKABLE void login(QString host,int port,QString ca,QString name);
     Q_INVOKABLE void loginAccount(QString host,int port,QString ca,QString name,
                                   QString user,QString password,bool create);
