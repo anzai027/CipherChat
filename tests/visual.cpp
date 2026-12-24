@@ -214,6 +214,7 @@ private slots:
         view->setProperty("night",true);
         shot("night");
         view->resize(800,600);
+        QTRY_VERIFY(stream->property("atYEnd").toBool());
         shot("compact");
         view->resize(1280,720);
         view->setProperty("night",false);
@@ -223,6 +224,7 @@ private slots:
         shot("files");
         panel->quoteMessage("msg3",panel->groupRows.at(3).value("body").toString());
         find("composer")->setProperty("text","收到！我把路线存好了。");
+        QTRY_VERIFY(stream->property("atYEnd").toBool());
         shot("reply");
         find("composer")->setProperty("text","");
         panel->quoteMessage({},{});

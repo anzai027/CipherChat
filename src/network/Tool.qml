@@ -1,27 +1,48 @@
 import QtQuick
 import QtQuick.Controls.Basic
+
 Button {
     id: control
     required property string symbol
     required property var theme
     property bool primary: false
-    implicitWidth: 36; implicitHeight: 36
+    property bool rail: false
+    property int size: 20
+    property color tint: rail ? (checked || hovered ? "white" : theme.railInk) :
+                         primary ? theme.onSolid : hovered || checked ? theme.accent : theme.icon
+    implicitWidth: theme.button
+    implicitHeight: implicitWidth
     hoverEnabled: true
     Accessible.name: text
-    ToolTip.visible: hovered || visualFocus
-    ToolTip.text: text
-    ToolTip.delay: 420
     opacity: enabled ? 1 : 0.48
+    scale: down ? 0.94 : 1
+    Behavior on scale { NumberAnimation { duration: control.theme.press; easing.type: control.theme.curve } }
+    Behavior on tint { ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
+    ToolTip {
+        parent: control
+        visible: control.enabled && (control.hovered || control.visualFocus) && !control.down
+        text: control.text
+        delay: 500
+        padding: 7
+        horizontalPadding: 10
+        background: Rectangle { color: control.theme.ink; radius: 7 }
+        contentItem: Label { text: control.text; color: control.theme.panel; font.pixelSize: control.theme.small }
+    }
     contentItem: Item {
-        Glyph { anchors.centerIn: parent; symbol: control.symbol; tint: primary ? theme.panel : theme.ink }
+        Glyph {
+            anchors.centerIn: parent
+            width: control.size
+            height: width
+            symbol: control.symbol
+            tint: control.tint
+        }
     }
     background: Rectangle {
-        radius: theme.corner
-        border.color: control.visualFocus ? theme.accent : "transparent"
-        color: control.primary ? theme.accent : control.down ? theme.line :
-               control.hovered || control.checked ? theme.panel : "transparent"
-        scale: control.down ? 0.93 : 1
-        Behavior on scale { NumberAnimation { duration: control.theme.speed/2 } }
-        Behavior on color { ColorAnimation { duration: control.theme.speed/2 } }
+        radius: control.rail ? 13 : control.theme.corner
+        border.color: control.visualFocus ? (control.rail ? control.theme.mint : control.theme.accent) : "transparent"
+        color: control.rail ? (control.checked ? control.theme.railActive : control.hovered ? "#20ffffff" : "transparent") :
+               control.primary ? control.theme.solid : control.down ? control.theme.pressed :
+               control.hovered || control.checked ? control.theme.over : "transparent"
+        Behavior on color { ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
     }
 }

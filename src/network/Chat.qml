@@ -6,7 +6,11 @@ import QtQuick.Dialogs as Native
 ApplicationWindow {
     id: win
     visible: true
-    width: 1040; height: 680
+    width: 1140; height: 744
+    readonly property bool compact: width < 960
+    readonly property int inset: compact ? 14 : 24
+    readonly property int railWidth: compact ? 54 : 66
+    readonly property int rosterWidth: compact ? Math.max(216,Math.round(width*0.283)) : Math.max(280,Math.min(360,Math.round(width*0.254)))
     minimumWidth: 700; minimumHeight: 520
     title:"CipherChat"
     readonly property var gate:typeof guard==="undefined" ? null : guard
@@ -16,8 +20,9 @@ ApplicationWindow {
         function onSwitched() { picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
-    font.family: "Microsoft YaHei UI"
-    font.pixelSize: 14
+    font.family: t.family
+    font.pixelSize: t.body
+    font.hintingPreference: Font.PreferVerticalHinting
     Settings { id: prefs; property int alerts:2; property bool reduced:false; property bool night: false }
     Settings {
         id: prefsNet
@@ -103,30 +108,17 @@ ApplicationWindow {
         background:Rectangle { radius:12; color:t.wash; border.color:t.accent }
     }
     readonly property bool systemReduced: typeof reducedMotion!=="undefined" && reducedMotion
-    component Motion: QtObject {
-        property bool reduced: prefs.reduced || !!win.systemReduced || Qt.application.arguments.includes("--reduce-motion")
-        readonly property int hover: reduced ? 0 : 120
-        readonly property int press: reduced ? 0 : 90
-        readonly property int appear: reduced ? 0 : 170
-        readonly property int popup: reduced ? 0 : 190
-    }
-    Motion { id:motion }
+    readonly property var motion: t
     component Sheet: Dialog {
         enter:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:motion.popup } }
         exit:Transition { NumberAnimation { property:"opacity"; from:1; to:0; duration:motion.popup } }
     }
     property alias night: prefs.night
     readonly property var colors:t
-    Theme { id: t; dark: prefs.night; speed:motion.reduced ? 0 : 210 }
-    background: Rectangle {
-        gradient: Gradient {
-            orientation:Gradient.Horizontal
-            GradientStop { position:0; color:t.mist }
-            GradientStop { position:1; color:t.lilac }
-        }
-    }
+    Theme { id:t; dark:prefs.night; reduced:prefs.reduced || win.systemReduced || Qt.application.arguments.includes("--reduce-motion") }
+    background: Rectangle { color:t.canvas }
     palette.window:t.panel
-    palette.highlightedText:t.panel
+    palette.highlightedText:t.onSolid
     component Icon: Tool { theme:t }
     component PopupList: Menu {
         width:204; padding:5
@@ -252,25 +244,56 @@ ApplicationWindow {
     }
     onActiveChanged: chat.reading = page === "chat" && win.active
     component Caption: Label { color: t.muted; font.pixelSize:t.small; textFormat: Text.PlainText }
-    component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.bold: true; textFormat: Text.PlainText }
+    component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.weight:t.bold; textFormat:Text.PlainText }
     component DialogHeading: Label {
         color:t.ink; font.pixelSize:18; font.bold:true; padding:14; textFormat:Text.PlainText
         background:Rectangle { color:t.panel; radius:14 }
     }
     component Action: Button {
         id: button
-        implicitHeight: 34
-        hoverEnabled:true
+        property bool primary: false
+        property bool danger: false
+        property bool quiet: false
+        implicitWidth: Math.max(54, implicitContentWidth + leftPadding + rightPadding)
+        implicitHeight: t.button
+        horizontalPadding: 14
+        hoverEnabled: true
+        scale: down ? 0.97 : 1
+        opacity: enabled ? 1 : 0.52
+        Behavior on scale { NumberAnimation { duration:t.press; easing.type:t.curve } }
+        contentItem: Label {
+            text:button.text
+            textFormat:Text.PlainText
+            color:button.primary ? t.onSolid : button.danger ? t.danger : button.quiet ? t.accent : button.palette.buttonText
+            horizontalAlignment:Text.AlignHCenter
+            verticalAlignment:Text.AlignVCenter
+            font:button.font
+            elide:Text.ElideRight
+        }
         background: Rectangle {
-            radius:t.corner; color:button.down ? t.line : button.hovered ? t.wash : t.panel
-            border.color:button.visualFocus ? t.accent : t.line
-            Behavior on color { enabled:!win.switching; ColorAnimation { duration:button.down ? motion.press : motion.hover } }
+            radius:t.corner
+            color:button.primary ? t.solid : button.down ? t.pressed : button.hovered ? t.wash : button.quiet ? "transparent" : t.sunken
+            border.color: button.visualFocus ? t.accent : "transparent"
+            opacity:button.primary && button.hovered ? 0.88 : 1
+            Behavior on color { ColorAnimation { duration:button.down ? t.press : t.hover; easing.type:t.curve } }
         }
     }
     component Field: TextField {
         id: field
-        implicitHeight: 38; leftPadding: 12
-        background: Rectangle { radius: 8; color: t.panel; border.color: field.activeFocus ? t.accent : t.line; Behavior on border.color { ColorAnimation { duration:motion.hover } } }
+        implicitHeight: 40
+        leftPadding: 13
+        rightPadding: 12
+        color:t.ink
+        placeholderTextColor:t.muted
+        selectedTextColor:t.onSolid
+        selectionColor:t.accent
+        background: Rectangle {
+            radius:t.corner
+            color:field.activeFocus ? t.panel : t.sunken
+            border.color:field.activeFocus ? t.accent : field.hovered ? t.line : "transparent"
+            Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } }
+            Behavior on color { ColorAnimation { duration:t.hover; easing.type:t.curve } }
+        }
     }
     property bool switching:false
     Timer { id:themeSettle; interval:t.speed; onTriggered:win.switching=false }
@@ -623,41 +646,94 @@ ApplicationWindow {
             Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
         }
     }
-    Rectangle { x:pages.x; y:pages.y; width:pages.width; height:pages.height; radius:16; color:t.canvas }
+    Rectangle {
+        x:pages.x; y:pages.y; width:pages.width; height:pages.height
+        color:pages.currentIndex===1 ? t.paper : t.canvas
+    }
     RowLayout {
-        anchors.fill: parent; spacing: 0
+        anchors.fill: parent
+        spacing: 0
         Rectangle {
-            visible:chat.state==="online"; color: "transparent"; Layout.fillHeight: true; Layout.preferredWidth: 62
+            visible: chat.state==="online"
+            color: t.rail
+            Layout.fillHeight: true
+            Layout.preferredWidth: win.railWidth
+            component Destination: Icon {
+                property string page
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: win.compact ? 38 : 42
+                rail: true
+                size: 22
+                checked: win.page===page
+                onClicked: win.page=page
+            }
             ColumnLayout {
-                anchors.fill: parent; anchors.margins: 8; spacing: 10
-                Image { Layout.alignment:Qt.AlignHCenter; Layout.topMargin:12; Layout.bottomMargin:20; Layout.preferredWidth:42; Layout.preferredHeight:42; source:"qrc:/brand.png"; mipmap:true }
-                Repeater {
-                    model: chat.accounts ? [{key:"chat", label:"会话"}, {key:"contacts", label:"好友"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}] :
-                                           [{key:"chat", label:"会话"}, {key:"servers", label:"服务器"}, {key:"settings", label:"设置"}]
-                    delegate: Icon {
-                        required property var modelData
-                        Layout.alignment:Qt.AlignHCenter
-                        text:modelData.label
-                        checked:win.page===modelData.key
-                        symbol:({chat:"message-circle",contacts:"users",servers:"folder",settings:"settings"})[modelData.key]
-                        onClicked: win.page = modelData.key
-                    }
+                anchors.fill:parent
+                spacing:8
+                Image {
+                    Layout.alignment:Qt.AlignHCenter
+                    Layout.topMargin:16
+                    Layout.bottomMargin:18
+                    Layout.preferredWidth:36
+                    Layout.preferredHeight:36
+                    source:"qrc:/brand.png"
+                    mipmap:true
                 }
+                Destination { page:"chat"; symbol:"message-circle"; text:"会话" }
+                Destination { page:"contacts"; symbol:"users"; text:"好友"; visible:chat.accounts }
                 Item { Layout.fillHeight:true }
+                Icon {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: win.compact ? 38 : 42
+                    visible: !!win.gate && win.gate.enabled
+                    rail: true
+                    symbol: "lock-keyhole"; text: "立即锁定  Ctrl+L"
+                    onClicked:win.gate.lock()
+                }
+                Destination { page:"servers"; symbol:"server"; text:"服务器" }
+                Destination { page:"settings"; symbol:"settings"; text:"设置"; Layout.bottomMargin:16 }
             }
         }
         Rectangle {
             visible: win.page === "chat" && chat.state === "online"
-            color:"transparent"; Layout.fillHeight:true; Layout.preferredWidth: win.width < 850 ? 206 : 270
+            color:t.panel
+            Layout.fillHeight:true
+            Layout.preferredWidth:win.rosterWidth
+            Rectangle { width:1; color:t.line; anchors { top:parent.top; bottom:parent.bottom; right:parent.right } }
             ColumnLayout {
-                anchors.fill:parent; anchors.margins:10; spacing:10
+                anchors.fill:parent
+                anchors.rightMargin:1
+                spacing:0
                 RowLayout {
-                    Heading { text:"会话"; Layout.fillWidth:true }
-                    Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"+ 新建群"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
+                    Layout.leftMargin:18; Layout.rightMargin:12; Layout.preferredHeight:t.bar; Layout.fillWidth:true
+                    Heading { text:"会话"; Layout.fillWidth:true; font.pixelSize:22 }
+                    Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"新建群聊"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
-                Field { visible:chat.accounts; Layout.fillWidth:true; placeholderText:"搜索联系人和群聊"; onTextEdited:chat.filter(text) }
+                Field {
+                    id:searchBox
+                    objectName:"filter"
+                    visible:chat.accounts
+                    Layout.fillWidth:true
+                    Layout.leftMargin:12; Layout.rightMargin:12; Layout.bottomMargin:10
+                    implicitHeight:36
+                    leftPadding:36; rightPadding:32
+                    font.pixelSize:t.caption
+                    placeholderText:"搜索联系人和群聊"
+                    onTextEdited:chat.filter(text)
+                    Glyph { x:11; anchors.verticalCenter:parent.verticalCenter; width:17; height:17; symbol:"search"; tint:searchBox.activeFocus?t.accent:t.muted }
+                    Icon {
+                        anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
+                        visible:searchBox.length>0
+                        symbol:"x"; size:16; implicitWidth:32; text:"清除搜索"
+                        onClicked:{ searchBox.clear(); chat.filter(""); searchBox.forceActiveFocus() }
+                    }
+                }
                 ListView {
-                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:3
+                    id:inbox
+                    Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:0
+                    boundsBehavior:Flickable.StopAtBounds
+                    Caption { visible:inbox.count===0; anchors.horizontalCenter:parent.horizontalCenter; y:42
+                        text:searchBox.text ? "没有匹配的会话" : "暂无会话" }
                     model:chat.accounts ? chat.conversations : chat.people
                     delegate: ItemDelegate {
                         id:tile; objectName:"conversationRow"
@@ -679,7 +755,7 @@ ApplicationWindow {
                         }
                         required property var entry
                         width:ListView.view.width; height:64; padding:8
-                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.panel : tile.hovered || tile.visualFocus ? t.wash : "transparent"; radius:t.corner; border.color:tile.visualFocus?t.accent:"transparent"; Behavior on color { enabled:!win.switching; ColorAnimation { duration:motion.hover } } }
+                        background: Rectangle { color:(chat.accounts ? tile.entry.selected : chat.peer===tile.entry.name) ? t.wash : tile.hovered || tile.visualFocus ? t.over : "transparent"; radius:0; border.color:tile.visualFocus?t.accent:"transparent"; Behavior on color { enabled:!win.switching; ColorAnimation { duration:motion.hover } } }
                         contentItem: RowLayout {
                             spacing:10
                             Avatar { t:win.colors; visible:!entry.group || !!entry.avatar; name:entry.name; glyph:entry.avatar || "" }
@@ -715,9 +791,9 @@ ApplicationWindow {
         }
         StackLayout {
             id:pages
-            Layout.margins:9
+            Layout.margins:0
             onCurrentIndexChanged:fade.restart()
-            NumberAnimation { id:fade; target:pages; property:"opacity"; from:0.75; to:1; duration:motion.appear }
+            NumberAnimation { id:fade; target:pages; property:"opacity"; from:0.85; to:1; duration:t.appear; easing.type:t.curve }
             Layout.fillHeight:true; Layout.fillWidth:true
             currentIndex: win.page === "settings" ? 2 : win.page === "servers" || chat.state !== "online" ? 0 : win.page==="contacts" ? 3 : 1
             Item {
@@ -752,7 +828,7 @@ ApplicationWindow {
                             visible:text.length>0; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.dark ? "#ffaea3" : "#923824"
                         }
                         Action {
-                            id:join; objectName:"join"; palette.buttonText: t.panel; background: Rectangle { radius:t.corner; color:t.accent; opacity:join.down ? 0.72 : join.hovered ? 0.88 : 1; Behavior on opacity { NumberAnimation { duration:motion.hover } } } Layout.fillWidth:true; Layout.topMargin:8
+                            id:join; objectName:"join"; primary:true; Layout.fillWidth:true; Layout.preferredHeight:42; Layout.topMargin:8
                             text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
@@ -779,28 +855,35 @@ ApplicationWindow {
             }
             ColumnLayout {
                 spacing:0
-                RowLayout {
-                    Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:14; Layout.preferredHeight:70
+                Rectangle {
+                    color:t.panel
+                    Layout.fillWidth:true
+                    implicitHeight:t.bar
+                    Rectangle { anchors.bottom:parent.bottom; width:parent.width; height:1; color:t.line }
+                    RowLayout {
+                        anchors.fill:parent; anchors.leftMargin:win.inset-8; anchors.rightMargin:win.inset-4; spacing:4
                     ItemDelegate {
                         Layout.fillWidth:true; enabled:chat.accounts && !!chat.peer
-                        background:Rectangle { color:parent.hovered || parent.visualFocus ? t.wash : "transparent"; radius:10 }
+                        background:Rectangle { color:parent.hovered || parent.visualFocus ? t.over : "transparent"; radius:t.corner
+                            Behavior on color { ColorAnimation { duration:t.hover; easing.type:t.curve } } }
                         contentItem:RowLayout {
                             spacing:12
                             GroupAvatar { t:win.colors; visible:win.inGroup && !chat.group.avatar; faces:win.inGroup ? (chat.group.members||[]).slice(0,9) : [] }
                             Avatar { t:win.colors; visible:!!chat.peer && (!win.inGroup || !!chat.group.avatar); name:chat.secure ? chat.title : chat.peer; glyph:chat.accounts ? (win.inGroup?chat.group.avatar:chat.contact.avatar)||"" : "" }
                             ColumnLayout {
                                 Layout.fillWidth:true; spacing:3
-                                Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:17; text:(chat.secure ? chat.title : chat.peer) || "会话" }
+                                Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:(chat.secure ? chat.title : chat.peer) || "CipherChat" }
                                 Caption { Layout.fillWidth:true; elide:Text.ElideRight
                                     text:!chat.accounts || !chat.peer ? "TLS 1.3 · 服务器证书已验证" : win.inGroup ?
-                                        (chat.group.members||[]).length+" 位成员 · TLS 1.3" :
-                                        (chat.contact.online?"在线":"离线") + " · "+(chat.encrypted?"Signal 端到端加密":"TLS 1.3") }
+                                        (chat.group.members||[]).length+" 位成员" :
+                                        (chat.contact.online?"在线":"离线") + "  ·  "+(chat.encrypted?"Signal 端到端加密":"TLS 1.3") }
                             }
                         }
                         onClicked:win.showInfo()
                     }
                     Icon { symbol:"search"; text:"搜索记录"; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
                     Icon { symbol:"ellipsis"; objectName:"openDetails"; text:"会话详情"; visible:chat.accounts && !!chat.peer; onClicked:win.showInfo() }
+                    }
                 }
                 ColumnLayout {
                     visible:chat.secure && !!chat.peer && !win.inGroup && ["new","changed"].includes(chat.trust)
@@ -839,7 +922,7 @@ ApplicationWindow {
                     Caption { anchors.centerIn:parent; visible:!chat.peer; text:"选择一个会话开始聊天" }
                     Rectangle {
                         z:1; anchors.centerIn:parent; width:Math.min(parent.width-32,400); height:invite.implicitHeight+40
-                        visible:win.inGroup && chat.group.invited
+                        visible:win.inGroup && !!chat.group.invited
                         color:t.panel; border.color:t.line; radius:14
                         ColumnLayout {
                             id:invite; anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top; anchors.margins:20
@@ -852,12 +935,19 @@ ApplicationWindow {
                         }
                     }
                     ListView {
-                        id:stream; reuseItems:false; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"; anchors.fill:parent; anchors.margins:16; spacing:10; clip:true
+                        id:stream; reuseItems:false; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"
+                        anchors.fill:parent
+                        anchors.leftMargin:Math.max(win.inset,(parent.width-1040)/2)
+                        anchors.rightMargin:anchors.leftMargin
+                        anchors.topMargin:12; anchors.bottomMargin:12
+                        spacing:10; clip:true
                         model:chat.messages
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.65; to:1; duration:motion.appear }
                         add:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:motion.appear } }
                         function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
                         onContentHeightChanged:Qt.callLater(settle)
+                        onHeightChanged:Qt.callLater(settle)
+                        onWidthChanged:Qt.callLater(settle)
                         property bool follow:true
                         onContentYChanged:if(moving || dragging || flicking) follow=atYEnd
                         property string conversation:chat.peer
@@ -932,7 +1022,7 @@ ApplicationWindow {
                                 }
                                 id:bubble; objectName:"messageBubble"; anchors.right:entry.mine ? parent.right : undefined
                                 width:Math.min(parent.width-40,parent.width*0.81,Math.max(entry.file ? 312 : entry.reply || entry.retry ? 220 : 88,words.implicitWidth+28,byline.visible?byline.implicitWidth+58:0))
-                                height:inside.implicitHeight+14; color:entry.mine ? t.wash : t.panel; radius:10
+                                height:inside.implicitHeight+14; color:entry.mine ? t.sent : t.received; radius:10
                                 ColumnLayout {
                                     id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:12; y:7; spacing:2
                                     RowLayout {
@@ -986,7 +1076,7 @@ ApplicationWindow {
                 }
                 Rectangle {
                     visible:!!chat.peer && (!win.inGroup || !!chat.group.joined)
-                    Layout.fillWidth:true; Layout.margins:14; Layout.topMargin:4
+                    Layout.fillWidth:true; Layout.margins:Math.max(win.inset,(pages.width-1040)/2); Layout.topMargin:4; Layout.bottomMargin:16
                     implicitHeight:compose.implicitHeight+16
                     color:t.panel; radius:14; border.color:body.activeFocus?t.accent:t.line
                     RowLayout { id:compose; anchors.fill:parent; anchors.margins:8
