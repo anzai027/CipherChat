@@ -1155,11 +1155,42 @@ ApplicationWindow {
     }
     Sheet {
         id: resendGroup; modal:true; anchors.centerIn:parent; width:Math.min(420,win.width-48)
+        objectName:"resendGroup"; confirm:true; acceptText:"重新发送"
+        title:"重新发给当前群成员？"
         property string message
-        title:"向当前群成员新发"
-        objectName:"resendGroup"; confirm:true; acceptText:"重新发出"
-        onAccepted:chat.resend(message)
-        Caption { width:parent.width; wrapMode:Text.Wrap; text:"这会创建一条新消息，当前成员都可能收到，包括后来加入的成员。旧消息的送达记录会保留。" }
+        property string room
+        property string name
+        property double version:0
+        function ask(id) {
+            if (!id || !win.inGroup || !chat.group.canSend) return
+            message=id; room=chat.peer; name=chat.title; version=chat.group.epoch
+            open()
+        }
+        ready:win.openSession && win.inGroup && chat.state==="online" && room===chat.peer &&
+              !!chat.group.canSend && version>0 && version===chat.group.epoch && !!message
+        onAccepted:if (ready && !chat.resend(message,version)) win.inform("消息状态已变化，请重新查看。")
+        onClosed:{ message=""; room=""; name=""; version=0 }
+        ColumnLayout {
+            width:parent.width; spacing:12
+            RowLayout {
+                Layout.fillWidth:true; spacing:10
+                GroupAvatar {
+                    t:win.colors; key:"g/"+resendGroup.room; name:resendGroup.name
+                    glyph:win.inGroup ? chat.group.avatar || "" : ""
+                    faces:win.inGroup ? chat.group.faces || [] : []
+                }
+                Heading { font.pixelSize:t.body; Layout.fillWidth:true; wrapMode:Text.Wrap; text:resendGroup.name }
+            }
+            Caption {
+                Layout.fillWidth:true; wrapMode:Text.Wrap; lineHeight:1.18
+                text:"后来入群的人也可能收到这条新消息。原消息和送达记录会保留。"
+            }
+            Caption {
+                objectName:"groupChanged"; Layout.fillWidth:true
+                visible:!resendGroup.ready; color:t.danger; wrapMode:Text.Wrap
+                text:"群信息有变化，请关闭后重新核对群成员。"
+            }
+        }
     }
     Sheet {
         id:rotation; modal:true; anchors.centerIn:parent; width:Math.min(460,win.width-48)
@@ -2297,8 +2328,11 @@ ApplicationWindow {
                                     Choice { symbol:"folder"; text:"另存为"; objectName:"saveAttachment"; visible:bubble.canSave
                                         onTriggered:attachmentExport.suggest(entry) }
                                     Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试"; onTriggered:chat.retry(entry.id) }
-                                    Choice { symbol:"send"; visible:chat.accounts && !!entry.resend; text:win.inGroup?"作为新消息发出":"重新发送"
-                                        onTriggered:{if(win.inGroup){resendGroup.message=entry.id;resendGroup.open()}else chat.resend(entry.id)} }
+                                    Choice { symbol:"send"; objectName:"resendMessage"
+                                        visible:chat.accounts && !!entry.resend && (!win.inGroup || !!chat.group.canSend)
+                                        text:win.inGroup ? "作为新消息发送" : "重新发送"
+                                        onTriggered:if (win.inGroup) resendGroup.ask(entry.id)
+                                                    else if (!chat.resend(entry.id)) win.inform("消息状态已变化，请重新查看。") }
                                 Choice { symbol:"info"; objectName:"openMessageInfo"; separate:true
                                     visible:chat.secure && !!entry.mine && !!entry.id; text:"消息详情"; onTriggered:win.showDelivery(entry.id) }
                                 }

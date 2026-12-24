@@ -1092,6 +1092,12 @@ void GroupProof::messaging() {
         return row.value("targets").toList().value(0).toMap().value("progress").toInt();
     };
     QTRY_COMPARE(prior(),2);
+    const auto confirmed=current(ga).value("epoch").toInteger();
+    const auto repeated=alice.resendGroup(room,confirmed,"Carol 加入前的正文",{});
+    QVERIFY(!repeated.isEmpty() && repeated!=beforeCarol);
+    QTRY_COMPARE(bob.groupHistory(room).value("rows").toList().size(),2);
+    QTRY_COMPARE(alice.groupHistory(room).value("rows").toList().value(1).toMap()
+                 .value("targets").toList().value(0).toMap().value("progress").toInt(),2);
     QVERIFY(alice.groupClear(room));
     QVERIFY(bob.groupClear(room));
     throttle=QDeadlineTimer(250);
@@ -1103,6 +1109,13 @@ void GroupProof::messaging() {
     QTRY_COMPARE(current(gb).value("epoch"),5);
     auto rows=[&](Messenger &client) { return client.groupHistory(room).value("rows").toList(); };
     QVERIFY(rows(carol).isEmpty());
+    {
+        QSignalSpy rejected(&alice,&Messenger::notice);
+        QVERIFY(alice.resendGroup(room,confirmed,"不应发送的内容",{}).isEmpty());
+        QCOMPARE(rejected.size(),1);
+        QCOMPARE(rejected.first().first().toString(),"group_epoch_mismatch");
+        QVERIFY(rows(alice).isEmpty());
+    }
     auto delivered=[&](Messenger &client,int index,int progress=2) {
         const auto targets=rows(client).value(index).toMap().value("targets").toList();
         return targets.size()==2 && std::all_of(targets.cbegin(),targets.cend(),[&](const auto &row) {

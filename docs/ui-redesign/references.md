@@ -37,3 +37,4 @@
 - Windows 通过 [SystemParametersInfoW 的 SPI_GETCLIENTAREAANIMATION](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) 只读查询动画偏好。客户端在窗口创建和[应用重新获得焦点](https://doc.qt.io/qt-6/qguiapplication.html#applicationStateChanged)时检查，沿用已有的 [QML 上下文](https://doc.qt.io/qt-6/qqmlcontext.html)。仅在系统值变化时更新，不向系统写设置。
 - 依据 [QString 的 UTF-16 字面量说明](https://doc.qt.io/qt-6/qstring.html)，将刷新热路径里的固定字段名在编译时构造。性能数据按同机 Release 构建实测。
 - 连接表单用 [QHostAddress::setAddress](https://doc.qt.io/qt-6/qhostaddress.html#setAddress) 识别第六版互联网地址（IPv6），用 [TextInput](https://doc.qt.io/qt-6/qml-qtquick-textinput.html) 的输入和回车事件切换焦点。纯本地拆分，证书选择、信任和连接仍用原有流程。
+- 参照 [Qt Quick Dialog 的 accept、done 和 close 的区别](https://doc.qt.io/qt-6/qml-qtquick-controls-dialog.html#done-method)，仅在明确接受后重新发送，Esc 关闭和点击空白不发送。

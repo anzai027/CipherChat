@@ -1153,19 +1153,24 @@ void Panel::retryFile() {
         if (!wire->retryFile()) emit wire->fileComplete("retry","blob_unavailable");
     });
 }
-bool Panel::resend(QString id) {
+bool Panel::resend(QString id,qint64 version) {
+    if (state!="online" || suspended || id.isEmpty()) return false;
     if (roomSelected) {
-        for (const auto &row : displayed()) if (row.value("id")==id && row.value("resend").toBool()) {
+        const auto current=group();
+        if (!current.value("canSend").toBool() || version<=0 || version!=current.value("epoch").toLongLong()) return false;
+        for (const auto &row : displayed()) if (row.value("account")==peer && row.value("mine").toBool() &&
+                row.value("id")==id && row.value("resend").toBool() && !row.value("fileEnvelope").toBool()) {
             const auto text=row.value("body").toString(), reply=row.value("reply").toString();
-            QMetaObject::invokeMethod(worker,[this,room=peer,text,reply]{
-                wire->sendGroup(room,text,reply);
+            QMetaObject::invokeMethod(worker,[this,room=peer,version,text,reply]{
+                wire->resendGroup(room,version,text,reply);
             });
             return true;
         }
         return false;
     }
+    if (version) return false;
     for (const auto &row : displayed())
-        if (row.value("account")==peer && row.value("id")==id && row.value("resend").toBool())
+        if (row.value("account")==peer && row.value("mine").toBool() && row.value("id")==id && row.value("resend").toBool())
             return submit(row.value("body").toString(),row.value("reply").toString());
     return false;
 }

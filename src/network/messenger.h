@@ -34,6 +34,7 @@ public:
     std::optional<BlobGroup> groupAttachment(const QString &room);
     QString sendGroup(const QString &room,const QString &text,const QString &reply={},
                       const Device::Group *expected=nullptr);
+    QString resendGroup(const QString &room,qint64 version,const QString &text,const QString &reply);
     bool retryGroup(const QString &id);
     QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={},const QString &sent={});
     void groupSeen(const QString &room);

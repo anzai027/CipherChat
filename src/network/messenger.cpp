@@ -486,6 +486,16 @@ std::optional<Messenger::BlobGroup> Messenger::groupAttachment(const QString &ro
     return BlobGroup{{state->group(),QUuid::createUuid(),state->epoch(),state->head()},peers};
 }
 
+QString Messenger::resendGroup(const QString &room,qint64 version,const QString &text,const QString &reply) {
+    // 在发送线程复查确认时的群版本。
+    const auto state=groups ? groups->state(QUuid(room)) : nullptr;
+    if (!state || version<=0 || state->epoch()!=version) {
+        emit notice("group_epoch_mismatch");
+        return {};
+    }
+    return sendGroup(room,text,reply);
+}
+
 QString Messenger::sendGroup(const QString &room,const QString &text,const QString &reply,const Device::Group *expected) {
     const auto state=groups ? groups->state(QUuid(room)) : nullptr;
     if (phase!=4 || !history || !state || state->closed() || token(state->group())!=room || groupBlocked.contains(room) ||

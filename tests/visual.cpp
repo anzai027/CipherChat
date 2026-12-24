@@ -3,6 +3,7 @@
 #include "panel.h"
 #include <QBuffer>
 #include <QPainter>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickImageProvider>
@@ -685,7 +686,10 @@ private slots:
         say(me,"确认中","unknown","送达结果未知 · 可重试");
         say(me,"上周的路线","expired","服务器密文已过期");
         say(me,"原设备","invalid","对方设备已更换 · 旧密文失效");
+        say(me,"要出发了","sending","等待确认");
         p.refresh();
+        QTRY_VERIFY(bubble("msg7") && bubble("msg7")->findChild<QQuickItem *>("receipt"));
+        QCOMPARE(bubble("msg7")->findChild<QQuickItem *>("receipt")->property("mark").toString(),"sending");
         QTRY_VERIFY(fits());
         shot("states");
         QSignalSpy resets(p.messages(),&QAbstractItemModel::modelReset);
@@ -1833,9 +1837,47 @@ private slots:
             shot("group-"+mode);
             escape(find("groupForm"));
         }
-        open("resendGroup");
+        p.groupRows[5]["resend"]=true;
+        p.groupRows[5]["mark"]="expired";
+        p.refresh();
+        QTRY_VERIFY(fits() && bubble("msg5"));
+        QPointer<QQuickItem> retry=bubble("msg5");
+        auto *resend=find("resendGroup");
+        QVERIFY(retry && resend);
+        auto *options=retry->findChild<QObject *>("messageMenu");
+        QVERIFY(options);
+        context(retry->mapToScene(QPointF(12,11)).toPoint());
+        QTRY_VERIFY(contained(options));
+        QTRY_VERIFY(locate("resendMessage"));
+        shot("resend-menu");
+        click(locate("resendMessage"));
+        record("02c-resend",450);
+        QTRY_VERIFY(contained(resend));
+        QVERIFY(resend->property("ready").toBool());
+        QCOMPARE(resend->property("message").toString(),"msg5");
+        QCOMPARE(resend->property("name").toString(),"周末山行计划");
+        QVERIFY(!p.resend("msg5"));
+        QVERIFY(!p.resend("msg5",3));
         shot("resend");
-        escape(find("resendGroup"));
+        p.rooms[room]["epoch"]=5;
+        emit p.changed();
+        QTRY_VERIFY(!resend->property("ready").toBool());
+        QVERIFY(locate("groupChanged"));
+        QVERIFY(locate("confirmSheet") && !locate("confirmSheet")->isEnabled());
+        QVERIFY(!p.resend("msg5",4));
+        shot("resend-changed");
+        escape(resend);
+        QTRY_VERIFY(resend->property("message").toString().isEmpty());
+        p.rooms[room]["canSend"]=false;
+        emit p.changed();
+        QVERIFY(retry && retry==bubble("msg5"));
+        context(retry->mapToScene(QPointF(12,11)).toPoint());
+        QTRY_VERIFY(contained(options));
+        QTRY_VERIFY(locate("chooseReply"));
+        QVERIFY(!locate("resendMessage"));
+        escape(options);
+        p.rooms[room]["canSend"]=true;
+        emit p.changed();
         view->setProperty("page","contacts");
         find("findFriend")->setProperty("text","dawn");
         QTRY_VERIFY(locate("friendRow"));
