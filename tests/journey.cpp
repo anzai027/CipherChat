@@ -845,10 +845,17 @@ private slots:
         end();
 
         begin(a,"away");
+        shot("before-away");
         click("nav-settings");
         click("devicesLink");
         click("signOut");
         QTRY_COMPARE(a.state(),"offline");
+        shot("signed-out");
+        const auto rows=a.panel.messages()->rowCount();
+        const auto peers=a.panel.contacts()->rowCount();
+        const auto chats=a.panel.conversations()->rowCount();
+        const bool selected=!a.panel.property("peer").toString().isEmpty();
+        qInfo()<<"signed out"<<rows<<peers<<chats<<selected;
         end();
         begin(b,"expiry");
         type("composer","返回时从南门走。");
@@ -899,6 +906,20 @@ private slots:
         type("password",password);
         enter();
         QTRY_COMPARE(a.state(),"online");
+        QTRY_VERIFY(a.panel.conversations()->rowCount()>=2);
+        QTRY_COMPARE(b.message(3).value("mark").toString(),"double");
+        auto unread=[&]{
+            auto *list=a.panel.conversations();
+            for (int i=0;i<list->rowCount();++i) {
+                const auto row=list->data(list->index(i),Qt::UserRole).toMap();
+                if (row.value("room")==key) return row.value("unread").toInt();
+            }
+            return -1;
+        };
+        QTRY_COMPARE(unread(),1);
+        shot("returned-session");
+        const bool reopened=!a.panel.property("peer").toString().isEmpty();
+        qInfo()<<"returned"<<a.panel.messages()->rowCount()<<reopened;
         shortcut(Qt::Key_K);
         QTRY_VERIFY(locate("filter") && locate("filter")->hasActiveFocus());
         type("filter","周末山行");
@@ -910,6 +931,8 @@ private slots:
         QCOMPARE(a.message(2).value("body").toString(),"返回时从南门走。");
         QTRY_VERIFY(b.message(3).value("mark")=="double" || b.message(3).value("mark")=="read");
         QCOMPARE(b.message(2).value("mark").toString(),"expired");
+        QTRY_COMPARE(b.message(3).value("mark").toString(),"read");
+        QTRY_COMPARE(unread(),0);
         shot("after-expiry");
         end();
 
@@ -917,6 +940,14 @@ private slots:
         begin(a,"leave-save");
         a.panel.select(b.id());
         QTRY_VERIFY(a.message(2).value("file").toBool());
+        const auto earlier=a.message(2);
+        qInfo()<<"old preview"<<earlier.value("fileVerified").toBool()<<!earlier.value("fileSource").toString().isEmpty();
+        auto *stream=locate("conversationMessages");
+        QVERIFY(stream);
+        QVERIFY(stream->setProperty("follow",false));
+        QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtBeginning"));
+        QTRY_VERIFY(locate("messageBubble",nullptr,earlier.value("id").toString()));
+        shot("reopened-files");
         auto *output=find("exportDialog");
         QVERIFY(output);
         QSignalSpy writes(output,SIGNAL(accepted()));
@@ -950,6 +981,13 @@ private slots:
         QVERIFY(output->property("destination").toString().isEmpty());
         QVERIFY(output->property("message").toString().isEmpty());
         QVERIFY(input->property("target").toString().isEmpty());
+        QCOMPARE(rows,0);
+        QCOMPARE(peers,0);
+        QCOMPARE(chats,0);
+        QVERIFY(!selected && !reopened);
+        QVERIFY(!earlier.value("fileVerified").toBool());
+        QVERIFY(earlier.value("fileSource").toString().isEmpty());
+        QVERIFY(earlier.value("filePreview").toString().isEmpty());
     }
 private:
     QQuickItem *groupRow(QQuickItem *parent,bool group=true) const {

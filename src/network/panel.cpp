@@ -139,7 +139,18 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             if (why=="closed") warnings.clear();
             online.clear(); details.clear();
             pendingRoom.clear(); cachedRoom.clear(); pages={};
-        resetMatches();
+            resetMatches();
+            if (accountMode && state=="offline") {
+                // 重新登录后由用户选择会话，自动重连保留原位置。
+                peer.clear(); number.clear(); trust.clear(); nick.clear();
+                roomSelected=false; incoming=0; cursor=0;
+                boundary.clear(); quoted.clear(); quote.clear(); needle.clear();
+                groupRows.clear(); rooms.clear(); groupStats.clear();
+                statistics.clear(); unread.clear();
+                authenticatedFiles.clear(); filePreviews.clear();
+                // 保留此资料内仍需确认或重试的发送，其余记录从加密历史取回。
+                history.removeIf([](const auto &row){ return !row.value("pending").toBool(); });
+            }
             ++revision;
             roomsAvailable=false;
             filesAvailable=false;
@@ -168,7 +179,9 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
                 emit changed();
                 return;
             }
-            if (stage=="authenticated") {
+            if (stage=="authenticated" && fileMessage.isEmpty()) {
+                fileStatus.clear();
+            } else if (stage=="authenticated") {
                 const bool again=authenticatedFiles.contains(fileMessage);
                 if (!again && authenticatedFiles.size()>=256) authenticatedFiles.erase(authenticatedFiles.begin());
                 authenticatedFiles.insert(fileMessage);
@@ -893,7 +906,13 @@ void Panel::clear(const QString &id,bool group) {
         });
     });
 }
-void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
+void Panel::logout() {
+    queue.clear(); recipient.clear(); fileMessage.clear(); fileStatus.clear();
+    QMetaObject::invokeMethod(worker,[this]{
+        wire->cancelFile();
+        wire->logout();
+    });
+}
 void Panel::select(QString id) {
     ++revision; pages={};
     boundary.clear();
@@ -1211,6 +1230,12 @@ void Panel::list() {
 
 void Panel::refresh(bool live) {
     using namespace Qt::Literals::StringLiterals;
+    if (accountMode && state=="offline") {
+        timeline={}; catalog.clear();
+        feed.replace({}); inbox.replace({}); roster.replace({});
+        emit changed();
+        return;
+    }
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
     for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());
     QList<QVariantMap> visible, people;

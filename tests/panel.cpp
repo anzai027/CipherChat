@@ -683,6 +683,27 @@ private slots:
         QVERIFY(alice.resend(expired));
         QTRY_COMPARE(status(),"服务器已保存 · 待送达");
         QVERIFY(alice.messages()->rowCount()>=2);
+        const auto pending=alice.messages()->data(alice.messages()->index(1),Qt::UserRole).toMap().value("id").toString();
+        QVERIFY(!pending.isEmpty() && pending!=expired);
+        alice.quoteMessage(expired,"之前的消息");
+        alice.logout();
+        QTRY_COMPARE(alice.property("state").toString(),"offline");
+        QCOMPARE(alice.messages()->rowCount(),0);
+        QCOMPARE(alice.conversations()->rowCount(),0);
+        QVERIFY(alice.property("peer").toString().isEmpty());
+        QVERIFY(alice.property("number").toString().isEmpty());
+        QVERIFY(alice.property("quote").toString().isEmpty());
+        alice.loginAccount("localhost",server.port(),cert+"/ca.pem",{},"lin",password,false);
+        QTRY_COMPARE(alice.property("state").toString(),"online");
+        QTRY_COMPARE(alice.contacts()->rowCount(),1);
+        QCOMPARE(alice.messages()->rowCount(),0);
+        alice.select(b);
+        QTRY_COMPARE(alice.messages()->rowCount(),2);
+        const auto record=[&](int i) { return alice.messages()->data(alice.messages()->index(i),Qt::UserRole).toMap(); };
+        QCOMPARE(record(0).value("id").toString(),expired);
+        QCOMPARE(record(0).value("mark").toString(),"expired");
+        QCOMPARE(record(1).value("id").toString(),pending);
+        QCOMPARE(record(1).value("mark").toString(),"saved");
         alice.logout();
         QTRY_COMPARE(alice.property("state").toString(),"offline");
     }

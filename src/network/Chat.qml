@@ -16,6 +16,7 @@ ApplicationWindow {
     readonly property var gate:typeof guard==="undefined" ? null : guard
     readonly property bool openSession:!gate || !gate.locked
     readonly property bool online:openSession && chat.state==="online"
+    property bool ending:false
     Connections {
         target:win.gate
         function onSwitched() { win.openCreated=false; groupForm.saved=null; win.drafts.clear(); body.clear(); picker.close(); connection.close(); win.cancelFiles(); lightbox.hide() }
@@ -279,7 +280,7 @@ ApplicationWindow {
         enter:Transition {
             NumberAnimation { property:"opacity"; from:0; to:1; duration:sheet.side ? t.slide : t.popup; easing.type:t.curve }
         }
-        exit:guest || win.online ? dismissing : null
+        exit:guest || (win.online && !win.ending) ? dismissing : null
         property Transition dismissing:Transition {
             NumberAnimation { property:"opacity"; to:0; duration:sheet.side ? t.appear : t.menu; easing.type:Easing.InCubic }
         }
@@ -767,6 +768,8 @@ ApplicationWindow {
             prefsNet.address=address; prefsNet.number=number; prefsNet.mode="custom"; prefsNet.path=certificate; nick.text=nickname
         }
         function onChanged() {
+            // 断线时先停用关闭动画，不等待其他绑定刷新。
+            win.ending=chat.state!=="online"
             win.changePeer(chat.peer ? (chat.accounts && chat.groupSelected ? "g/" : "p/")+chat.peer : "")
             anchor.restore()
             if (chat.accounts && chat.state==="online" && chat.profile.username && prefsNet.username!==chat.profile.username) {
