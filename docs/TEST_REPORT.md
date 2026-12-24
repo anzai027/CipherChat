@@ -821,3 +821,10 @@ ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_
 - 第一次干净目录构建为 `dbf5aaa08dc0968fb95534a75093fd38c355bae7`，本地分支 `refactor/desktop-premium-ui`，独立源码 build/q1。Windows x64 的 CMake Release 构建 195/195 完成。执行 `ctest --test-dir build/bp1 -j 1 --output-on-failure --no-tests=error --output-log build/clean-tests.log`，27/30，1967.70 秒，返回 8。群状态、延迟消息和重启恢复分别超时 33.15、30.04、45.11 秒。20 人群与群文件用例通过。保留首次结果。
 - 观察到群聊测试的事件循环存在数秒采样空档。普通计时与精确定时交替对照、失败步骤见[性能与渲染](ui-redesign/performance.md)。按桌面客户端的 500 毫秒周期统计群聊测试事件间隔，补充收发阶段和延迟场景的独立结果文件。没有改变产品、测试判定、收发重试或时限。
 - 执行 `cmake --build build/premium -j 6 --target groups_test` 编译成功。执行 `ctest --test-dir build/premium -j 1 --no-tests=error -R '^cipherchat\.(groups_state|group_delay|groups_crash|attachments_storage|attachments_large)$'`，5/5，88.11 秒。随后在相同条件用 `-R '^cipherchat\.(journey|groups_state|group_delay|groups_crash)$'`，4/4，78.40 秒。日志目录 build/ui/inspect-g7 和 inspect-g8。后续新候选在独立目录从头构建并做完整回归，结果和压缩包校验值随本机交付物记录。
+
+### 2026-12-25 · 第二次完整回归和设备恢复
+
+- 提交 `8a67ff44c5cf06a4c4a8a11fb982a5460efc48b0` 在干净源码 build/q2 和空目录 build/bp2 使用同一套 x64 工具链，195/195 步完成。执行 `ctest --test-dir build/bp2 -j 1 --output-on-failure --no-tests=error --output-log build/second-tests.log`，29/30，1882.72 秒，返回 8。群状态、延迟消息和重启恢复分别在 25.16、19.38、13.33 秒通过。设备恢复在原 tests/offline.cpp 第 287 行等候子进程提交申请时超过 5 秒断言，单项用时 16.54 秒。第一轮的同一项 33.97 秒通过。
+- 在本机临时目录拆分测量。恢复流程四组各 4/4。另用不联网的进程对照，连续启动 16 次，模拟空闲后 32 次。有 5 次在建立安全连接对象时耗时超过 1 秒，最长 6284 毫秒。此阶段不接入网络，不能反推线上连接耗时。方法、数据及局限见[性能记录](ui-redesign/performance.md)。
+- 设备恢复和群聊测试共用与 Windows 桌面一致的事件间隔采样，记录进程启动、提交、到达、回滚和后续送达。保留业务逻辑、证书校验、原断言和原超时。执行 `cmake --build build/premium -j 6 --target offline_test groups_test` 成功。执行 `ctest --test-dir build/premium -j 1 --no-tests=error -R '^cipherchat\.(device_recovery|groups_state|group_delay|groups_crash|journey)$'`，5/5，129.52 秒。日志 build/ui/inspect-r5。
+- 接着用同一命令改为 `-R '^cipherchat\.(offline|device_recovery|profile_workload|expiry|attachments_large|attachments_storage)$'`，6/6，181.97 秒。日志 build/ui/inspect-r6。两组设备恢复从提交测试输入到观察到换机申请都为 2282 毫秒。后一次计时器启动本身用去 2188 毫秒，已计入总耗时。完整候选回归与定向测试分别统计。

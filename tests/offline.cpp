@@ -1,4 +1,5 @@
 #include "accounts.h"
+#include "pulse.h"
 #include "messenger.h"
 #include "secure.h"
 #include "spool.h"
@@ -247,6 +248,8 @@ private slots:
     }
 
     void recoveryBarriers() {
+        Pulse pulse("recovery");
+        QVERIFY(pulse.start());
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
         const auto cert=folder.filePath("cert"), ca=cert+"/ca.pem", path=folder.filePath("accounts.sqlite");
@@ -278,13 +281,17 @@ private slots:
         // REC-02, REC-07
         host->tap.pause=true;
         QProcess child;
+        pulse.mark("launch");
         child.start(QCoreApplication::applicationFilePath(),
                     {"--recovery-child",vault,QString::number(port),ca});
         QVERIFY(child.waitForStarted());
+        pulse.mark("started");
         const auto input=QJsonDocument(QJsonObject{{"pass",password},{"code",code}}).toJson(QJsonDocument::Compact);
         QCOMPARE(child.write(input),input.size());
         child.closeWriteChannel();
+        pulse.mark("submitted");
         QTRY_VERIFY(host->tap.paused);
+        pulse.mark("received");
         QCOMPARE(host->accounts.profile(id),before);
         QCOMPARE(alice.trust(peer),"unverified");
         QVERIFY(!host->tap.wires.contains("Bob"));
@@ -299,6 +306,7 @@ private slots:
         QVERIFY(child.waitForFinished());
         QVERIFY(child.exitStatus()==QProcess::CrashExit || child.exitCode()!=0);
         QTRY_VERIFY(!host->tap.paused);
+        pulse.mark("interrupted");
         QCOMPARE(host->accounts.profile(id),before);
 
         // REC-03, REC-06
@@ -313,6 +321,7 @@ private slots:
         replacement->recoverAccount("localhost",port,ca,"bob",password,code);
         QTRY_COMPARE(failed.size(),1);
         QCOMPARE(failed.first().first().toString(),"recovery_storage");
+        pulse.mark("rollback");
         QCOMPARE(notReady.size(),0);
         QCOMPARE(host->accounts.profile(id),before);
         QCOMPARE(host->accounts.recoveryAccount("bob",password.toUtf8(),ticket),id);
@@ -333,6 +342,7 @@ private slots:
         replacement->recoverAccount("localhost",port,ca,"bob",password,code);
         QTRY_VERIFY(host->tap.paused);
         host->tap.release();
+        pulse.mark("release");
         QCOMPARE(host->accounts.profile(id).value("generation").toInteger(),2);
         QCOMPARE(directory.available(id),2);
         host.reset();
@@ -350,6 +360,7 @@ private slots:
         replacement->loginAccount("localhost",port,ca,{},"bob",password,false);
         QTRY_COMPARE(ready.size(),1);
         QCOMPARE(replacement->address(),peer);
+        pulse.mark("restored");
         QTRY_COMPARE(login.size(),2);
         QTRY_COMPARE(alice.trust(peer),"changed");
         QVERIFY(alice.replace(peer));
@@ -408,6 +419,7 @@ private slots:
             QTRY_COMPARE(received.size(),1);
             QTRY_COMPARE(delivered.size(),generation-1);
             QCOMPARE(delivered.last().first().toString(),message);
+            pulse.mark("delivered");
         }
     }
 
