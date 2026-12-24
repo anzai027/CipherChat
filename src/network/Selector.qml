@@ -13,7 +13,7 @@ ComboBox {
     background:Rectangle {
         color:box.hovered ? box.t.over : box.t.sunken
         radius:box.t.corner
-        border.color:box.visualFocus || box.popup.visible ? box.t.accent : "transparent"
+        border.color:box.visualFocus || box.popup.visible ? box.t.accent : Qt.alpha(box.t.accent,0)
         Behavior on border.color { ColorAnimation { duration:box.t.hover; easing.type:box.t.curve } }
     }
     contentItem:Label {
@@ -51,7 +51,7 @@ ComboBox {
                 width:16; height:16; anchors.verticalCenter:parent.verticalCenter; anchors.right:parent.right }
         }
         background:Rectangle {
-            radius:7; color:option.highlighted || option.hovered ? box.t.wash : "transparent"
+            radius:7; color:option.highlighted || option.hovered ? box.t.wash : Qt.alpha(box.t.wash,0)
             Behavior on color { enabled:!box.t.switching; ColorAnimation { duration:box.t.press; easing.type:box.t.curve } }
         }
     }

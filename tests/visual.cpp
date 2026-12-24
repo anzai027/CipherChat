@@ -1244,11 +1244,26 @@ private slots:
         view->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(view));
         QTRY_VERIFY(stream->property("atYEnd").toBool() || stream->property("contentHeight").toReal()<=stream->height());
+        auto *colors=find("chatColors");
+        QVERIFY(colors);
+        auto *header=locate("openDetails");
+        QVERIFY(header);
+        auto *surface=header->property("background").value<QQuickItem *>();
+        QVERIFY(surface);
+        const auto over=colors->property("over").value<QColor>();
+        const auto paint=[&] {return surface->property("color").value<QColor>();};
         shot("receipt-ready");
+        const auto title=header->mapToScene(header->boundingRect().center()).toPoint();
+        QTest::mouseMove(view,title);
+        QTRY_VERIFY(header->property("hovered").toBool());
+        QTRY_COMPARE(paint(),over);
+        shot("title-over");
         const auto point=receipt->mapToScene(receipt->boundingRect().center()).toPoint();
         QVERIFY(view->contentItem()->contains(point));
         QTest::mouseMove(view,point);
         record("01-hover",860);
+        QTRY_COMPARE(paint().alpha(),0);
+        QCOMPARE(paint().rgb(),over.rgb());
         QCOMPARE(receipt->mapToScene(receipt->boundingRect().center()).toPoint(),point);
         QTRY_VERIFY(tip->property("visible").toBool());
         shot("read-hint");
@@ -1266,7 +1281,13 @@ private slots:
         QCOMPARE(locate("missingTime")->property("text").toString(),"没有记录具体的送达和已读时间。");
         QVERIFY(find("dispatchTime")->property("text").toString().endsWith("15:33"));
         QVERIFY(p.targets.isEmpty());
+        const auto tone=[&](const QString &mark) {
+            const auto key=mark=="read" ? "read" : mark=="failed" || mark=="invalid" ? "danger" :
+                mark=="unknown" ? "warning" : "muted";
+            return colors->property(key).value<QColor>();
+        };
         shot("private-info");
+        QTRY_COMPARE(receipt->property("tint").value<QColor>(),tone("read"));
         for (const auto &[mark,label]:marks) {
             if (mark=="read" || mark=="double" || mark=="saved") continue;
             p.history[5]["mark"]=mark;
@@ -1277,6 +1298,7 @@ private slots:
             QVERIFY(!locate("readAt") && !locate("missingTime"));
             QVERIFY(find("dispatchTime")->property("text").toString().startsWith("尝试发送"));
             QVERIFY(!p.messageInfo.value("delivered").toBool() && !p.messageInfo.value("read").toBool());
+            QCOMPARE(receipt->property("tint").value<QColor>(),tone(mark));
             shot("info-"+mark);
         }
         p.history[5]["mark"]="read";

@@ -45,9 +45,9 @@ Button {
     background: Rectangle {
         radius: control.rail ? 13 : control.theme.corner
         border.color: control.visualFocus ? (control.rail ? control.theme.mint : control.theme.accent) : "transparent"
-        color: control.rail ? (control.checked ? control.theme.railActive : control.hovered ? "#20ffffff" : "transparent") :
-               !control.enabled ? "transparent" : control.primary ? control.theme.solid : control.down ? control.theme.pressed :
-               control.hovered || control.checked ? control.theme.over : "transparent"
+        color: control.rail ? (control.checked ? control.theme.railActive : control.hovered ? "#20ffffff" : "#00ffffff") :
+               !control.enabled ? Qt.alpha(control.theme.over,0) : control.primary ? control.theme.solid : control.down ? control.theme.pressed :
+               control.hovered || control.checked ? control.theme.over : Qt.alpha(control.theme.over,0)
         Behavior on color { enabled:control.animate && !control.theme.switching; ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
     }
 }

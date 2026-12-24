@@ -37,10 +37,12 @@ Item {
         contentItem:Label { text:receipt.explanation; color:receipt.t.panel; font.pixelSize:receipt.t.small }
     }
     readonly property bool trouble:["failed","invalid"].includes(mark)
-    property color tint:mark==="read" ? t.read : trouble ? t.danger : mark==="unknown" ? t.warning : t.muted
-    Behavior on tint {
-        enabled:receipt.animate && !receipt.t.switching
-        ColorAnimation { duration:receipt.t.select; easing.type:receipt.t.curve }
+    property real seen:mark==="read" ? 1 : 0
+    readonly property color tint:trouble ? t.danger : mark==="unknown" ? t.warning :
+                                 mark==="read" ? Qt.tint(t.muted,Qt.alpha(t.read,seen)) : t.muted
+    Behavior on seen {
+        enabled:targetValue===1 && receipt.animate
+        NumberAnimation { duration:receipt.t.select; easing.type:receipt.t.curve }
     }
     property string previous:""
     onMarkChanged:{

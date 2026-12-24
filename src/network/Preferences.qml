@@ -95,7 +95,7 @@ RowLayout {
                 font.weight:link.checked ? page.t.bold : Font.Normal; elide:Text.ElideRight }
         }
         background:Rectangle { radius:10
-            color:link.checked ? page.t.wash : link.hovered || link.visualFocus ? page.t.over : "transparent"
+            color:link.checked ? page.t.wash : link.hovered || link.visualFocus ? page.t.over : Qt.alpha(page.t.over,0)
             Behavior on color { enabled:!page.t.switching; ColorAnimation { duration:page.t.hover; easing.type:page.t.curve } } }
     }
     Rectangle {

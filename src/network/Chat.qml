@@ -387,7 +387,7 @@ ApplicationWindow {
             Rectangle {
                 y:choice.extra; width:parent.width; height:parent.height-y; radius:7
                 color:choice.highlighted || choice.hovered ?
-                    (choice.danger ? Qt.alpha(t.danger,0.10) : t.wash) : "transparent"
+                    (choice.danger ? Qt.alpha(t.danger,0.10) : t.wash) : Qt.alpha(choice.danger ? t.danger : t.wash,0)
                 Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.press; easing.type:t.curve } }
             }
         }
@@ -406,7 +406,7 @@ ApplicationWindow {
             Glyph { symbol:"chevron-right"; tint:t.muted; Layout.preferredWidth:15; Layout.preferredHeight:15 }
         }
         background:Rectangle {
-            color:cmd.down ? t.pressed : cmd.visualFocus || cmd.hovered ? t.over : "transparent"; radius:t.corner
+            color:cmd.down ? t.pressed : cmd.visualFocus || cmd.hovered ? t.over : Qt.alpha(t.over,0); radius:t.corner
             Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } }
         }
     }
@@ -634,7 +634,7 @@ ApplicationWindow {
         implicitHeight:34; leftPadding:31; hoverEnabled:true
         indicator:Rectangle {
             x:4; anchors.verticalCenter:parent.verticalCenter; width:18; height:18; radius:5
-            color:check.checked ? t.solid : "transparent"
+            color:check.checked ? t.solid : Qt.alpha(t.solid,0)
             border.color:check.checked ? t.solid : check.visualFocus || check.hovered ? t.accent : t.muted
             Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } }
             Glyph { symbol:"tick"; tint:t.solidText; anchors.centerIn:parent; width:15; height:15
@@ -1014,7 +1014,7 @@ ApplicationWindow {
                     }
                     Keys.onMenuPressed:tools.near(member)
                     function change(action,text) { groupConfirm.ask(action,modelData.account,text,label) }
-                    background:Rectangle { radius:t.corner; color:member.hovered || member.visualFocus ? t.over : "transparent"
+                    background:Rectangle { radius:t.corner; color:member.hovered || member.visualFocus ? t.over : Qt.alpha(t.over,0)
                         Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } } }
                     contentItem:RowLayout {
                         spacing:12
@@ -2041,7 +2041,7 @@ ApplicationWindow {
                         anchors.fill:parent; anchors.leftMargin:win.inset-8; anchors.rightMargin:win.inset-4; spacing:4
                     ItemDelegate {
                         objectName:"openDetails"; Accessible.name:"聊天详情"; Layout.fillWidth:true; enabled:chat.accounts && !!chat.peer
-                        background:Rectangle { color:parent.hovered || parent.visualFocus ? t.over : "transparent"; radius:t.corner
+                        background:Rectangle { color:parent.hovered || parent.visualFocus ? t.over : Qt.alpha(t.over,0); radius:t.corner
                             Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } } }
                         contentItem:RowLayout {
                             spacing:12
