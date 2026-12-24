@@ -554,11 +554,17 @@ private slots:
         shot("draft");
         auto *room=groupRow(view->contentItem());
         QVERIFY(room);
+        QVERIFY(!locate("previewName",room) && !locate("receipt",room));
+        QVERIFY(locate("previewText",room));
+        QCOMPARE(locate("previewText",room)->property("text").toString(),"草稿");
         QTest::mouseClick(view,Qt::LeftButton,{},room->mapToScene(room->boundingRect().center()).toPoint());
         step.clicks<<"groupRow";
         QTRY_COMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
         QTRY_COMPARE(b.panel.messages()->rowCount(),1);
         QCOMPARE(b.message(0).value("body").toString(),"明早六点在北门碰面。");
+        QTRY_VERIFY(locate("previewName",room) && locate("receipt",room));
+        QCOMPARE(locate("previewName",room)->property("text").toString(),"我");
+        QVERIFY(locate("previewText",room)->property("text").toString().contains("明早六点"));
         shot("returned");
         end();
         begin(b,"profile");

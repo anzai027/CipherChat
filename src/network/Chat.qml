@@ -1716,6 +1716,7 @@ ApplicationWindow {
                         readonly property bool selected:chat.accounts ? !!entry.selected : chat.peer===entry.name
                         readonly property bool candidate:options.visible || (searchBox.choosing && ListView.isCurrentItem)
                         readonly property bool reveal:hovered || visualFocus || more.activeFocus
+                        readonly property bool draft:win.draftRevision>=0 && !tile.selected && win.drafts.has(entry.key)
                         readonly property int diameter:win.compact ? 40 : t.face
                         width:ListView.view.width
                         height:win.compact ? 62 : t.row
@@ -1754,11 +1755,12 @@ ApplicationWindow {
                                         text:entry.name; font.pixelSize:win.compact ? t.body : t.message; font.weight:t.bold
                                         color:t.ink; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText
                                     }
-                            MessageStatus {
-                                visible:!!entry.mark; Layout.preferredWidth:17; Layout.preferredHeight:17
-                                t:win.colors; mark:entry.mark || ""; group:!!entry.group
-                                animate:false
-                            }
+                                    MessageStatus {
+                                        visible:!!entry.mark && !tile.draft && !entry.invited
+                                        Layout.preferredWidth:17; Layout.preferredHeight:17
+                                        t:win.colors; mark:entry.mark || ""; group:!!entry.group
+                                        animate:false
+                                    }
                                     Caption {
                                         color:entry.unread>0 && !entry.muted ? t.accent : t.muted
                                         text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),
@@ -1768,13 +1770,26 @@ ApplicationWindow {
                                 }
                                 RowLayout {
                                     Layout.fillWidth:true; spacing:4
-                                    Caption {
-                                        Layout.fillWidth:true; elide:Text.ElideRight; maximumLineCount:1
-                                        font.pixelSize:t.caption
-                                        readonly property bool pending:win.draftRevision>=0 && !entry.selected && win.drafts.has(entry.key)
-                                        color:pending ? t.accent : t.muted
-                                        text:pending ? "草稿" : entry.invited ? "入群邀请" : entry.preview ||
-                                             (entry.group ? (entry.joined ? (entry.members||[]).length+" 位成员" : "历史群聊") : entry.online ? "在线" : "离线")
+                                    Item {
+                                        Layout.fillWidth:true; implicitHeight:excerpt.implicitHeight
+                                        Caption {
+                                            id:byline; objectName:"previewName"
+                                            text:!tile.draft && !entry.invited && entry.group && entry.preview ? entry.author || "" : ""
+                                            visible:!!text; color:t.accent; font.pixelSize:t.caption
+                                            readonly property bool fits:implicitWidth+66<=parent.width && implicitWidth<=parent.width/2
+                                            width:!visible ? 0 : fits ? Math.ceil(implicitWidth) : Math.min(implicitWidth,Math.floor(parent.width*0.38))
+                                            elide:Text.ElideRight; maximumLineCount:1
+                                        }
+                                        Caption {
+                                            id:excerpt; objectName:"previewText"
+                                            x:byline.width; width:Math.max(0,parent.width-x)
+                                            elide:Text.ElideRight; maximumLineCount:1
+                                            font.pixelSize:t.caption; color:tile.draft ? t.accent : t.muted
+                                            text:tile.draft ? "草稿" : entry.invited ? "入群邀请" : entry.preview ?
+                                                (byline.text ? "：" : "")+entry.preview :
+                                                entry.group ? (entry.joined ? (entry.members||[]).length+" 位成员" : "历史群聊") :
+                                                entry.online ? "在线" : "离线"
+                                        }
                                     }
                                     Glyph { visible:!!entry.muted && !tile.reveal; symbol:"bell-off"; tint:t.muted; Layout.preferredWidth:14; Layout.preferredHeight:14 }
                                     Glyph { visible:!!entry.pinned && !tile.reveal; symbol:"pin"; tint:t.muted; Layout.preferredWidth:14; Layout.preferredHeight:14 }

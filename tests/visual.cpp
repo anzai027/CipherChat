@@ -1302,6 +1302,52 @@ private slots:
         qInfo()<<"shortened"<<16<<"stale"<<stale<<"early"<<early;
         QCOMPARE(stale,0);
         QCOMPARE(early,0);
+        p.names[lin]="沿着湖边走走停停的摄影爱好者";
+        auto group=p.groupStats.value(room).toMap();
+        group["preview"]="北门见，不要走错啦";
+        p.groupStats[room]=group;
+        auto own=p.groupStats.value("film").toMap();
+        own["author"]=me;
+        own["message"]="sample";
+        own["progress"]=2;
+        p.groupStats["film"]=own;
+        conversation(false);
+        QTRY_VERIFY(fits());
+        QTest::mouseMove(view,QPoint(2,2));
+        const auto *inbox=find("chats");
+        QVERIFY(inbox);
+        auto *content=inbox->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content);
+        const auto pinned=[&]() -> QQuickItem * {
+            for (auto *tile:content->childItems())
+                if (tile->objectName()=="conversationRow" && tile->isVisible() &&
+                    tile->property("entry").toMap().value("room")==room) return tile;
+            return nullptr;
+        };
+        const auto check=[&] {
+            auto *tile=pinned();
+            const auto *name=tile ? locate("previewName",tile) : nullptr;
+            const auto *body=tile ? locate("previewText",tile) : nullptr;
+            return tile && name && body &&
+                name->property("truncated").toBool() && body->property("text").toString().startsWith("：北门见") &&
+                body->width()>=66 && name->width()<=body->width() &&
+                name->mapToScene({name->width(),0}).x()<=body->mapToScene({0,0}).x()+1;
+        };
+        shot("summary");
+        QTRY_VERIFY(check());
+        view->setProperty("night",true);
+        size(700,520);
+        shot("summary-small");
+        QTRY_VERIFY(check());
+        size(800,600);
+        view->setProperty("night",false);
+        p.names[lin]="Leo Chen";
+        p.refresh();
+        QTRY_VERIFY(pinned() && locate("previewName",pinned()) &&
+                    locate("previewName",pinned())->property("text")=="Leo Chen" &&
+                    !locate("previewName",pinned())->property("truncated").toBool());
+        seed();
+        p.refresh();
     }
 
     void contrast() {

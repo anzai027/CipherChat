@@ -1259,10 +1259,9 @@ void Panel::refresh(bool live) {
         row[u"security"_s]=group ? (row.value(u"canSend"_s).toBool() ? "verified" : "check") :
             (row.value(u"selected"_s).toBool() ? trust : QStringLiteral("unknown"));
         const auto author=stats.value(u"author"_s).toString();
-        row[u"author"_s]=author==owner ? nick : names.value(author,QStringLiteral("群成员"));
-        auto text=stats.value(u"preview"_s).toString();
-        if (group && !text.isEmpty()) text.prepend(row.value(u"author"_s).toString()+"：");
-        row[u"preview"_s]=text;
+        if (group && !author.isEmpty())
+            row[u"author"_s]=author==owner ? QStringLiteral("我") : names.value(author,QStringLiteral("群成员"));
+        row[u"preview"_s]=stats.value(u"preview"_s).toString();
         if (group && !row.contains(u"faces"_s)) row[u"faces"_s]=faces(row);
         const auto message=stats.value(u"message"_s).toString();
         if (!message.isEmpty()) {
