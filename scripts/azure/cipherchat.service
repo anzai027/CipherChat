@@ -1,0 +1,43 @@
+[Unit]
+Description=CipherChat Signal server
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=cipherchat
+Group=cipherchat
+EnvironmentFile=/etc/cipherchat/listen.env
+Environment=CIPHERCHAT_SERVER_DATA=/var/lib/cipherchat
+WorkingDirectory=/var/lib/cipherchat
+StateDirectory=cipherchat
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/opt/cipherchat/current/chat_server /etc/cipherchat/server.pem /etc/cipherchat/server.key 18443
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryHigh=320M
+MemoryMax=448M
+TasksMax=64
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=60
+
+[Install]
+WantedBy=multi-user.target
