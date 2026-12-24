@@ -218,7 +218,7 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
         matrix:800x600 cycles alignment catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
     add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit caret
         -o "${CMAKE_BINARY_DIR}/ui_exit-results.txt,txt" -o -,txt)
-    add_test(NAME cipherchat.ui_files COMMAND visual_test attachments
+    add_test(NAME cipherchat.ui_files COMMAND visual_test attachments mosaics
         -o "${CMAKE_BINARY_DIR}/ui_files-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.visual cipherchat.ui_exit cipherchat.ui_files PROPERTIES TIMEOUT 90
         ENVIRONMENT "QT_QUICK_BACKEND=software"

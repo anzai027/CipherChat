@@ -9,7 +9,7 @@ Item {
     property string key: ""
     property bool online: false
     property color rim: t.panel
-    readonly property bool tiny:width<28
+    property bool tiny:width<28
     property bool reactive: true
     readonly property var badge: t.art ? t.art.badge(key,name,glyph) :
         ({text:glyph || name.slice(0,1).toUpperCase(), wide:false,tone:0})

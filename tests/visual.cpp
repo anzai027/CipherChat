@@ -3,6 +3,7 @@
 #include "frames.h"
 #include "panel.h"
 #include <QBuffer>
+#include <QLineF>
 #include <QPainter>
 #include <QPointer>
 #include <QQmlApplicationEngine>
@@ -1197,6 +1198,103 @@ private slots:
         QVERIFY(guard->enabled());
         QCOMPARE(guard->interval(),5);
         QVERIFY(guard->configure(pin,{},0,true));
+    }
+
+    void mosaics() {
+        auto &p=*panel;
+        seed();
+        size(1024,680);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        auto check=[&](int count,bool details=false) {
+            QList<QQuickItem *> badges;
+            const auto collect=[&](auto &&visit,QQuickItem *item)->void {
+                if (!item->isVisible()) return;
+                if (item->objectName()=="groupBadge" && item->property("key").toString()=="g/"+room)
+                    badges.append(item);
+                for (auto *part:item->childItems()) visit(visit,part);
+            };
+            collect(collect,view->contentItem());
+            QCOMPARE(badges.size(),details ? 3 : 2);
+            for (auto *badge:badges) {
+                QCOMPARE(badge->property("count").toInt(),qMin(4,count));
+                QList<QPointF> centers;
+                for (auto *part:badge->childItems()) {
+                    if (!part->property("person").isValid() || !part->isVisible()) continue;
+                    const auto center=part->position()+part->boundingRect().center();
+                    const auto edge=part->width();
+                    QVERIFY(edge>0);
+                    QVERIFY(badge->boundingRect().contains(part->boundingRect().translated(part->position())));
+                    // 中心六成留给缩写，不被其他圆盖住。
+                    for (const auto &point:centers)
+                        QVERIFY(QLineF(point,center).length()>=edge*0.8);
+                    centers.append(center);
+                    QVERIFY(!part->childItems().isEmpty());
+                    QVERIFY(part->childItems().first()->property("tiny").toBool());
+                }
+                QCOMPARE(centers.size(),qMin(4,count));
+            }
+        };
+        const auto all=p.rooms.value(room).value("members").toList();
+        auto members=all;
+        members.append(p.details["jade"]);
+        members.append(p.details["jules"]);
+        const auto now=QDateTime(QDate::currentDate(),QTime(15,18));
+        auto add=[&](const QString &id,const QString &title,int count) {
+            auto entry=p.rooms.value(room);
+            entry["name"]=title;
+            entry["room"]=id;
+            entry["members"]=members.mid(0,count);
+            p.rooms[id]=entry;
+            p.groupStats[id]=QVariantMap{{"last",now.addSecs(-count*60).toMSecsSinceEpoch()},
+                {"preview","明天见！"},{"author",lin},{"pinned",true}};
+        };
+        add("garden","花园读书会",4);
+        add("lake","环湖小队",6);
+        add("film","城市摄影小组",3);
+        p.rooms[room]["members"]=all.mid(0,2);
+        conversation(true);
+        p.groupRows.resize(3);
+        recap();
+        p.refresh();
+        QTRY_VERIFY(fits() && locate("openDetails"));
+        shot("pair");
+        check(2);
+        click(locate("openDetails"));
+        record("01-pair",510);
+        auto *drawer=find("members");
+        QVERIFY(drawer);
+        QTRY_VERIFY(contained(drawer));
+        shot("pair-members");
+        check(2,true);
+        for (int n:{3,4,6,2}) {
+            p.rooms[room]["members"]=members.mid(0,n);
+            p.refresh();
+            QCOMPARE(p.group().value("faces").toList().size(),n);
+            if (n==4) {
+                view->setProperty("night",true);
+                record("02-crowd",580);
+            }
+            shot("size-"+QString::number(n));
+            check(n,true);
+        }
+        escape(drawer);
+        const auto image=temp.filePath("trees.png");
+        QVERIFY(landscape().save(image));
+        QVERIFY(p.images.replace("p/"+me,QUrl::fromLocalFile(image)).isEmpty());
+        shot("pair-portrait");
+        check(2);
+        QVERIFY(p.images.replace("g/"+room,QUrl::fromLocalFile(image)).isEmpty());
+        shot("pair-custom");
+        check(0);
+        QVERIFY(p.images.replace("g/"+room,{}).isEmpty());
+        QVERIFY(p.images.replace("p/"+me,{}).isEmpty());
+        size(800,600);
+        QTRY_VERIFY(fits());
+        shot("pair-small");
+        check(2);
+        view->setProperty("night",false);
+        size(1280,720);
     }
 
     void receipts() {

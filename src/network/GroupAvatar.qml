@@ -2,6 +2,7 @@ import QtQuick
 
 Item {
     id: mosaic
+    objectName:"groupBadge"
     required property var t
     required property var faces
     property string key: ""
@@ -27,7 +28,7 @@ Item {
             readonly property int n:mosaic.count
             readonly property var person:mosaic.faces[Math.floor(index*mosaic.faces.length/Math.max(1,n))] || ({})
             readonly property real unit:mosaic.width
-            width:Math.round(unit*(n===2 ? 0.71 : n===3 ? 0.57 : 0.51))
+            width:Math.round(unit*(n===2 ? 0.61 : n===3 ? 0.54 : 0.51))
             height:width
             x:(n===3 && index===0) ? (unit-width)/2 : (n===3 ? index===2 : index%2) ? unit-width : 0
             y:(n===2 && index===0) || (n===3 && index===0) || (n===4 && index<2) ? 0 : unit-height
@@ -39,6 +40,7 @@ Item {
                 anchors.fill:parent
                 anchors.margins:0.8
                 reactive:false
+                tiny:true
                 key:person.account ? "p/"+person.account : ""
                 name:person.name || "?"
                 glyph:person.avatar || ""
