@@ -270,7 +270,7 @@ ApplicationWindow {
     property alias night: prefs.night
     readonly property var colors:t
     readonly property bool simplified:t.reduced
-    Theme { id:t; objectName:"chatColors"; dark:prefs.night; art:chat.accounts ? chat.art : null; reduced:prefs.reduced || win.systemReduced || Qt.application.arguments.includes("--reduce-motion") }
+    Theme { id:t; objectName:"chatColors"; dark:prefs.night; art:chat.accounts ? chat.art : null; reduced:prefs.reduced || win.systemReduced }
     background: Rectangle { color:t.canvas }
     palette.window:t.panel
     palette.highlightedText:t.solidText
@@ -2368,7 +2368,7 @@ ApplicationWindow {
                 }
             }
             Preferences {
-                id:configuration; objectName:"settings"; t:win.colors; client:chat; prefs:win.preferences; gate:win.gate; info:win.info
+                id:configuration; objectName:"settings"; managed:win.systemReduced; t:win.colors; client:chat; prefs:win.preferences; gate:win.gate; info:win.info
                 onProfile:profileDialog.open()
                 onPassword:passwordDialog.open()
                 onLock:lockForm.open()

@@ -10,8 +10,9 @@ void Rows::reconcile(const QList<QVariantMap> &items) {
             return;
         }
         const auto &item=items.at(i);
+        const auto key=item.value(QStringLiteral("key"));
         int j=i;
-        while (j<rows.size() && rows.at(j).value("key")!=item.value("key")) ++j;
+        while (j<rows.size() && rows.at(j).value(QStringLiteral("key"))!=key) ++j;
         if (j==rows.size()) {
             beginInsertRows({},i,i);
             rows.insert(i,item);
@@ -34,13 +35,14 @@ void Rows::reconcile(const QList<QVariantMap> &items) {
 
 // 只为实时追加发出插入信号，补历史和换会话保持静态。
 void Rows::present(const QList<QVariantMap> &items,bool live) {
+    using namespace Qt::Literals::StringLiterals;
     if (items.size()<rows.size() || (!live && items.size()!=rows.size())) return replace(items);
     for (int i=0;i<rows.size();++i) {
         const auto &old=rows.at(i);
         const auto &next=items.at(i);
         if (old.isSharedWith(next)) continue;
-        if (old.value("id")!=next.value("id") || old.value("account")!=next.value("account") ||
-            old.value("mine")!=next.value("mine") || old.value("author")!=next.value("author"))
+        if (old.value(u"id"_s)!=next.value(u"id"_s) || old.value(u"account"_s)!=next.value(u"account"_s) ||
+            old.value(u"mine"_s)!=next.value(u"mine"_s) || old.value(u"author"_s)!=next.value(u"author"_s))
             return replace(items);
     }
     for (int i=0;i<rows.size();++i)

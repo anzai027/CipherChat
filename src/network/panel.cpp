@@ -375,6 +375,29 @@ QVariantMap Panel::contact() const {
     return row;
 }
 namespace {
+// 排序前只读一次各行的置顶、时间和同时间排序字段。
+void arrange(QList<QVariantMap> &rows,const QString &field) {
+    using namespace Qt::Literals::StringLiterals;
+    if (rows.size()<2) return;
+    struct Rank {
+        bool pinned;
+        qint64 stamp;
+        QString key;
+        QVariantMap row;
+    };
+    QList<Rank> ranks;
+    ranks.reserve(rows.size());
+    for (auto &row:rows)
+        ranks.append({row.value(u"pinned"_s).toBool(),row.value(u"last"_s).toLongLong(),
+                      row.value(field).toString(),std::move(row)});
+    std::sort(ranks.begin(),ranks.end(),[](const auto &a,const auto &b) {
+        if (a.pinned!=b.pinned) return a.pinned;
+        if (a.stamp!=b.stamp) return a.stamp>b.stamp;
+        return a.key<b.key;
+    });
+    for (qsizetype i=0;i<ranks.size();++i) rows[i]=std::move(ranks[i].row);
+}
+
 QVariantList faces(const QVariantMap &room) {
     auto members=room.value("members").toList();
     std::sort(members.begin(),members.end(),[](const QVariant &a,const QVariant &b){
@@ -1145,83 +1168,82 @@ QVariantMap Panel::filtered(QString text,int index) const {
 }
 
 void Panel::list() {
+    using namespace Qt::Literals::StringLiterals;
     if (needle.isEmpty()) return inbox.reconcile(catalog);
     QList<QVariantMap> hits;
     for (const auto &row:std::as_const(catalog))
-        if (row.value("name").toString().contains(needle,Qt::CaseInsensitive) ||
-            row.value("username").toString().contains(needle,Qt::CaseInsensitive)) hits.append(row);
+        if (row.value(u"name"_s).toString().contains(needle,Qt::CaseInsensitive) ||
+            row.value(u"username"_s).toString().contains(needle,Qt::CaseInsensitive)) hits.append(row);
     inbox.reconcile(hits);
 }
 
 void Panel::refresh(bool live) {
+    using namespace Qt::Literals::StringLiterals;
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
     for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());
     QList<QVariantMap> visible, people;
+    if (!roomSelected) visible.reserve(history.size());
     QHash<QString,QString> marks;
     for (const auto &row : std::as_const(history)) {
-        const auto account=row.value("account").toString(); retained.insert(account);
+        const auto account=row.value(u"account"_s).toString(); retained.insert(account);
         if (!roomSelected && account==peer) visible.append(row);
-        if (row.value("mine").toBool() && row.contains("mark") &&
-            row.value("id")==statistics.value(account).toMap().value("message"))
-            marks.insert(account,row.value("mark").toString());
+        if (row.value(u"mine"_s).toBool() && row.contains(u"mark"_s) &&
+            row.value(u"id"_s)==statistics.value(account).toMap().value(u"message"_s))
+            marks.insert(account,row.value(u"mark"_s).toString());
     }
     for (auto it=names.begin(); it!=names.end();) {
         if (!retained.contains(it.key())) { unread.remove(it.key()); it=names.erase(it); } else ++it;
     }
+    people.reserve(retained.size());
     for (const auto &id : retained) {
         const auto status=statistics.value(id).toMap();
-        people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},
-                       {"avatar",details.value(id).value("avatar")},{"username",details.value(id).value("username")},{"unread",accountMode ? status.value("unread").toInt() : unread.value(id)},
-                       {"pinned",status.value("pinned")},{"muted",status.value("muted")},{"last",status.value("last")}});
+        const auto contact=details.value(id);
+        people.append({{u"account"_s,id},{u"name"_s,names.value(id,id)},{u"online"_s,online.contains(id)},
+                       {u"avatar"_s,contact.value(u"avatar"_s)},{u"username"_s,contact.value(u"username"_s)},
+                       {u"unread"_s,accountMode ? status.value(u"unread"_s).toInt() : unread.value(id)},
+                       {u"pinned"_s,status.value(u"pinned"_s)},{u"muted"_s,status.value(u"muted"_s)},{u"last"_s,status.value(u"last"_s)}});
     }
-    std::sort(people.begin(),people.end(),[](const auto &a,const auto &b){
-        if (a.value("pinned").toBool()!=b.value("pinned").toBool()) return a.value("pinned").toBool();
-        if (a.value("last").toLongLong()!=b.value("last").toLongLong()) return a.value("last").toLongLong()>b.value("last").toLongLong();
-        return a.value("name").toString()<b.value("name").toString();
-    });
+    arrange(people,u"name"_s);
     auto rows=roomSelected ? groupRows : visible;
     if (pages.open) {
         updatePages(rows);
         rows=pages.rows;
     }
-    for (auto &row : rows) if (row.value("fileEnvelope").toBool()) {
-        if (row.value("mine").toBool()) row["status"]=QStringLiteral("附件描述 · ")+row.value("status").toString();
-        const auto key=peer+"/"+row.value("id").toString();
-        row["fileVerified"]=authenticatedFiles.contains(key);
-        row["filePreview"]=filePreviews.value(key);
+    for (auto &row : rows) if (row.value(u"fileEnvelope"_s).toBool()) {
+        if (row.value(u"mine"_s).toBool()) row[u"status"_s]=QStringLiteral("附件描述 · ")+row.value(u"status"_s).toString();
+        const auto key=peer+"/"+row.value(u"id"_s).toString();
+        row[u"fileVerified"_s]=authenticatedFiles.contains(key);
+        row[u"filePreview"_s]=filePreviews.value(key);
     }
     QList<QVariantMap> items;
+    items.reserve(people.size()+rooms.size());
+    const auto owner=profile.value(u"account"_s).toString();
     auto include=[&](QVariantMap row,bool group) {
-        const auto id=row.value(group ? "room" : "account").toString();
+        const auto id=row.value(group ? u"room"_s : u"account"_s).toString();
         const auto stats=(group ? groupStats : statistics).value(id).toMap();
-        row["key"]=(group ? "g/" : "p/")+id;
-        row["group"]=group;
-        row["selected"]=roomSelected==group && peer==id;
-        row["security"]=group ? (row.value("canSend").toBool() ? "verified" : "check") :
-            (row.value("selected").toBool() ? trust : QStringLiteral("unknown"));
-        const auto author=stats.value("author").toString();
-        row["author"]=author==profile.value("account").toString() ? nick : names.value(author,QStringLiteral("群成员"));
-        auto text=stats.value("preview").toString();
-        if (group && !text.isEmpty()) text.prepend(row.value("author").toString()+"：");
-        row["preview"]=text;
-        if (group && !row.contains("faces")) row["faces"]=faces(row);
-        const auto message=stats.value("message").toString();
+        row[u"key"_s]=(group ? "g/" : "p/")+id;
+        row[u"group"_s]=group;
+        row[u"selected"_s]=roomSelected==group && peer==id;
+        row[u"security"_s]=group ? (row.value(u"canSend"_s).toBool() ? "verified" : "check") :
+            (row.value(u"selected"_s).toBool() ? trust : QStringLiteral("unknown"));
+        const auto author=stats.value(u"author"_s).toString();
+        row[u"author"_s]=author==owner ? nick : names.value(author,QStringLiteral("群成员"));
+        auto text=stats.value(u"preview"_s).toString();
+        if (group && !text.isEmpty()) text.prepend(row.value(u"author"_s).toString()+"：");
+        row[u"preview"_s]=text;
+        if (group && !row.contains(u"faces"_s)) row[u"faces"_s]=faces(row);
+        const auto message=stats.value(u"message"_s).toString();
         if (!message.isEmpty()) {
-            const int progress=stats.value("progress").toInt();
-            row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
+            const int progress=stats.value(u"progress"_s).toInt();
+            row[u"mark"_s]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
                 progress<0 ? (progress==-1 ? "expired" : "invalid") : "unknown";
-            if (!group && marks.contains(id)) row["mark"]=marks.value(id);
+            if (!group && marks.contains(id)) row[u"mark"_s]=marks.value(id);
         }
         items.append(row);
     };
     for (const auto &row : std::as_const(people)) include(row,false);
     for (const auto &room : groups()) include(room.toMap(),true);
-    std::sort(items.begin(),items.end(),[](const auto &a,const auto &b){
-        if (a.value("pinned").toBool()!=b.value("pinned").toBool()) return a.value("pinned").toBool();
-        if (a.value("last").toLongLong()!=b.value("last").toLongLong())
-            return a.value("last").toLongLong()>b.value("last").toLongLong();
-        return a.value("key").toString()<b.value("key").toString();
-    });
+    arrange(items,u"key"_s);
     catalog=std::move(items);
     list();
     roster.replace(people);
@@ -1239,9 +1261,10 @@ void Panel::refresh(bool live) {
 }
 
 void Panel::present(QList<QVariantMap> rows,bool live) {
+    using namespace Qt::Literals::StringLiterals;
     const auto today=QDate::currentDate();
     const auto target=(roomSelected ? "g/" : "p/")+peer;
-    const auto owner=profile.value("account").toString();
+    const auto owner=profile.value(u"account"_s).toString();
     qsizetype keep=0;
     if (timeline.day==today && timeline.target==target &&
         timeline.owner==owner && timeline.divider==boundary) {
@@ -1262,36 +1285,36 @@ void Panel::present(QList<QVariantMap> rows,bool live) {
     bool outgoing=false;
     if (keep) {
         const auto &prev=rows.at(keep-1);
-        last=prev.value("stamp").toLongLong();
+        last=prev.value(u"stamp"_s).toLongLong();
         day=last>0 ? QDateTime::fromMSecsSinceEpoch(last).date() : today;
-        author=prev.value("author").toString();
-        outgoing=prev.value("mine").toBool();
+        author=prev.value(u"author"_s).toString();
+        outgoing=prev.value(u"mine"_s).toBool();
     }
     for (qsizetype i=keep;i<rows.size();++i) {
         auto &row=rows[i];
-        const auto stamp=row.value("stamp").toLongLong();
+        const auto stamp=row.value(u"stamp"_s).toLongLong();
         if (stamp>0 && (stamp<start || stamp>=end)) {
             bucket=QDateTime::fromMSecsSinceEpoch(stamp).date();
             start=bucket.startOfDay().toMSecsSinceEpoch();
             end=bucket.addDays(1).startOfDay().toMSecsSinceEpoch();
         }
         const auto date=stamp>0 ? bucket : today;
-        const bool mine=row.value("mine").toBool();
-        if (!roomSelected) row["author"]=mine ? owner : peer;
-        const auto writer=row.value("author").toString();
-        const bool first=!boundary.isEmpty() && row.value("id")==boundary;
+        const bool mine=row.value(u"mine"_s).toBool();
+        if (!roomSelected) row[u"author"_s]=mine ? owner : peer;
+        const auto writer=row.value(u"author"_s).toString();
+        const bool first=!boundary.isEmpty() && row.value(u"id"_s)==boundary;
         const bool join=!first && day==date && author==writer && mine==outgoing &&
             last>0 && stamp>=last && stamp-last<=180000;
         if (day!=date) {
-            row["divider"]=date==today ? QStringLiteral("今天") :
+            row[u"divider"_s]=date==today ? QStringLiteral("今天") :
                 date==today.addDays(-1) ? QStringLiteral("昨天") :
                 date.toString(date.year()==today.year() ? "M月d日" : "yyyy年M月d日");
         }
-        row["boundary"]=first;
-        row["byline"]=!join;
-        row["joinedAbove"]=join;
-        row["joinedBelow"]=false;
-        if (join) rows[i-1]["joinedBelow"]=true;
+        row[u"boundary"_s]=first;
+        row[u"byline"_s]=!join;
+        row[u"joinedAbove"_s]=join;
+        row[u"joinedBelow"_s]=false;
+        if (join) rows[i-1][u"joinedBelow"_s]=true;
         day=date;
         last=stamp;
         author=writer;

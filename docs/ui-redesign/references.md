@@ -30,3 +30,9 @@
 
 - 参考 [Qt Shortcut](https://doc.qt.io/qt-6/qml-qtquick-shortcut.html) 和 [ListView 的键盘选择、定位与复用接口](https://doc.qt.io/qt-6/qml-qtquick-listview.html)。姓名、时间、文件名都由已有本机记录和联系人信息提供。
 - 根据 [Qt 6.12.1 的视图实现](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/items/qquickitemview.cpp) 与[代理模型实现](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/qmlmodels/qqmldelegatemodel.cpp)排查视图尚有异步请求时重置数据的警告。用 [Qt Test 的警告断言](https://doc.qt.io/qt-6/qtest.html#failOnWarning)复验。使用公开接口，没有复制 Qt 代码或新增 Qt 模块。
+
+## 键盘、动画和刷新
+
+- 参考 [Qt Popup 的关闭流程](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html)和 [6.12.1 的焦点恢复实现](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quicktemplates/qquickpopup.cpp)，在回复菜单关闭后再把输入焦点交回正文。未修改 Qt 控件源码。
+- Windows 通过 [SystemParametersInfoW 的 SPI_GETCLIENTAREAANIMATION](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) 只读查询动画偏好。客户端在窗口创建和[应用重新获得焦点](https://doc.qt.io/qt-6/qguiapplication.html#applicationStateChanged)时检查，沿用已有的 [QML 上下文](https://doc.qt.io/qt-6/qqmlcontext.html)。仅在系统值变化时更新，不向系统写设置。
+- 依据 [QString 的 UTF-16 字面量说明](https://doc.qt.io/qt-6/qstring.html)，将刷新热路径里的固定字段名在编译时构造。性能数据按同机 Release 构建实测。
