@@ -11,10 +11,11 @@ Switch {
     indicator:Rectangle {
         width:40; height:23; radius:12
         anchors.centerIn:parent
-        color:button.checked ? button.t.solid : button.t.muted
+        property real level:button.checked ? 1 : 0
+        color:Qt.tint(button.t.muted,Qt.alpha(button.t.solid,level))
         opacity:button.down ? 0.76 : button.hovered ? 0.9 : 1
         border.color:button.visualFocus ? button.t.ink : "transparent"
-        Behavior on color { enabled:!button.t.switching; ColorAnimation { duration:button.t.select; easing.type:button.t.curve } }
+        Behavior on level { NumberAnimation { duration:button.t.select; easing.type:button.t.curve } }
         Rectangle {
             x:3+(parent.width-width-6)*button.visualPosition; y:3
             width:17; height:17; radius:9; color:button.t.dark ? "#10332e" : "#ffffff"

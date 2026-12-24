@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property bool openSession:!gate || !gate.locked
     Connections {
         target:win.gate
-        function onSwitched() { picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
+        function onSwitched() { win.drafts.clear(); body.clear(); picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: t.family
@@ -82,6 +82,7 @@ ApplicationWindow {
     Sheet {
         id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:416; padding:22
         title:"连接设置"
+        onOpened:{ host.forceActiveFocus(); host.selectAll() }
         contentItem:ColumnLayout {
             spacing:10
             Caption { text:"服务器地址与端口" }
@@ -122,25 +123,28 @@ ApplicationWindow {
     readonly property var preferences:prefs
     property alias securityOpen:configuration.audit
     Binding { target:chat.secure ? chat : null; property:"notification"; value:prefs.alerts }
-    function inform(message) {
+    function inform(message,notification=false) {
         if (win.openSession && chat.state==="online" && message) {
+            toast.notification=notification
             toast.text=message
             toastTimer.restart()
         }
     }
     Connections {
         target:chat; ignoreUnknownSignals:true
-        function onBanner(text) { if (prefs.alerts!==3) win.inform(text) }
+        function onBanner(text) { if (prefs.alerts!==3) win.inform(text,true) }
         function onFeedback(text) { win.inform(text) }
     }
     Timer { id:toastTimer; interval:3200; onTriggered:toast.text="" }
     Label {
         id:toast; objectName:"feedback"
+        property bool notification:false
         visible:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible
         z:105
-        anchors.horizontalCenter:parent.horizontalCenter; y:win.height-height-94
+        x:Math.round(pages.x+(pages.width-width)/2)
+        y:Math.max(12,parent.height-height-(inputBar.visible ? inputBar.height+26 : 44))
         padding:10; leftPadding:16; rightPadding:16
-        width:Math.min(implicitWidth,parent.width-100); elide:Text.ElideRight; maximumLineCount:1
+        width:Math.min(implicitWidth,pages.width-32); wrapMode:Text.Wrap; maximumLineCount:3; elide:Text.ElideRight
         color:t.panel; textFormat:Text.PlainText
         background:Rectangle { radius:12; color:t.ink }
         onTextChanged:if (toast.text) appear.restart()
@@ -322,6 +326,7 @@ ApplicationWindow {
     palette.base: t.panel; palette.button: t.panel; palette.highlight: t.accent
     palette.placeholderText: t.muted
     property string page: "chat"
+    readonly property int pending:chat.accounts && chat.state==="online" ? chat.requests.filter(x=>x.incoming).length : 0
     readonly property bool inGroup: chat.accounts && chat.groupSelected
     readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
                                       (win.inGroup ? !!chat.group.canSend : chat.trust==="verified")
@@ -335,6 +340,7 @@ ApplicationWindow {
         property string issue
         property var files: []
         onEntered: event => {
+            toast.text=""
             win.dropError=""
             target=chat.destination()
             label=chat.title
@@ -490,29 +496,54 @@ ApplicationWindow {
         background:Rectangle { radius:t.corner; color:check.hovered || check.visualFocus ? t.over : "transparent" }
         contentItem:Label { text:check.text; textFormat:Text.PlainText; color:t.ink; verticalAlignment:Text.AlignVCenter; elide:Text.ElideRight }
     }
-    onActiveChanged: chat.reading = page === "chat" && win.active
+    onActiveChanged: {
+        chat.reading = page === "chat" && win.active
+        if (win.active && toast.notification) toast.text=""
+    }
     component Caption: Label { color: t.muted; font.pixelSize:t.small; textFormat: Text.PlainText }
     component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.weight:t.bold; textFormat:Text.PlainText }
     component Action: Press { t:win.colors }
     component Field: Entry { t:win.colors }
     property string previousPeer
+    readonly property var drafts:new Map()
+    property int draftRevision:0
+    function talk(account) {
+        if (chat.peer!==account || win.inGroup) chat.select(account)
+        win.page="chat"
+        body.forceActiveFocus()
+    }
+    function changePeer(key) {
+        if (previousPeer===key) return
+        if (body.inputMethodComposing) Qt.inputMethod.reset()
+        if (previousPeer) {
+            drafts.delete(previousPeer)
+            if (body.text && body.length<=8192 && win.openSession && chat.state==="online") {
+                if (drafts.size>=64) drafts.delete(drafts.keys().next().value)
+                drafts.set(previousPeer,body.text)
+            }
+            details.close(); memberDialog.close(); historyDialog.close(); lightbox.hide()
+            safety.close(); deliveryDialog.close(); conversationTools.close()
+            clearDialog.close(); relation.close(); groupConfirm.close(); resendGroup.close()
+        }
+        previousPeer=key
+        toast.text=""
+        body.text=drafts.get(key) || ""
+        body.cursorPosition=body.length
+        if (drafts.delete(key) || drafts.size) ++draftRevision
+        switcher.restart()
+    }
     Connections { target: chat
         ignoreUnknownSignals: true
         function onGroupSent(room, text, accepted) {
-            if (accepted && win.inGroup && chat.peer === room && body.text === text) body.clear()
+            if (!accepted) return
+            if (win.inGroup && chat.peer===room && body.text===text) body.clear()
+            if (win.drafts.get("g/"+room)===text) { win.drafts.delete("g/"+room); ++win.draftRevision }
         }
         function onEndpoint(address, number, certificate, nickname) {
             prefsNet.address=address; prefsNet.number=number; prefsNet.mode="custom"; prefsNet.path=certificate; nick.text=nickname
         }
         function onChanged() {
-            if (win.previousPeer!==chat.peer) {
-                if(win.previousPeer){
-                    details.close();memberDialog.close();historyDialog.close();lightbox.hide(); safety.close(); deliveryDialog.close(); conversationTools.close()
-                    clearDialog.close();relation.close();groupConfirm.close();resendGroup.close()
-                }
-                win.previousPeer=chat.peer
-                switcher.restart()
-            }
+            win.changePeer(chat.peer ? (chat.accounts && chat.groupSelected ? "g/" : "p/")+chat.peer : "")
             if (chat.accounts && chat.state==="online" && chat.profile.username && prefsNet.username!==chat.profile.username) {
                 prefsNet.username=chat.profile.username
                 prefsNet.sync()
@@ -524,7 +555,10 @@ ApplicationWindow {
                 passwordDialog.close(); profileDialog.close(); groupForm.close(); batch.close(); rotation.close()
                 clearDialog.close(); relation.close(); groupConfirm.close(); resendGroup.close()
             }
-            if (chat.state==="offline") body.clear()
+            if (chat.state==="offline") {
+                if (win.drafts.size) { win.drafts.clear(); ++win.draftRevision }
+                if (body.text) body.clear()
+            }
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
         }
     }
@@ -928,6 +962,7 @@ ApplicationWindow {
                     }
                 }
                 Command { visible:chat.accounts && !!chat.number; text:"安全号码与二维码"; objectName:"viewNumber"; symbol:"lock-keyhole"; onClicked:{details.close();safety.open()} }
+                Command { visible:win.page==="contacts"; text:"发消息"; symbol:"message-circle"; onClicked:{details.close();win.talk(chat.peer)} }
                 Command { text:"搜索聊天记录"; symbol:"search"; onClicked:{details.close();historyDialog.open()} }
                 Command { text:chat.accounts && chat.contact.pinned ? "取消置顶" : "置顶会话"
                     symbol:chat.accounts && chat.contact.pinned ? "unpin" : "pin"; onClicked:chat.settings(!chat.contact.pinned,chat.contact.muted) }
@@ -1082,6 +1117,8 @@ ApplicationWindow {
     Sheet {
         id:safety; objectName:"safetyDialog"; modal:true; anchors.centerIn:parent; width:Math.min(440,win.width-48)
         property string digits: ""
+        property bool forFile:false
+        onClosed:{ forFile=false; picture=""; digits=""; account=""; report="" }
         property string account: ""
         property string picture:""
         property string report:""
@@ -1096,7 +1133,7 @@ ApplicationWindow {
             safety.handle=chat.accounts && chat.contact.username ? "@"+chat.contact.username : ""
             if (current) chat.fingerprint(account,digits)
         }
-        title:"核验联系人身份"
+        title:forFile ? "发送文件前核验身份" : "核验联系人身份"
         ColumnLayout {
             width:parent.width; spacing:10
             RowLayout {
@@ -1196,7 +1233,15 @@ ApplicationWindow {
                     mipmap:true
                 }
                 Destination { page:"chat"; symbol:"message-circle"; text:"会话" }
-                Destination { page:"contacts"; symbol:"users"; text:"好友"; visible:chat.accounts }
+                Destination {
+                    page:"contacts"; symbol:"users"; text:win.pending ? "好友 · "+win.pending+" 条新申请" : "好友"
+                    visible:chat.accounts
+                    Rectangle {
+                        visible:win.pending>0; objectName:"requestBadge"
+                        anchors.right:parent.right; anchors.top:parent.top; anchors.margins:2
+                        width:10; height:10; radius:5; color:t.mint; border.color:t.rail; border.width:1
+                    }
+                }
                 Item { Layout.fillHeight:true }
                 Icon {
                     Layout.alignment: Qt.AlignHCenter
@@ -1233,7 +1278,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.leftMargin:18; Layout.rightMargin:12; Layout.preferredHeight:t.bar; Layout.fillWidth:true
                     Heading { text:"会话"; Layout.fillWidth:true; font.pixelSize:22 }
-                    Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"新建群聊"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
+                    Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"新建群聊"; objectName:"newGroup"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
                 Field {
                     id:searchBox
@@ -1288,10 +1333,14 @@ ApplicationWindow {
                         Accessible.name:entry.name+(entry.unread>0 ? "，"+entry.unread+" 条未读" : "")
                         background:Rectangle {
                             id:surface
-                            color:tile.selected ? t.wash : tile.down ? t.pressed : tile.hovered || tile.visualFocus ? t.over : t.panel
+                            property real active:tile.selected ? 1 : 0
+                            property real hover:tile.hovered || tile.visualFocus || tile.down ? 1 : 0
+                            readonly property color fill:Qt.tint(t.panel,Qt.alpha(tile.down ? t.pressed : t.over,hover))
+                            color:Qt.tint(fill,Qt.alpha(t.wash,active))
                             border.color:tile.visualFocus ? t.accent : "transparent"
-                            Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.select; easing.type:t.curve } }
-                            Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; visible:tile.selected }
+                            Behavior on active { NumberAnimation { duration:t.select; easing.type:t.curve } }
+                            Behavior on hover { NumberAnimation { duration:t.hover; easing.type:t.curve } }
+                            Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; opacity:surface.active }
                         }
                         contentItem: RowLayout {
                             spacing:win.compact ? 9 : 12
@@ -1330,7 +1379,9 @@ ApplicationWindow {
                                     Caption {
                                         Layout.fillWidth:true; elide:Text.ElideRight; maximumLineCount:1
                                         font.pixelSize:t.caption
-                                        text:entry.invited ? "入群邀请" : entry.preview ||
+                                        readonly property bool pending:win.draftRevision>=0 && !entry.selected && win.drafts.has(entry.key)
+                                        color:pending ? t.accent : t.muted
+                                        text:pending ? "草稿" : entry.invited ? "入群邀请" : entry.preview ||
                                              (entry.group ? (entry.joined ? (entry.members||[]).length+" 位成员" : "历史群聊") : entry.online ? "在线" : "离线")
                                     }
                                     Glyph { visible:!!entry.muted && !tile.reveal; symbol:"bell-off"; tint:t.muted; Layout.preferredWidth:14; Layout.preferredHeight:14 }
@@ -1355,7 +1406,6 @@ ApplicationWindow {
                         }
                         onClicked:{
                             if (entry.selected) return
-                            body.clear()
                             if (entry.group) chat.selectGroup(entry.room)
                             else chat.select(entry.account || entry.name)
                             body.forceActiveFocus()
@@ -1475,7 +1525,12 @@ ApplicationWindow {
                         }
                         RowLayout { Layout.fillWidth:true
                         Action { objectName:"toggleAccount"; quiet:true; horizontalPadding:0; visible:chat.accounts && host.enabled && !access.welcome && !win.recovering; text:win.signup ? "已有账号，返回登录" : "创建账号"
-                            onClicked:{ win.signup=!win.signup; win.page="login"; password.clear() } }
+                            onClicked:{
+                                win.signup=!win.signup; win.page="login"; password.clear()
+                                if (win.signup) nick.forceActiveFocus()
+                                else if (user.text) password.forceActiveFocus()
+                                else user.forceActiveFocus()
+                            } }
                         Action { quiet:true; horizontalPadding:0; visible:win.recovering && !access.welcome; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear()} }
                         Item { Layout.fillWidth:true }
                             Action { quiet:true; horizontalPadding:0; visible:host.enabled && (!chat.accounts || !!win.certificate); text:"连接设置"; objectName:"networkSetup"; onClicked:win.advanced() }
@@ -1571,7 +1626,7 @@ ApplicationWindow {
                         }
                         Action {
                             visible:chat.secure && chat.trust==="new"; objectName:"acceptContact"
-                            primary:true; text:"信任此设备"; onClicked:chat.accept()
+                            primary:true; text:"信任此设备"; onClicked:{ chat.accept(); body.forceActiveFocus() }
                         }
                         Action { visible:chat.secure && !!chat.number; text:"安全号码"; quiet:true; onClicked:safety.open() }
                         Action {
@@ -1603,9 +1658,9 @@ ApplicationWindow {
                         Heading { anchors.horizontalCenter:parent.horizontalCenter; text:"CipherChat" }
                         Caption {
                             anchors.horizontalCenter:parent.horizontalCenter; font.pixelSize:t.body
-                            text:inbox.count>0 ? "选择左侧会话开始聊天" : "添加好友后就可以开始聊天"
+                            text:inbox.count>0 || !!searchBox.text ? "选择左侧会话开始聊天" : "添加好友后就可以开始聊天"
                         }
-                        Action { visible:chat.accounts && inbox.count===0; anchors.horizontalCenter:parent.horizontalCenter
+                        Action { visible:chat.accounts && inbox.count===0 && !searchBox.text; anchors.horizontalCenter:parent.horizontalCenter
                             text:"添加好友"; primary:true; onClicked:win.page="contacts" }
                     }
                     Rectangle {
@@ -1743,7 +1798,7 @@ ApplicationWindow {
                                         onTriggered:{chat.quoteMessage(entry.id,entry.body);body.forceActiveFocus()} }
                                     Choice { symbol:"copy"; objectName:"copyMessage"; text:bubble.editor.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
                                         onTriggered:{if(!bubble.editor.selectedText)bubble.editor.selectAll();bubble.editor.copy();bubble.editor.deselect()} }
-                                    Choice { symbol:"folder"; text:"另存为"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
+                                    Choice { symbol:"folder"; text:"另存为"; objectName:"saveAttachment"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
                                         onTriggered:attachmentExport.suggest(entry) }
                                     Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试"; onTriggered:chat.retry(entry.id) }
                                     Choice { symbol:"send"; visible:chat.accounts && !!entry.resend; text:win.inGroup?"作为新消息发出":"重新发送"
@@ -1825,9 +1880,18 @@ ApplicationWindow {
                     }
                     RowLayout {
                         id:compose; width:parent.width-16; x:8; y:7+replying.height; spacing:5
-                    Icon { symbol:"paperclip"; visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
-                        Layout.alignment:Qt.AlignBottom
-                        enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:{ attachmentPicker.target=chat.destination(); attachmentPicker.open() } }
+                        Icon {
+                            symbol:"paperclip"; visible:chat.accounts && chat.attachments
+                            text:needsCheck ? "发送文件前核对身份" : "附件"; objectName:"attachmentPicker"
+                            Layout.alignment:Qt.AlignBottom
+                            readonly property bool needsCheck:chat.accounts && !win.inGroup && chat.trust==="unverified" && !!chat.number
+                            enabled:(win.canAttach || needsCheck) && !chat.fileBusy && !chat.fileRetry
+                            onClicked:{
+                                if (needsCheck) { safety.forFile=true; safety.open(); return }
+                                attachmentPicker.target=chat.destination()
+                                attachmentPicker.open()
+                            }
+                        }
                     ScrollView {
                         Layout.fillWidth:true; Layout.preferredHeight:Math.min(132,Math.max(38,body.contentHeight+16))
                         clip:true; ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
@@ -1844,7 +1908,9 @@ ApplicationWindow {
                             selectionColor:t.accent; selectedTextColor:t.solidText; placeholderTextColor:t.muted
                             background:null; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
                             Keys.onPressed: event => {
-                                if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
+                                if (event.key!==Qt.Key_Return && event.key!==Qt.Key_Enter) return
+                                if (inputMethodComposing) { event.accepted=true; return }
+                                if (!(event.modifiers & Qt.ShiftModifier)) {
                                     event.accepted=true; if (send.enabled) send.clicked()
                                 }
                             }
@@ -1869,6 +1935,13 @@ ApplicationWindow {
                 id:directory
                 spacing:0
                 readonly property var contacts:chat.accounts && visible ? chat.groupFriends : []
+                readonly property var requests:chat.accounts && visible ? chat.requests : []
+                readonly property bool blocked:chat.accounts && visible && chat.blocks.length>0
+                readonly property string match:chat.accounts && visible && !!chat.match.account &&
+                    query.text.trim().toLowerCase()===String(chat.match.username).toLowerCase() ? chat.match.account : ""
+                readonly property var pending:match ? requests.find(p=>p.account===match) : null
+                readonly property bool known:!!match && directory.contacts.some(p=>p.account===match)
+                onVisibleChanged:if (visible && !win.pending && !directory.contacts.length) query.forceActiveFocus()
                 component Person:RowLayout {
                     id:card
                     required property var person
@@ -1919,16 +1992,30 @@ ApplicationWindow {
                                 width:ListView.view.width; height:62; leftPadding:16; rightPadding:14
                                 Accessible.name:modelData.name
                                 hoverEnabled:true
-                                background:Rectangle { color:friend.down ? t.pressed : friend.hovered || friend.visualFocus ? t.over : t.panel
-                                    Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } } }
-                                contentItem:Person { person:friend.modelData }
-                                function talk() { chat.select(modelData.account); win.page="chat" }
+                                background:Rectangle {
+                                    color:friend.down ? t.pressed : t.over
+                                    opacity:friend.hovered || friend.visualFocus || friend.down ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration:t.hover; easing.type:t.curve } }
+                                }
+                                contentItem:Person {
+                                    person:friend.modelData
+                                    Icon {
+                                        objectName:"friendDetails"; text:"查看资料"; symbol:"user-round"; size:18
+                                        visible:friend.hovered || friend.visualFocus || hovered || activeFocus
+                                        onClicked:friend.show()
+                                    }
+                                }
+                                function talk() { win.talk(modelData.account) }
+                                function show() {
+                                    if (chat.peer!==modelData.account || win.inGroup) chat.select(modelData.account)
+                                    win.showInfo()
+                                }
                                 onClicked:talk()
                                 Keys.onMenuPressed:contactMenu.near(friend)
                                 ContextMenu.menu:PopupList {
                                     id:contactMenu
                                     Choice { symbol:"message-circle"; text:"发消息"; onTriggered:friend.talk() }
-                                    Choice { symbol:"user-round"; text:"查看资料"; onTriggered:{ friend.talk(); Qt.callLater(win.showInfo) } }
+                                    Choice { symbol:"user-round"; text:"查看资料"; onTriggered:friend.show() }
                                 }
                             }
                             Caption { visible:contacts.count===0; y:32; anchors.horizontalCenter:parent.horizontalCenter
@@ -1949,30 +2036,38 @@ ApplicationWindow {
                             Layout.fillWidth:true; spacing:10
                             Field {
                                 id:query; objectName:"findFriend"; Layout.fillWidth:true
+                                property string submitted:""
+                                function lookup() { submitted=text.trim(); if (submitted) chat.search(submitted) }
                                 placeholderText:"输入完整用户名"; maximumLength:24; rightPadding:15
                                 background:Rectangle { color:t.panel; radius:t.corner; border.color:query.activeFocus ? t.accent : t.line
                                     Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } } }
-                                onAccepted:if(text.trim()) chat.search(text)
+                                onAccepted:lookup()
                             }
                             Action { objectName:"lookup"; text:"查找"; primary:true; Layout.preferredHeight:40
-                                enabled:!!query.text.trim(); onClicked:chat.search(query.text) }
+                                enabled:!!query.text.trim(); onClicked:query.lookup() }
                         }
                         Person {
-                            visible:chat.accounts && !!chat.match.account &&
-                                query.text.trim().toLowerCase()===String(chat.match.username).toLowerCase()
+                            visible:!!directory.match && !directory.pending
                             person:chat.accounts ? chat.match : ({})
-                            Action { text:"发送申请"; objectName:"sendContact"; quiet:true; onClicked:chat.relate(chat.match.account,"request") }
+                            Action {
+                                text:directory.known ? "发消息" : "发送申请"; quiet:true
+                                objectName:directory.known ? "chatContact" : "sendContact"
+                                onClicked:{
+                                    if (directory.known) win.talk(directory.match)
+                                    else chat.relate(directory.match,"request")
+                                }
+                            }
                         }
                         Caption {
-                            text:chat.accounts && chat.searched && !chat.match.account && query.text.trim() ?
+                            text:chat.accounts && chat.searched && !chat.match.account && query.text.trim()===query.submitted ?
                                  "没有找到这个用户名" : ""
                             visible:!!text; Layout.fillWidth:true; wrapMode:Text.Wrap
                         }
                         Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line; Layout.topMargin:6 }
                         Heading { text:"好友申请"; font.pixelSize:17 }
-                        Caption { visible:chat.accounts && chat.requests.length===0; text:"暂无申请" }
+                        Caption { visible:!directory.requests.length; text:"暂无申请" }
                         Repeater {
-                            model:chat.accounts && directory.visible ? chat.requests : []
+                            model:directory.requests
                             delegate:Person {
                                 required property var modelData
                                 person:modelData
@@ -1987,9 +2082,8 @@ ApplicationWindow {
                                 Action { visible:!!modelData.incoming; text:"拒绝"; quiet:true; onClicked:chat.relate(modelData.account,"reject") }
                             }
                         }
-                        Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line; Layout.topMargin:6 }
-                        Heading { text:"黑名单"; font.pixelSize:17 }
-                        Caption { visible:chat.accounts && chat.blocks.length===0; text:"暂无拉黑的联系人" }
+                        Rectangle { visible:directory.blocked; Layout.fillWidth:true; implicitHeight:1; color:t.line; Layout.topMargin:6 }
+                        Heading { visible:directory.blocked; text:"黑名单"; font.pixelSize:17 }
                         Repeater {
                             model:chat.accounts && directory.visible ? chat.blocks : []
                             delegate:Person {

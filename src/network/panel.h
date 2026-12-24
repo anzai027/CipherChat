@@ -52,7 +52,7 @@ class Panel final : public QObject {
     Q_PROPERTY(bool fileRetry MEMBER fileRetry NOTIFY changed)
     Q_PROPERTY(QString fileStatus MEMBER fileStatus NOTIFY changed)
 public:
-    explicit Panel(const QString &path, bool accounts = false);
+    explicit Panel(const QString &path, bool accounts = false, const QString &folder = {});
     ~Panel() override;
     Art *artwork() { return &images; }
     bool secure() const { return true; }
@@ -142,6 +142,7 @@ private:
     void clear(const QString &id,bool group);
     void seen();
     bool room();
+    const QString downloads;
     Art images;
     QThread thread;
     QObject *worker;

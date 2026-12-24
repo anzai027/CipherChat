@@ -1,0 +1,518 @@
+#include "accounts.h"
+#include "blobstore.h"
+#include "groupledger.h"
+#include "guard.h"
+#include "panel.h"
+#include "secure.h"
+#include "spool.h"
+#include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QMimeData>
+#include <QPainter>
+#include <QProcess>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QtTest>
+
+namespace {
+struct Client {
+    Guard gate;
+    Panel panel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *view=nullptr;
+    explicit Client(const QString &root) : gate(root+".guard"),panel(root,true,QFileInfo(root).absoluteDir().filePath("received")) {
+        engine.rootContext()->setContextProperty("chat",&panel);
+        engine.rootContext()->setContextProperty("guard",&gate);
+        engine.rootContext()->setContextProperty("reducedMotion",false);
+        engine.load(QUrl("qrc:/Chat.qml"));
+        if (!engine.rootObjects().isEmpty())
+            view=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    }
+    QString state() const { return panel.property("state").toString(); }
+    QString trust() const { return panel.property("trust").toString(); }
+    QString id() const { return panel.property("profile").toMap().value("account").toString(); }
+    QString number() const { return panel.property("number").toString(); }
+    QVariantMap message(int index) {
+        auto *rows=panel.messages();
+        return rows->data(rows->index(index),Qt::UserRole).toMap();
+    }
+};
+
+struct Step {
+    QString name;
+    QStringList clicks,keys,panels,menus,pages;
+    int drags=0,inputs=0;
+};
+}
+
+class Journey : public QObject {
+    Q_OBJECT
+    QTemporaryDir dir;
+    QString folder;
+    QString password=QUuid::createUuid().toString();
+    Client *client=nullptr;
+    QQuickWindow *view=nullptr;
+    QJsonArray data;
+    QString screen;
+    Step step;
+    quint16 port=0;
+
+    QObject *find(const QString &name) const { return view->findChild<QObject *>(name); }
+    QQuickItem *locate(const QString &name,QQuickItem *root=nullptr,const QString &id={}) const {
+        if (!root) root=view->contentItem();
+        for (auto *item:root->childItems()) {
+            if (!item->isVisible()) continue;
+            if (item->objectName()==name && (id.isEmpty() || item->property("note").toMap().value("id")==id)) return item;
+            if (auto *found=locate(name,item,id)) return found;
+        }
+        return nullptr;
+    }
+    void stage() {
+        if (!view || client->state()=="connecting") return;
+        auto next=view->property("page").toString();
+        if (client->state()!="online") {
+            next=view->property("certificate").toString().isEmpty() ? "welcome" :
+                 view->property("signup").toBool() ? "register" : "login";
+        } else if (next=="settings") next=find("settings")->property("section").toString();
+        if (screen!=next && !screen.isEmpty()) step.pages<<next;
+        screen=next;
+    }
+    void begin(Client &user,const QString &name) {
+        if (QTest::currentTestFailed()) return;
+        client=&user;
+        view=user.view;
+        QVERIFY(view);
+        step=Step{};
+        step.name=name;
+        qInfo().noquote()<<"step"<<name;
+        if (!view->isActive()) view->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(view));
+        screen.clear();
+        stage();
+    }
+    void end() {
+        if (QTest::currentTestFailed()) return;
+        stage();
+        data.append(QJsonObject{{"step",step.name},{"clicks",QJsonArray::fromStringList(step.clicks)},
+                    {"text",step.inputs},{"keys",QJsonArray::fromStringList(step.keys)},{"drags",step.drags},
+                    {"panels",QJsonArray::fromStringList(step.panels)},{"menus",QJsonArray::fromStringList(step.menus)},
+                    {"pages",QJsonArray::fromStringList(step.pages)}});
+        qInfo().noquote()<<"actions"<<step.clicks.size()<<"panels"<<step.panels.size()<<"pages"<<step.pages.size();
+        if (!folder.isEmpty()) {
+            QFile trace(folder+"/steps.json");
+            QVERIFY(trace.open(QIODevice::WriteOnly));
+            QVERIFY(trace.write(QJsonDocument(data).toJson())>0);
+        }
+    }
+    void shot(const QString &key) {
+        if (folder.isEmpty() || QTest::currentTestFailed()) return;
+        QImage image;
+        int stable=0;
+        QVERIFY(view->isExposed());
+        QVERIFY2(QTest::qWaitFor([&]{
+            const auto frame=view->grabWindow();
+            stable=!frame.isNull() && frame==image ? stable+1 : 0;
+            image=frame;
+            return stable>=3;
+        },3000),qPrintable(key));
+        QVERIFY(!image.isNull() && image.save(folder+"/"+key+".png"));
+    }
+    void open(const QString &key) {
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY2(find(key) && find(key)->property("opened").toBool(),qPrintable(key));
+        step.panels<<key;
+    }
+    void closed(const QString &key) {
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY2(find(key) && !find(key)->property("visible").toBool(),qPrintable(key));
+    }
+    void click(const QString &name) {
+        if (QTest::currentTestFailed()) return;
+        stage();
+        QTRY_VERIFY2(locate(name) && locate(name)->isEnabled(),qPrintable(name));
+        auto *button=locate(name);
+        const auto center=button->mapToScene(button->boundingRect().center()).toPoint();
+        QVERIFY2(view->contentItem()->contains(center),qPrintable(name));
+        QTest::mouseClick(view,Qt::LeftButton,{},center);
+        step.clicks<<name;
+    }
+    void type(const QString &name,const QString &value) {
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY2(locate(name),qPrintable(name));
+        if (!locate(name)->hasActiveFocus()) click(name);
+        QTRY_VERIFY2(locate(name)->hasActiveFocus(),qPrintable(name));
+        auto *field=locate(name);
+        if (!field->property("text").toString().isEmpty()) QTest::keyClick(view,Qt::Key_A,Qt::ControlModifier);
+        QInputMethodEvent input;
+        input.setCommitString(value);
+        QCoreApplication::sendEvent(field,&input);
+        QVERIFY2(field->property("text").toString()==value,qPrintable(name));
+        ++step.inputs;
+    }
+    void enter(bool shift=false) {
+        QTest::keyClick(view,Qt::Key_Return,shift ? Qt::ShiftModifier : Qt::NoModifier);
+        step.keys<<(shift ? "Shift+Enter" : "Enter");
+    }
+    void escape(const QString &key) {
+        QTest::keyClick(view,Qt::Key_Escape);
+        step.keys<<"Esc";
+        closed(key);
+    }
+    void account(Client &user,const QString &nickname,const QString &username) {
+        begin(user,"connect-"+username);
+        QVERIFY(view->property("certificate").toString().isEmpty());
+        click("join");
+        open("connection");
+        type("address","localhost");
+        type("port",QString::number(port));
+        type("path",dir.filePath("cert/ca.pem"));
+        click("apply");
+        closed("connection");
+        QTRY_VERIFY(locate("username"));
+        end();
+
+        begin(user,"register-"+username);
+        click("toggleAccount");
+        type("nickname",nickname);
+        type("username",username);
+        type("password",password);
+        click("join");
+        QTRY_COMPARE(user.state(),"online");
+        QTRY_COMPARE(user.panel.property("profile").toMap().value("name").toString(),nickname);
+        QVERIFY(find("password")->property("text").toString().isEmpty());
+        end();
+    }
+    void verify(Client &user,const QString &name) {
+        begin(user,name);
+        if (name=="verify") {
+            click("openDetails");
+            open("contactDetails");
+            shot("verify-contact");
+            click("viewNumber");
+        } else click("attachmentPicker");
+        open("safetyDialog");
+        QTRY_VERIFY(!find("safetyDialog")->property("picture").toString().isEmpty());
+        shot(name=="verify" ? "verify-number" : "verify-file");
+        click("verifyNumber");
+        closed("safetyDialog");
+        QTRY_COMPARE(user.trust(),"verified");
+        end();
+    }
+    void drag(const QList<QUrl> &urls) {
+        QMimeData payload;
+        payload.setUrls(urls);
+        const auto pos=view->contentItem()->boundingRect().center().toPoint();
+        QDragEnterEvent event(pos,Qt::CopyAction,&payload,Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(view,&event);
+        QVERIFY(event.isAccepted());
+        QTRY_VERIFY(locate("dropShade"));
+        if (urls.size()>1) shot("drag");
+        QDropEvent drop(pos,Qt::CopyAction,&payload,Qt::LeftButton,Qt::NoModifier);
+        QCoreApplication::sendEvent(view,&drop);
+        QVERIFY(drop.isAccepted());
+        ++step.drags;
+    }
+    void save(const QVariantMap &message,const QString &file) {
+        const auto id=message.value("id").toString();
+        QTRY_VERIFY(locate("messageBubble",nullptr,id));
+        auto *bubble=locate("messageBubble",nullptr,id);
+        const auto point=bubble->mapToScene(bubble->boundingRect().center()).toPoint();
+        QContextMenuEvent menu(QContextMenuEvent::Mouse,point,view->mapToGlobal(point));
+        QCoreApplication::sendEvent(view,&menu);
+        QTRY_VERIFY(locate("saveAttachment"));
+        step.clicks<<"right-click";
+        step.menus<<"messageMenu";
+        shot("save-as");
+        click("saveAttachment");
+        auto *dialog=find("exportDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        step.panels<<"exportDialog";
+        const auto suggested=dialog->property("selectedFile").toUrl().fileName();
+        QCOMPARE(suggested,QFileInfo(file).fileName());
+        const auto copy=dir.filePath("received/"+suggested);
+        QVERIFY(!QFileInfo::exists(copy));
+        const auto dest=QUrl::fromLocalFile(copy);
+        QCOMPARE(client->panel.suggestion(suggested).value("url").toUrl(),dest);
+        QTRY_COMPARE(dialog->property("selectedFile").toUrl(),dest);
+        QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));
+        closed("exportDialog");
+        QCOMPARE(dialog->property("selectedFile").toUrl(),dest);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(copy) && !client->panel.property("fileBusy").toBool(),15000);
+        QFile original(file),saved(copy);
+        QVERIFY(original.open(QIODevice::ReadOnly) && saved.open(QIODevice::ReadOnly));
+        QVERIFY(original.readAll()==saved.readAll());
+    }
+
+private slots:
+    void walk() {
+        QVERIFY(dir.isValid());
+        QCoreApplication::setOrganizationName("CipherChatJourney");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
+        folder=qEnvironmentVariable("CIPHERCHAT_WALK");
+        if (!folder.isEmpty()) QVERIFY(QDir().mkpath(folder));
+        const auto cert=dir.filePath("cert"),db=dir.filePath("accounts");
+        QCOMPARE(QProcess::execute(qEnvironmentVariable("CERT_PYTHON"),{qEnvironmentVariable("CERT_SCRIPT"),cert}),0);
+        Accounts records(db);
+        Spool spool(db);
+        GroupLedger groups(db);
+        BlobStore blobs(dir.path());
+        SecureRouter router(db,&records,&spool,&groups,&blobs);
+        ChatServer server(&router);
+        QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString());
+        port=server.port();
+        Client a(dir.filePath("a")),b(dir.filePath("b"));
+        for (auto *user:{&a,&b}) {
+            QVERIFY(user->view);
+            user->view->resize(1024,680);
+            QVERIFY(QTest::qWaitForWindowExposed(user->view));
+        }
+        account(a,"许知夏","summer");
+        if (QTest::currentTestFailed()) return;
+        shot("new-account");
+        begin(a,"logout");
+        click("nav-settings");
+        click("devicesLink");
+        click("signOut");
+        QTRY_COMPARE(a.state(),"offline");
+        end();
+        begin(a,"login");
+        QTRY_COMPARE(find("username")->property("text").toString(),"summer");
+        type("password",password);
+        enter();
+        QTRY_COMPARE(a.state(),"online");
+        end();
+        account(b,"林小满","lin");
+        if (QTest::currentTestFailed()) return;
+        begin(a,"add");
+        click("nav-contacts");
+        type("findFriend","lin");
+        enter();
+        QTRY_COMPARE(a.panel.property("match").toMap().value("account").toString(),b.id());
+        shot("found");
+        click("sendContact");
+        QTRY_COMPARE(a.panel.property("requests").toList().size(),1);
+        QTRY_VERIFY(!locate("sendContact"));
+        shot("sent");
+        end();
+
+        begin(b,"accept");
+        QTRY_VERIFY(locate("requestBadge"));
+        click("nav-contacts");
+        QTRY_VERIFY(locate("acceptFriend"));
+        shot("request");
+        click("acceptFriend");
+        QTRY_VERIFY(records.friends(QUuid(a.id()),QUuid(b.id())));
+        QTRY_VERIFY(a.panel.contacts()->rowCount()==1 && b.panel.contacts()->rowCount()==1);
+        end();
+        for (auto *user:{&a,&b}) {
+            begin(*user,user==&a ? "chat" : "accept-device");
+            if (user==&a) {
+                QTRY_VERIFY(locate("chatContact"));
+                QVERIFY(!locate("sendContact"));
+                shot("friends");
+                click("chatContact");
+            } else click("friendRow");
+            QTRY_COMPARE(user->trust(),"new");
+            if (user==&a) shot("trust");
+            click("acceptContact");
+            QTRY_COMPARE(user->number().size(),60);
+            end();
+        }
+        QVERIFY(a.number()==b.number());
+        verify(a,"verify");
+        if (QTest::currentTestFailed()) return;
+        verify(b,"verify-other");
+        if (QTest::currentTestFailed()) return;
+        begin(a,"text");
+        type("composer","明天见！");
+        enter();
+        QTRY_COMPARE(b.panel.messages()->rowCount(),1);
+        QCOMPARE(b.message(0).value("body").toString(),"明天见！");
+        end();
+
+        begin(b,"multiline");
+        type("composer","好");
+        enter(true);
+        auto *edit=locate("composer");
+        QVERIFY(edit);
+        QVERIFY(edit->property("text").toString().contains('\n'));
+        QInputMethodEvent preedit("zhao",{});
+        QCoreApplication::sendEvent(edit,&preedit);
+        QVERIFY(edit->property("inputMethodComposing").toBool());
+        enter();
+        QCOMPARE(a.panel.messages()->rowCount(),1);
+        QInputMethodEvent commit;
+        commit.setCommitString("早上六点集合。");
+        QCoreApplication::sendEvent(edit,&commit);
+        QVERIFY(!edit->property("inputMethodComposing").toBool());
+        click("sendMessage");
+        QTRY_COMPARE(a.panel.messages()->rowCount(),2);
+        QCOMPARE(a.message(1).value("body").toString(),"好\n早上六点集合。");
+        shot("reply");
+        end();
+        begin(b,"photo");
+        const auto picture=dir.filePath("湖畔.png");
+        QImage art(640,360,QImage::Format_RGB32);
+        art.fill(QColor("#e2f6e1"));
+        {
+            QPainter p(&art);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#f7bd71"));
+            p.drawEllipse(QPoint(423,126),70,70);
+            p.setBrush(QColor("#74b19a"));
+            p.drawPolygon(QPolygon{{0,160},{310,111},{640,178},{640,360},{0,360}});
+            p.setBrush(QColor("#248175"));
+            p.drawPolygon(QPolygon{{0,198},{236,237},{580,126},{640,143},{640,360},{0,360}});
+            p.fillRect(0,224,640,136,QColor("#84c9c6"));
+        }
+        QVERIFY(art.save(picture));
+        QFile source(picture);
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        QVERIFY(source.size()>0);
+        source.close();
+        QTRY_VERIFY(view->property("canAttach").toBool());
+        drag({QUrl::fromLocalFile(picture)});
+        QTRY_VERIFY_WITH_TIMEOUT(a.message(2).value("file").toBool(),15000);
+        QCOMPARE(a.message(2).value("body").toString(),"湖畔.png");
+        QVERIFY(!a.message(2).value("fileVerified").toBool());
+        end();
+        begin(a,"receive");
+        QVERIFY(QDir().mkpath(dir.filePath("received")));
+        save(a.message(2),picture);
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY(a.message(2).value("fileVerified").toBool());
+        QTRY_VERIFY(locate("openImage"));
+        shot("received");
+        end();
+        begin(a,"preview");
+        click("openImage");
+        open("imageViewer");
+        shot("preview");
+        escape("imageViewer");
+        end();
+        begin(a,"batch");
+        QList<QUrl> urls;
+        for (const auto &name:{"集合地点.txt","沿途补给.txt"}) {
+            QFile f(dir.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.write(QUuid::createUuid().toRfc4122())>0);
+            urls<<QUrl::fromLocalFile(f.fileName());
+        }
+        drag(urls);
+        open("confirmFiles");
+        QCOMPARE(b.panel.messages()->rowCount(),3);
+        shot("batch");
+        click("confirmSheet");
+        closed("confirmFiles");
+        QTRY_VERIFY_WITH_TIMEOUT(b.message(4).value("file").toBool(),15000);
+        end();
+        begin(b,"file");
+        save(b.message(4),urls.last().toLocalFile());
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY(b.message(4).value("fileVerified").toBool());
+        shot("files");
+        end();
+        begin(a,"group");
+        click("newGroup");
+        open("groupForm");
+        type("groupName","周末山行计划");
+        click("invitePerson");
+        shot("create");
+        click("confirmSheet");
+        closed("groupForm");
+        QTRY_VERIFY(b.panel.groups().value(0).toMap().value("invited").toBool());
+        shot("created");
+        end();
+        begin(b,"invite");
+        QTRY_VERIFY(locate("conversationRow"));
+        if (!view->property("inGroup").toBool()) {
+            QQuickItem *row=nullptr;
+            QTRY_VERIFY((row=groupRow(view->contentItem())));
+            QTest::mouseClick(view,Qt::LeftButton,{},row->mapToScene(row->boundingRect().center()).toPoint());
+            step.clicks<<"groupRow";
+        }
+        QTRY_VERIFY(locate("acceptGroup"));
+        shot("invitation");
+        click("acceptGroup");
+        QTRY_VERIFY(b.panel.group().value("canSend").toBool());
+        end();
+        begin(b,"group-message");
+        type("composer","明早六点在北门碰面。");
+        enter();
+        QTRY_COMPARE(b.panel.messages()->rowCount(),1);
+        QTRY_VERIFY(b.message(0).value("mark").toString()=="double" || b.message(0).value("mark").toString()=="read");
+        shot("group");
+        end();
+        begin(b,"members");
+        click("openDetails");
+        open("members");
+        shot("members");
+        escape("members");
+        end();
+        begin(b,"draft");
+        type("composer","留在群聊的草稿");
+        click("nav-contacts");
+        click("friendRow");
+        QTRY_VERIFY(!b.view->property("inGroup").toBool() && locate("composer"));
+        QVERIFY(locate("composer")->property("text").toString().isEmpty());
+        shot("draft");
+        auto *room=groupRow(view->contentItem());
+        QVERIFY(room);
+        QTest::mouseClick(view,Qt::LeftButton,{},room->mapToScene(room->boundingRect().center()).toPoint());
+        step.clicks<<"groupRow";
+        QTRY_COMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
+        QTRY_COMPARE(b.panel.messages()->rowCount(),1);
+        QCOMPARE(b.message(0).value("body").toString(),"明早六点在北门碰面。");
+        shot("returned");
+        end();
+        begin(b,"profile");
+        click("nav-contacts");
+        QTRY_VERIFY(locate("friendRow"));
+        auto *contact=locate("friendRow");
+        QTest::mouseMove(view,contact->mapToScene(contact->boundingRect().center()).toPoint());
+        QTRY_VERIFY(locate("friendDetails"));
+        shot("contact-hover");
+        click("friendDetails");
+        open("contactDetails");
+        QCOMPARE(view->property("page").toString(),"contacts");
+        QVERIFY(find("composer")->property("text").toString().isEmpty());
+        shot("details");
+        escape("contactDetails");
+        end();
+        begin(b,"settings");
+        click("nav-settings");
+        click("nightSwitch");
+        QTRY_VERIFY(view->property("night").toBool());
+        shot("night");
+        end();
+        begin(b,"security");
+        click("securityLink");
+        QTRY_VERIFY(b.panel.property("security").toMap().value("certificate").toBool());
+        shot("security");
+        end();
+    }
+private:
+    QQuickItem *groupRow(QQuickItem *parent) const {
+        for (auto *item:parent->childItems()) {
+            if (!item->isVisible()) continue;
+            if (item->objectName()=="conversationRow" && item->property("entry").toMap().value("group").toBool()) return item;
+            if (auto *found=groupRow(item)) return found;
+        }
+        return nullptr;
+    }
+};
+
+int main(int argc,char **argv) {
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QGuiApplication app(argc,argv);
+    Journey journey;
+    return QTest::qExec(&journey,argc,argv);
+}
+#include "journey.moc"

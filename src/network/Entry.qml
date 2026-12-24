@@ -16,9 +16,10 @@ TextField {
     selectionColor:t.accent
     background: Rectangle {
         radius:t.corner
-        color:field.activeFocus ? t.panel : t.sunken
+        property real focusLevel:field.activeFocus ? 1 : 0
+        color:Qt.tint(t.sunken,Qt.alpha(t.panel,focusLevel))
         border.color:field.activeFocus ? t.accent : field.hovered ? t.line : "transparent"
         Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } }
-        Behavior on color { enabled:!t.switching; ColorAnimation { duration:t.hover; easing.type:t.curve } }
+        Behavior on focusLevel { NumberAnimation { duration:t.hover; easing.type:t.curve } }
     }
 }

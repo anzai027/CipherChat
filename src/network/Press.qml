@@ -26,9 +26,12 @@ Button {
     }
     background: Rectangle {
         radius:t.corner
-        color:button.primary ? (button.down ? Qt.darker(t.solid,1.08) : t.solid) : button.down ? t.pressed : button.hovered ? t.wash : button.danger ? Qt.alpha(t.danger,0.10) : button.quiet ? "transparent" : t.sunken
+        property real hover:button.hovered || button.down ? 1 : 0
+        readonly property color base:button.danger ? Qt.alpha(t.danger,0.10) : button.quiet ? "transparent" : t.sunken
+        color:button.primary ? (button.down ? Qt.darker(t.solid,1.08) : t.solid) :
+              Qt.tint(base,Qt.alpha(button.down ? t.pressed : t.wash,hover))
         border.color: button.visualFocus ? t.accent : "transparent"
         opacity:button.primary && button.hovered ? 0.88 : 1
-        Behavior on color { enabled:!t.switching; ColorAnimation { duration:button.down ? t.press : t.hover; easing.type:t.curve } }
+        Behavior on hover { NumberAnimation { duration:button.down ? t.press : t.hover; easing.type:t.curve } }
     }
 }

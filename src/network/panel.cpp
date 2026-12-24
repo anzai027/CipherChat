@@ -13,10 +13,9 @@ QVariantMap Panel::suggestion(const QString &name) const {
     auto suffix=QFileInfo(name).suffix();
     static const QRegularExpression simple("^[A-Za-z0-9]{1,16}$");
     if (!simple.match(suffix).hasMatch()) suffix.clear();
-    const auto dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     QStringList filters{"所有文件 (*)"};
     if (!suffix.isEmpty()) filters.prepend(suffix.toUpper()+" 文件 (*."+suffix+")");
-    return {{"url",QUrl::fromLocalFile(QDir(dir).filePath(name))},{"suffix",suffix},{"filters",filters}};
+    return {{"url",QUrl::fromLocalFile(QDir(downloads).filePath(name))},{"suffix",suffix},{"filters",filters}};
 }
 
 
@@ -39,7 +38,9 @@ bool Panel::bundled() const {
     return QFile::exists(":/trust/ca.pem");
 }
 
-Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObject), accountMode(accounts) {
+Panel::Panel(const QString &path, bool accounts, const QString &folder)
+    : downloads(folder.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : folder),
+      images(path), worker(new QObject), accountMode(accounts) {
     preferences=QUrl::fromLocalFile(QFileInfo(path+".connection.ini").absoluteFilePath());
     worker->moveToThread(&thread);
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
