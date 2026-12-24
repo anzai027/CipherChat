@@ -153,19 +153,6 @@ void Device::record(const CryptoEngine::Endpoint &peer,const QUuid &id,bool mine
                    QJsonObject{{"peer",account},{"id",message},{"mine",mine},{"body",QString::fromUtf8(body)},{"reply",reply}});
 }
 
-bool Device::Group::valid() const {
-    return !room.isNull() && !message.isNull() && epoch > 0 && epoch <= 4096 && head.size() == 32;
-}
-QJsonArray Device::Group::encode() const {
-    return {"cipherchat/group/message/1", token(room), token(message), epoch,
-            QString::fromLatin1(head.toHex())};
-}
-std::optional<Device::Group> Device::Group::decode(const QJsonArray &row) {
-    if (row.size()!=5) return {};
-    Group group{QUuid(row.at(1).toString()),QUuid(row.at(2).toString()),row.at(3).toInteger(),
-                QByteArray::fromHex(row.at(4).toString().toLatin1())};
-    return group.valid() && group.encode()==row ? std::optional{group} : std::nullopt;
-}
 QJsonObject Device::archived() const {
     QJsonObject rows;
     if (active) for (auto row = journal.constBegin(); row != journal.constEnd(); ++row) {

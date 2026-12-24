@@ -6,24 +6,64 @@
 #include <QSqlQuery>
 #include <QSqlError>
 #include <QVariant>
+#ifdef Q_OS_WIN
 #include <io.h>
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cstdio>
+#endif
 
 namespace {
 bool ordinary(const QString &path,bool directory=false) {
+#ifdef Q_OS_WIN
     const auto name=QDir::toNativeSeparators(path);
     const auto attrs=GetFileAttributesW(reinterpret_cast<LPCWSTR>(name.utf16()));
     return attrs!=INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT) &&
         bool(attrs & FILE_ATTRIBUTE_DIRECTORY)==directory;
+#else
+    struct stat info{};
+    return lstat(QFile::encodeName(path).constData(),&info)==0 &&
+           (directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode));
+#endif
+}
+
+bool syncFile(QFile &file) {
+    if (!file.flush()) return false;
+#ifdef Q_OS_WIN
+    return FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(file.handle())));
+#else
+    return fsync(file.handle())==0;
+#endif
+}
+
+bool publish(const QString &source,const QString &target) {
+    if (!ordinary(source)) return false;
+#ifdef Q_OS_WIN
+    return MoveFileExW(reinterpret_cast<LPCWSTR>(source.utf16()),
+                       reinterpret_cast<LPCWSTR>(target.utf16()),MOVEFILE_WRITE_THROUGH);
+#else
+    // 同目录改名不得覆盖已有密文，目录写盘后才提交索引。
+    const auto parent=QFile::encodeName(QFileInfo(source).absolutePath());
+    const int fd=open(parent.constData(),O_DIRECTORY|O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0) return false;
+    const bool ok=renameat2(AT_FDCWD,QFile::encodeName(source).constData(),
+                            AT_FDCWD,QFile::encodeName(target).constData(),RENAME_NOREPLACE)==0 &&
+                  fsync(fd)==0;
+    close(fd);
+    return ok;
+#endif
 }
 }
 
 BlobStore::BlobStore(const QString &root)
     : folder(QDir(root).absoluteFilePath("attachments")),lock(folder.filePath(".owner.lock")) {
     if (!QDir().mkpath(folder.absolutePath()) || !ordinary(folder.absolutePath(),true) ||
-        QFileInfo(lock.fileName()).isSymLink() || !lock.tryLock(0)) return;
+        QFileInfo(folder.filePath(".owner.lock")).isSymLink() || !lock.tryLock(0)) return;
     const auto file=folder.filePath("index.sqlite");
-    if (QFileInfo::exists(file) && !ordinary(file)) return;
+    if (QFileInfo(file).isSymLink() || (QFileInfo::exists(file) && !ordinary(file))) return;
     db=QSqlDatabase::addDatabase("QSQLITE",QUuid::createUuid().toString());
     db.setDatabaseName(file);
     if (!db.open()) return;
@@ -135,16 +175,14 @@ QString BlobStore::finish(const QUuid &owner,const QUuid &id,qint64 now) {
     if (found==uploads.end() || found->second.record.owner!=owner) return "blob_unavailable";
     auto &upload=found->second;
     if (upload.file->pos()!=upload.record.size || upload.deadline<=now) return "blob_incomplete";
-    if (!upload.file->flush() ||
-        !FlushFileBuffers(reinterpret_cast<HANDLE>(_get_osfhandle(upload.file->handle())))) {
+    if (!syncFile(*upload.file)) {
         cancel(owner,id);
         return "blob_storage";
     }
     upload.file->close();
     const auto record=upload.record;
     const auto source=QDir::toNativeSeparators(path(id,true)), target=QDir::toNativeSeparators(path(id));
-    if (!ordinary(path(id,true)) || !MoveFileExW(reinterpret_cast<LPCWSTR>(source.utf16()),
-                                                reinterpret_cast<LPCWSTR>(target.utf16()),MOVEFILE_WRITE_THROUGH)) {
+    if (!publish(source,target)) {
         cancel(owner,id);
         return "blob_storage";
     }

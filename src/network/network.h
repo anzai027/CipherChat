@@ -47,7 +47,8 @@ private:
 class ChatServer : public QObject {
 public:
     explicit ChatServer(MessageRouter *routes = nullptr);
-    QString start(const QString &cert, const QString &key, quint16 port);
+    QString start(const QString &cert, const QString &key, quint16 port,
+                  QHostAddress address = QHostAddress::LocalHost);
     quint16 port() const { return listener.serverPort(); }
 private:
     static constexpr int capacity = 128;
@@ -57,6 +58,7 @@ private:
     QSslServer listener;
 };
 
+#ifndef CIPHERCHAT_SERVER_ONLY
 class ChatClient : public QObject {
     Q_OBJECT
 public:
@@ -85,3 +87,4 @@ private:
     quint64 serial = 0;
     QMap<QString, QDeadlineTimer> pending;
 };
+#endif
