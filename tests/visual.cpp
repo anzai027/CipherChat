@@ -259,6 +259,21 @@ class VisualTest : public QObject {
         if (name=="group" || name.endsWith("-light-direct") || name.endsWith("-dark-direct")) strokes(image);
     }
 
+    void silhouette() {
+        const auto *light=locate("summitLight");
+        QVERIFY(light);
+        const auto frame=view->grabWindow();
+        QVERIFY(!frame.isNull());
+        auto sample=[&](QPointF p) {
+            const auto pixel=light->mapToScene(p)*view->devicePixelRatio();
+            return frame.pixelColor(pixel.toPoint());
+        };
+        const auto top=sample({40,30}),base=sample({22,63});
+        qInfo()<<"ridge"<<top<<base;
+        QVERIFY(top.green()>base.green()+42);
+        QVERIFY(top.red()>base.red()+65);
+    }
+
     QList<QQuickItem *> bubbles() const {
         QList<QQuickItem *> items;
         const auto *content=stream->property("contentItem").value<QQuickItem *>();
@@ -529,12 +544,16 @@ private slots:
         configured();
         QTRY_VERIFY(locate("password") && locate("username"));
         shot("login");
+        silhouette();
+        if (QTest::currentTestFailed()) return;
         view->setProperty("signup",true);
         shot("register");
         view->setProperty("night",true);
         shot("register-night");
         view->setProperty("signup",false);
         shot("login-night");
+        silhouette();
+        if (QTest::currentTestFailed()) return;
         view->setProperty("night",false);
         seed();
         conversation(true);
