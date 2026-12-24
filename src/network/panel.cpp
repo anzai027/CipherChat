@@ -21,6 +21,10 @@ QVariantMap Panel::suggestion(const QString &name) const {
 
 
 namespace {
+QString identity(const QVariantMap &row) {
+    return row.value("id").toString()+(row.value("mine").toBool() ? "/1/" : "/0/")+row.value("author").toString();
+}
+
 void fileRow(QVariantMap &row) {
     const auto body=row.value("body").toString();
     if (!Attachment::encoded(body)) return;
@@ -76,7 +80,12 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             groupStats=value;
             refresh();
         });
-        connect(wire,&Messenger::groupHistoryChanged,this,[this](const QString &room){
+        connect(wire,&Messenger::groupHistoryChanged,this,[this](const QString &room,const QString &sent){
+            if (roomSelected && peer==room && pages.open && !sent.isEmpty()) {
+                auto matches=[&](const auto &row){return row.value("mine").toBool() && row.value("id")==sent;};
+                if (std::none_of(groupRows.cbegin(),groupRows.cend(),matches) &&
+                    std::any_of(pages.rows.cbegin(),pages.rows.cend(),matches)) return loadGroup(0,false,sent);
+            }
             if (cachedRoom==room) cachedRoom.clear();
             if (roomSelected && peer==room) loadGroup(0,true);
         });
@@ -97,7 +106,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             notice=why=="closed" ? QString{} : why;
             if (why=="closed") warnings.clear();
             online.clear(); details.clear();
-            pendingRoom.clear(); cachedRoom.clear();
+            pendingRoom.clear(); cachedRoom.clear(); pages={};
             ++revision;
             roomsAvailable=false;
             filesAvailable=false;
@@ -177,7 +186,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             append(from,{{"mine",false},{"sender",names.value(from,from)},{"body",body},{"id",id},{"reply",reply}});
         });
         connect(wire,&Messenger::delivered,this,[this](QString id){
-            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
+            for (auto &row : records(id)) if (row.value("mine").toBool() && row.value("id")==id) {
                 used.insert(row.value("account").toString());
                 if (!row.value("read").toBool()) { row["status"]="对方设备已解密"; row["mark"]="double"; }
                 row["pending"]=false; row["retry"]=false; row["resend"]=false; row["delivered"]=true;
@@ -186,7 +195,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             refresh(); inspect();
         });
         connect(wire,&Messenger::read,this,[this](QString id){
-            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
+            for (auto &row : records(id)) if (row.value("mine").toBool() && row.value("id")==id) {
                 row["mark"]="read"; row["status"]="对方已读"; row["read"]=true; row["delivered"]=true;
                 row["pending"]=false; row["retry"]=false; row["resend"]=false;
                 break;
@@ -194,7 +203,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             refresh();
         });
         connect(wire,&Messenger::result,this,[this](QString id,bool ok,QString why){
-            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
+            for (auto &row : records(id)) if (row.value("mine").toBool() && row.value("id")==id) {
                 if (ok) used.insert(row.value("account").toString());
                 else if (Notice::urgent(why)) report(why);
                 if (row.value("delivered").toBool()) break;
@@ -502,7 +511,7 @@ void Panel::audit() {
 void Panel::suspend() {
     suspended=true;
     ++revision;
-    cachedRoom.clear();
+    cachedRoom.clear(); pages={};
     reading=false;
     cancelFile();
 }
@@ -516,14 +525,73 @@ void Panel::quoteMessage(QString id,QString text) {
     quoted=id; quote=text.left(70); emit changed();
 }
 QString Panel::reference(QString id) const {
-    for (const auto &row : (roomSelected ? groupRows : history))
+    for (const auto &row : displayed())
         if (row.value("account")==peer && row.value("id")==id) return row.value("body").toString().left(70);
     return QStringLiteral("较早的消息");
 }
+QList<QVariantMap> &Panel::records(const QString &id) {
+    if (!roomSelected && pages.open && std::none_of(history.cbegin(),history.cend(),[&](const auto &row){
+        return row.value("mine").toBool() && row.value("id")==id;
+    })) return pages.rows;
+    return history;
+}
+const QList<QVariantMap> &Panel::displayed() const {
+    if (pages.open) return pages.rows;
+    return roomSelected ? groupRows : history;
+}
 void Panel::olderHistory() {
-    if (cursor<=0) return;
-    if (roomSelected) loadGroup(cursor);
-    else load(cursor);
+    if (!older() || pages.request || suspended) return;
+    pages.request=pages.open ? pages.next : cursor;
+    if (roomSelected) loadGroup(pages.request);
+    else load(pages.request);
+}
+void Panel::latestHistory() {
+    if (!pages.open && !pages.request) return;
+    pages={};
+    refresh();
+}
+void Panel::prepend(qint64 next,const QList<QVariantMap> &batch) {
+    // 翻页只扩展当前阅读区，不挤掉其他会话与最新消息。
+    if (!pages.open) {
+        for (const auto &row:displayed())
+            if (row.value("account")==peer) pages.rows.append(row);
+        pages.open=true;
+    }
+    pages.next=next;
+    QSet<QString> known;
+    for (const auto &row:std::as_const(pages.rows)) known.insert(identity(row));
+    QList<QVariantMap> prefix;
+    for (const auto &row:batch)
+        if (!known.contains(identity(row))) prefix.append(row);
+    pages.rows=prefix+pages.rows;
+    const int limit=roomSelected ? 180 : 512;
+    if (pages.rows.size()>limit) {
+        pages.rows.resize(limit);
+        pages.gap=true;
+    }
+    refresh();
+}
+void Panel::updatePages(const QList<QVariantMap> &current) {
+    if (current.isEmpty()) return;
+    QHash<QString,qsizetype> known;
+    for (qsizetype i=0;i<pages.rows.size();++i) known.insert(identity(pages.rows.at(i)),i);
+    qsizetype tail=-1;
+    const auto last=pages.rows.size()-1;
+    for (qsizetype i=0;i<current.size();++i) {
+        const auto &row=current.at(i);
+        const auto index=known.value(identity(row),-1);
+        if (index<0) continue;
+        pages.rows[index]=row;
+        if (index==last) tail=i;
+    }
+    if (pages.gap) return;
+    // 没有相接的记录时显示回到最新入口，避免把两段记录拼在一起。
+    if (tail<0) { pages.gap=true; return; }
+    const int limit=roomSelected ? 180 : 512;
+    for (qsizetype i=tail+1;i<current.size();++i) {
+        if (pages.rows.size()>=limit) { pages.gap=true; break; }
+        pages.rows.append(current.at(i));
+    }
 }
 void Panel::load(qint64 before) {
     if (!accountMode || peer.isEmpty()) return;
@@ -531,8 +599,10 @@ void Panel::load(qint64 before) {
         const auto page=wire->historyPage(id,before);
         QMetaObject::invokeMethod(this,[this,id,before,page,ticket]{
             if (id!=peer || roomSelected || ticket!=revision) return;
+            if (before && pages.request!=before) return;
+            if (before) pages.request=0;
             if (page.value("error").toBool()) { report("history_storage_unavailable"); return; }
-            cursor=page.value("next").toLongLong();
+            const auto next=page.value("next").toLongLong();
             QList<QVariantMap> older;
             for (const auto &value : page.value("rows").toList()) {
                 auto row=value.toMap();
@@ -557,6 +627,7 @@ void Panel::load(qint64 before) {
                             (*found)["read"]=progress>=3;
                         }
                     }
+                    if (before) older.append(*found);
                     continue;
                 }
                 row["sender"]=mine ? nick : names.value(id,id);
@@ -574,14 +645,16 @@ void Panel::load(qint64 before) {
                 }
                 older.append(row);
             }
+            if (before) return prepend(next,older);
+            cursor=next;
             while (older.size()+history.size()>512) {
-                auto it=std::find_if(history.rbegin(),history.rend(),[&](const auto &item){
+                auto it=std::find_if(history.begin(),history.end(),[&](const auto &item){
                     return item.value("account")!=id && !item.value("pending").toBool();
                 });
-                if (it==history.rend())
-                    it=std::find_if(history.rbegin(),history.rend(),[](const auto &item){return !item.value("pending").toBool();});
-                if (it==history.rend()) break;
-                history.erase(std::prev(it.base()));
+                if (it==history.end())
+                    it=std::find_if(history.begin(),history.end(),[](const auto &item){return !item.value("pending").toBool();});
+                if (it==history.end()) break;
+                history.erase(it);
             }
             history=older+history;
             if (before==0 && reading) seen();
@@ -589,13 +662,15 @@ void Panel::load(qint64 before) {
         });
     });
 }
-void Panel::loadGroup(qint64 before,bool live) {
-    QMetaObject::invokeMethod(worker,[this,id=peer,before,live,ticket=revision]{
-        const auto page=wire->groupHistory(id,before);
-        QMetaObject::invokeMethod(this,[this,id,before,live,page,ticket]{
+void Panel::loadGroup(qint64 before,bool live,const QString &sent) {
+    QMetaObject::invokeMethod(worker,[this,id=peer,before,live,sent,ticket=revision]{
+        const auto page=wire->groupHistory(id,before,{},sent);
+        QMetaObject::invokeMethod(this,[this,id,before,live,sent,page,ticket]{
             if (!roomSelected || peer!=id || ticket!=revision) return;
+            if (before && pages.request!=before) return;
+            if (before) pages.request=0;
             if (page.value("error").toBool()) { report("group_history_unavailable"); return; }
-            cursor=page.value("next").toLongLong();
+            const auto next=page.value("next").toLongLong();
             QList<QVariantMap> rows;
             for (const auto &value : page.value("rows").toList()) {
                 auto row=value.toMap();
@@ -635,15 +710,20 @@ void Panel::loadGroup(qint64 before,bool live) {
                 row["targets"]=entries;
                 rows.append(row);
             }
-            if (before>0) {
-                cachedRoom.clear();
-                groupRows=rows+groupRows;
-                while (groupRows.size()>180) groupRows.removeLast();
-            } else {
-                groupRows=rows;
-                if (!suspended) cachedRoom=id;
-                if (reading) seen();
+            if (before) return prepend(next,rows);
+            if (!sent.isEmpty()) {
+                if (!pages.open || rows.size()!=1) return;
+                for (auto &row:pages.rows) if (row.value("mine").toBool() && row.value("id")==sent) {
+                    row=rows.first();
+                    refresh();
+                    break;
+                }
+                return;
             }
+            cursor=next;
+            groupRows=std::move(rows);
+            if (!suspended) cachedRoom=id;
+            if (reading) seen();
             refresh(live);
         });
     });
@@ -683,7 +763,7 @@ void Panel::clear(const QString &id,bool group) {
             if (!group) history.removeIf([&](const auto &row){return row.value("account")==id && !row.value("pending").toBool();});
             if (group && cachedRoom==id) cachedRoom.clear();
             if (id==peer && roomSelected==group) {
-                ++revision;
+                ++revision; pages={};
                 if (group) groupRows.clear();
                 cursor=searchCursor=0;
                 term.clear(); matches.clear(); boundary.clear(); incoming=0;
@@ -698,7 +778,7 @@ void Panel::clear(const QString &id,bool group) {
 }
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {
-    ++revision;
+    ++revision; pages={};
     boundary.clear();
     incoming=statistics.value(id).toMap().value("unread").toInt();
     detailId.clear(); messageInfo.clear(); targets.clear();
@@ -709,7 +789,7 @@ void Panel::select(QString id) {
 }
 void Panel::selectGroup(QString id) {
     if (!rooms.contains(id)) return;
-    ++revision;
+    ++revision; pages={};
     boundary.clear();
     incoming=groupStats.value(id).toMap().value("unread").toInt();
     roomSelected=true; peer=id; cursor=searchCursor=0; encrypted=false; trust.clear();
@@ -756,7 +836,7 @@ void Panel::describe() {
     targets.clear();
     messageInfo.clear();
     if (detailId.isEmpty() || peer.isEmpty() || suspended || state!="online") return;
-    for (const auto &row : std::as_const(roomSelected ? groupRows : history)) {
+    for (const auto &row : displayed()) {
         if (row.value("account")!=peer || !row.value("mine").toBool() || row.value("id")!=detailId) continue;
         const auto stamp=row.value("stamp").toLongLong();
         const auto mark=row.value("mark","sending").toString();
@@ -958,7 +1038,7 @@ void Panel::retryFile() {
 }
 bool Panel::resend(QString id) {
     if (roomSelected) {
-        for (const auto &row : std::as_const(groupRows)) if (row.value("id")==id && row.value("resend").toBool()) {
+        for (const auto &row : displayed()) if (row.value("id")==id && row.value("resend").toBool()) {
             const auto text=row.value("body").toString(), reply=row.value("reply").toString();
             QMetaObject::invokeMethod(worker,[this,room=peer,text,reply]{
                 wire->sendGroup(room,text,reply);
@@ -967,7 +1047,7 @@ bool Panel::resend(QString id) {
         }
         return false;
     }
-    for (const auto &row : std::as_const(history))
+    for (const auto &row : displayed())
         if (row.value("account")==peer && row.value("id")==id && row.value("resend").toBool())
             return submit(row.value("body").toString(),row.value("reply").toString());
     return false;
@@ -1027,6 +1107,10 @@ void Panel::refresh(bool live) {
         return a.value("name").toString()<b.value("name").toString();
     });
     auto rows=roomSelected ? groupRows : visible;
+    if (pages.open) {
+        updatePages(rows);
+        rows=pages.rows;
+    }
     for (auto &row : rows) if (row.value("fileEnvelope").toBool()) {
         if (row.value("mine").toBool()) row["status"]=QStringLiteral("附件描述 · ")+row.value("status").toString();
         const auto key=peer+"/"+row.value("id").toString();

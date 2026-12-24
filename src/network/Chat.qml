@@ -578,7 +578,7 @@ ApplicationWindow {
         ignoreUnknownSignals: true
         function onGroupSent(room, text, accepted) {
             if (!accepted) return
-            if (win.inGroup && chat.peer===room && body.text===text) body.clear()
+            if (win.inGroup && chat.peer===room && body.text===text) { body.clear(); stream.latest() }
             if (win.drafts.get("g/"+room)===text) { win.drafts.delete("g/"+room); ++win.draftRevision }
         }
         function onEndpoint(address, number, certificate, nickname) {
@@ -586,6 +586,7 @@ ApplicationWindow {
         }
         function onChanged() {
             win.changePeer(chat.peer ? (chat.accounts && chat.groupSelected ? "g/" : "p/")+chat.peer : "")
+            anchor.restore()
             if (chat.accounts && chat.state==="online" && chat.profile.username && prefsNet.username!==chat.profile.username) {
                 prefsNet.username=chat.profile.username
                 prefsNet.sync()
@@ -1728,11 +1729,11 @@ ApplicationWindow {
                     }
                     Icon {
                         objectName:"downToLatest"
-                        enabled:!stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
+                        enabled:!stream.detached && !stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
                         visible:opacity>0; opacity:enabled ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration:t.select; easing.type:t.curve } }
                         symbol:"down"; tint:t.accent; text:"回到最新"
-                        onClicked:{ stream.follow=true; stream.positionViewAtEnd() }
+                        onClicked:stream.latest()
                     }
                     Icon { symbol:"search"; text:"搜索记录"; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
                     Icon {
@@ -1855,56 +1856,92 @@ ApplicationWindow {
                             }
                         }
                     }
+                    Action {
+                        id:resume; objectName:"latestHistory"
+                        visible:stream.detached; text:"回到最新消息"
+                        anchors.horizontalCenter:parent.horizontalCenter
+                        anchors.bottom:parent.bottom; anchors.bottomMargin:8
+                        onClicked:stream.latest()
+                    }
                     ListView {
                         id:stream; reuseItems:true; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"
                         anchors.fill:parent
                         anchors.leftMargin:Math.max(win.inset,(parent.width-1040)/2)
                         anchors.rightMargin:anchors.leftMargin
-                        anchors.topMargin:4; anchors.bottomMargin:8
+                        anchors.topMargin:4; anchors.bottomMargin:detached ? resume.height+16 : 8
                         spacing:0; clip:true
                         ScrollBar.vertical:ScrollBar { width:6; policy:ScrollBar.AsNeeded }
                         model:chat.messages
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
+                        readonly property bool detached:chat.accounts && chat.detached
+                        function latest(){
+                            follow=true
+                            if(chat.accounts)chat.latestHistory()
+                            settle()
+                        }
                         function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
                         onContentHeightChanged:Qt.callLater(settle)
                         onHeightChanged:Qt.callLater(settle)
                         onWidthChanged:Qt.callLater(settle)
                         property bool follow:true
                         onContentYChanged:if(moving || dragging || flicking) follow=atYEnd
-                        property string conversation:chat.peer
+                        property string conversation:(win.inGroup?"g/":"p/")+chat.peer
                         onConversationChanged:{follow=true; Qt.callLater(settle)}
                         onMovementEnded:follow=atYEnd
                         onCountChanged:if(follow) Qt.callLater(settle)
                         header:Item {
                             width:stream.width; height:chat.accounts && chat.older ? 38 : 0; visible:height>0
-                            Action { anchors.centerIn:parent; text:"加载更早记录"; onClicked:{stream.follow=false;chat.olderHistory()} }
+                            Action { anchors.centerIn:parent; objectName:"loadEarlier"; text:"加载更早记录"; onClicked:{stream.follow=false;chat.olderHistory()} }
                         }
                         Connections {
-                            target:chat.messages
+                            id:anchor; target:chat.messages
                             property string anchorId:""
+                            property string author:""
                             property real offset
+                            property Item pin
+                            function adjust(){
+                                if(pin && !stream.follow && !stream.moving)stream.contentY=pin.y+pin.inset-offset
+                            }
+                            function finish(){
+                                adjust()
+                                pin=null
+                            }
                             function onModelAboutToBeReset(){
+                                pin=null
                                 anchorId=""
                                 if(stream.follow)return
-                                const item=stream.itemAt(10,stream.contentY+2)
-                                if(item){ anchorId=item.entry.id||""; offset=item.y-stream.contentY }
+                                const item=stream.itemAt(10,stream.contentY+2) || stream.itemAtIndex(0)
+                                if(item){
+                                    anchorId=item.entry.id||""
+                                    author=item.entry.author||""
+                                    offset=item.y+item.inset-stream.contentY
+                                }
                             }
                             function onModelReset(){
-                                const id=anchorId,top=offset
-                                Qt.callLater(function(){
-                                    if(stream.follow){stream.settle();return}
-                                    if(!id)return
-                                    for(let i=0;i<stream.count;i++){
-                                        const row=stream.model.data(stream.model.index(i,0),256)
-                                        if(row && row.id===id){
-                                            stream.positionViewAtIndex(i,ListView.Beginning)
-                                            const item=stream.itemAtIndex(i)
-                                            if(item)stream.contentY=item.y-top
-                                            break
-                                        }
-                                    }
-                                })
+                                if(stream.follow)Qt.callLater(stream.settle)
+                                else if(anchorId)Qt.callLater(anchor.restore)
                             }
+                            function restore(){
+                                if(stream.follow || !anchorId)return
+                                const id=anchorId,sender=author
+                                anchorId=""
+                                stream.forceLayout()
+                                for(let i=0;i<stream.count;i++){
+                                    const row=stream.model.data(stream.model.index(i,0),256)
+                                    if(!row || row.id!==id || (row.author||"")!==sender)continue
+                                    stream.positionViewAtIndex(i,ListView.Center)
+                                    stream.forceLayout()
+                                    pin=stream.itemAtIndex(i)
+                                    adjust()
+                                    Qt.callLater(anchor.finish)
+                                    break
+                                }
+                            }
+                        }
+                        Connections {
+                            target:anchor.pin
+                            function onYChanged(){anchor.adjust()}
+                            function onInsetChanged(){anchor.adjust()}
                         }
                         delegate: Item {
                             required property var entry
@@ -1912,6 +1949,7 @@ ApplicationWindow {
                             required property int index
                             readonly property bool member:win.inGroup && !entry.mine
                             readonly property int gap:entry.joinedAbove ? 3 : 10
+                            readonly property real inset:bubble.y
                             width:stream.width; height:bubble.y+bubble.height
                             transform:Translate { id:lift }
                             ParallelAnimation {
@@ -2099,7 +2137,7 @@ ApplicationWindow {
                         Layout.alignment:Qt.AlignBottom; implicitWidth:38; implicitHeight:38; opacity:enabled ? 1 : 0.52
                         Behavior on opacity { NumberAnimation { duration:t.hover; easing.type:t.curve } }
                         enabled:!!body.text.trim() && chat.state==="online" && (win.inGroup ? !!chat.group.canSend : !chat.secure || chat.trust==="verified" || chat.trust==="unverified")
-                        onClicked:{ if (chat.send(body.text) !== false) body.clear(); body.forceActiveFocus() } }
+                        onClicked:{ if (chat.send(body.text) !== false) { body.clear(); stream.latest() } body.forceActiveFocus() } }
                     }
                 }
             }

@@ -1356,7 +1356,17 @@ void GroupProof::migration() {
         QCOMPARE(history.groupCreate(outgoing,"clear outgoing fixture",{},
                                      QJsonArray{QJsonValue(QJsonArray{delivery,client.identity.encode()})}),
                  History::Draft::Saved);
+        const auto sent=outgoing.message.toString(QUuid::WithoutBraces);
+        const auto selected=history.groupPage(label,0,{},sent).value("rows").toList();
+        QCOMPARE(selected.size(),1);
+        QCOMPARE(selected.first().toMap().value("id").toString(),sent);
+        QVERIFY(selected.first().toMap().value("mine").toBool());
+        QVERIFY(history.groupPage(label,0,{},"bad").value("error").toBool());
+        const auto incoming=page.value("rows").toList().first().toMap().value("id").toString();
+        QVERIFY(!incoming.isEmpty());
+        QVERIFY(history.groupPage(label,0,{},incoming).value("rows").toList().isEmpty());
         QVERIFY(history.groupClear(label));
+        QVERIFY(history.groupPage(label,0,{},sent).value("rows").toList().isEmpty());
         QCOMPARE(history.groupPending().size(),1);
         QVERIFY(history.groupOriginal(outgoing,delivery,client.identity));
         QVERIFY(history.groupProgress(outgoing,delivery,client.identity.account.toString(QUuid::WithoutBraces),2));

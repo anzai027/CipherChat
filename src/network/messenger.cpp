@@ -344,7 +344,7 @@ void Messenger::groupFrame(const Message &message) {
         } else if (flight.type!="receipt" && (state=="queued" || state=="stored")) {
             flights.remove(id);
             if (history->groupProgress(flight.group,id,flight.peer,1))
-                emit groupHistoryChanged(token(flight.group.room));
+                emit groupHistoryChanged(token(flight.group.room),token(flight.group.message));
         } else if (flight.type!="receipt" && flight.type!="read" && state!="unknown") groupTerminal(id,state);
         else flights.remove(id);
         return;
@@ -435,8 +435,8 @@ QJsonObject Messenger::pendingMessages() const {
     return rows;
 }
 
-QVariantMap Messenger::groupHistory(const QString &room,qint64 before,const QString &search) {
-    return history ? history->groupPage(room,before,search) : QVariantMap{{"error",true}};
+QVariantMap Messenger::groupHistory(const QString &room,qint64 before,const QString &search,const QString &sent) {
+    return history ? history->groupPage(room,before,search,sent) : QVariantMap{{"error",true}};
 }
 
 void Messenger::groupSeen(const QString &room) {
@@ -671,7 +671,7 @@ void Messenger::groupTerminal(const QString &id,const QString &code) {
     if (state && flight.type=="read") device.discardGroup(QUuid(id));
     else if (state && flight.type!="receipt" && history->groupProgress(flight.group,id,flight.peer,state)) {
         if (!device.discardGroup(QUuid(id))) emit notice("group_storage_unavailable");
-        emit groupHistoryChanged(token(flight.group.room));
+        emit groupHistoryChanged(token(flight.group.room),token(flight.group.message));
     }
     if (state==-4) syncGroup(token(flight.group.room));
     emit notice(code);
@@ -692,7 +692,7 @@ bool Messenger::flushGroups() {
                                      *group,QUuid(id),QUuid(peer),row.value("progress").toInt());
         if (!row.contains("progress")) emit incoming(token(group->room),peer,row.value("body").toString());
         device.forget(it.key());
-        emit groupHistoryChanged(token(group->room));
+        emit groupHistoryChanged(token(group->room),row.contains("progress") ? token(group->message) : QString{});
     }
     if (!rows.isEmpty()) emit groupSummaryChanged(history->groupSummary());
     return true;
@@ -918,7 +918,7 @@ bool Messenger::replace(const QString &account) {
             if (old.contains("read")) continue;
             const auto group=Device::Group::decode(old.value("group").toArray());
             if (!history || !group || !history->groupProgress(*group,it.key(),account,-2)) return false;
-            emit groupHistoryChanged(token(group->room));
+            emit groupHistoryChanged(token(group->room),token(group->message));
         } else if (!terminal(account,it.key(),"device_replaced")) return false;
     }
     if (!device.replace(endpoint(account),unpack(row.value("key")))) return false;

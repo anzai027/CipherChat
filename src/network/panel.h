@@ -24,6 +24,7 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantList matches MEMBER matches NOTIFY changed)
     Q_PROPERTY(QString quote MEMBER quote NOTIFY changed)
     Q_PROPERTY(bool older READ older NOTIFY changed)
+    Q_PROPERTY(bool detached READ detached NOTIFY changed)
     Q_PROPERTY(bool moreMatches READ moreMatches NOTIFY changed)
     Q_PROPERTY(bool secure READ secure CONSTANT)
     Q_PROPERTY(bool reading READ isReading WRITE setReading NOTIFY changed)
@@ -70,7 +71,8 @@ public:
     QVariantMap group() const;
     QVariantList groups() const;
     QVariantList groupFriends() const;
-    bool older() const { return cursor>0; }
+    bool older() const { return (pages.open ? pages.next : cursor)>0; }
+    bool detached() const { return pages.gap; }
     bool moreMatches() const { return searchCursor>0; }
     bool isReading() const { return reading; }
     void setReading(bool value);
@@ -87,6 +89,7 @@ public:
     Q_INVOKABLE QString profileIssue(QString name,QString avatar,QString bio) const;
     Q_INVOKABLE void edit(QString name,QString avatar,QString bio);
     Q_INVOKABLE void olderHistory();
+    Q_INVOKABLE void latestHistory();
     Q_INVOKABLE void searchHistory(QString search,bool more=false);
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void markRead(QString key);
@@ -141,8 +144,17 @@ private:
     void inspect();
     void append(QString account,QVariantMap row);
     void accountAction(QString type,QJsonObject fields);
+    struct Pages {
+        QList<QVariantMap> rows;
+        qint64 next=0, request=0;
+        bool open=false, gap=false;
+    } pages;
+    const QList<QVariantMap> &displayed() const;
+    void prepend(qint64 next,const QList<QVariantMap> &batch);
+    void updatePages(const QList<QVariantMap> &current);
     void load(qint64 before);
-    void loadGroup(qint64 before,bool live=false);
+    void loadGroup(qint64 before,bool live=false,const QString &sent={});
+    QList<QVariantMap> &records(const QString &id);
     QVariantMap conversation(const QString &key) const;
     void clear(const QString &id,bool group);
     void seen();

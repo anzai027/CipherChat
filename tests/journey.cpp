@@ -223,6 +223,9 @@ class Journey : public QObject {
         const auto point=bubble->mapToScene(bubble->boundingRect().center()).toPoint();
         QContextMenuEvent menu(QContextMenuEvent::Mouse,point,view->mapToGlobal(point));
         QCoreApplication::sendEvent(view,&menu);
+        auto *actions=bubble->findChild<QObject *>("messageMenu");
+        QVERIFY(actions);
+        QTRY_VERIFY(actions->property("opened").toBool());
         QTRY_VERIFY(locate("saveAttachment"));
         step.clicks<<"right-click";
         step.menus<<"messageMenu";
@@ -230,6 +233,7 @@ class Journey : public QObject {
         click("saveAttachment");
         auto *dialog=find("exportDialog");
         QVERIFY(dialog);
+        QTRY_COMPARE(dialog->property("message").toString(),id);
         QTRY_VERIFY(dialog->property("visible").toBool());
         step.panels<<"exportDialog";
         const auto suggested=dialog->property("selectedFile").toUrl().fileName();

@@ -31,7 +31,7 @@ public:
                   const QString &reply);
     bool groupProgress(const Device::Group &group,const QString &id,const QString &peer,int state);
     QJsonArray groupPending();
-    QVariantMap groupPage(const QString &room,qint64 before,const QString &search={});
+    QVariantMap groupPage(const QString &room,qint64 before,const QString &search={},const QString &sent={});
     QString attachment(const QString &room,const QString &id,bool group);
     bool groupOriginal(const Device::Group &group,const QString &id,const GroupMember &member);
     QJsonArray groupUnread(const QString &room);

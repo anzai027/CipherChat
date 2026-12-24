@@ -390,12 +390,18 @@ QJsonArray History::groupPending() {
     return rows;
 }
 
-QVariantMap History::groupPage(const QString &room,qint64 before,const QString &search) {
-    if (!active || !uuid(room) || search.size()>256) return {{"error",true}};
+QVariantMap History::groupPage(const QString &room,qint64 before,const QString &search,const QString &sent) {
+    if (!active || !uuid(room) || search.size()>256 || (!sent.isEmpty() && !uuid(sent))) return {{"error",true}};
     QSqlQuery query(db);
-    query.prepare("SELECT seq,message,sender,delivery,time,cipher FROM room_history "
-                  "WHERE room=? AND hidden=0 AND seq<? ORDER BY seq DESC LIMIT ?");
+    // 翻阅旧记录时，回执只需刷新本人的这一条。
+    QString sql="SELECT seq,message,sender,delivery,time,cipher FROM room_history WHERE room=? AND hidden=0 ";
+    if (!sent.isEmpty()) sql+="AND sender=? AND message=? ";
+    query.prepare(sql+"AND seq<? ORDER BY seq DESC LIMIT ?");
     query.addBindValue(room);
+    if (!sent.isEmpty()) {
+        query.addBindValue(token(owner));
+        query.addBindValue(sent);
+    }
     query.addBindValue(before>0 ? before : std::numeric_limits<qint64>::max());
     const int limit=search.isEmpty() ? 60 : 128;
     query.addBindValue(limit);

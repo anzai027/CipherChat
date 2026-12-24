@@ -35,7 +35,7 @@ public:
     QString sendGroup(const QString &room,const QString &text,const QString &reply={},
                       const Device::Group *expected=nullptr);
     bool retryGroup(const QString &id);
-    QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={});
+    QVariantMap groupHistory(const QString &room,qint64 before=0,const QString &search={},const QString &sent={});
     void groupSeen(const QString &room);
     void groupSettings(const QString &room,bool pinned,bool muted);
     bool groupClear(const QString &room);
@@ -69,7 +69,7 @@ signals:
     void fileComplete(QString stage,QString error);
     void groupSaved(QString room);
     void groupsChanged(QJsonArray rooms);
-    void groupHistoryChanged(QString room);
+    void groupHistoryChanged(QString room,QString sent={});
     void groupSummaryChanged(QVariantMap summary);
     void roster(QJsonArray people);
     void notice(QString reason);

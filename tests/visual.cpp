@@ -139,6 +139,8 @@ class VisualTest : public QObject {
 
     void conversation(bool group,bool files=false) {
         auto &p=*panel;
+        p.pages={};
+        p.cursor=0;
         p.peer=group?room:lin;
         p.roomSelected=group;
         p.trust=group?"":"verified";
@@ -939,6 +941,114 @@ private slots:
         view->setProperty("night",false);
         seed();
         conversation(true);
+    }
+
+    void paging() {
+        seed();
+        size(1024,680);
+        view->setProperty("night",false);
+        view->setProperty("page","chat");
+        conversation(true);
+        auto &p=*panel;
+        const auto start=QDateTime(QDate::currentDate(),QTime(10,30));
+        const QStringList words{"我们到北门了","刚下地铁，马上到","从这里走吗？","沿着湖边往西走就可以了。","路边开了许多小花","好啊，拍下来看看","靠窗那排视野很好，能看到湖边。","收到！"};
+        auto page=[&](int first) {
+            QList<QVariantMap> rows;
+            for (int i=first;i<first+60;++i) {
+                const auto stamp=start.addSecs(i*30);
+                const auto author=(i%8==0 || i%8==4) ? yan : (i%2 ? me : lin);
+                auto row=note(author,words.at(i%words.size()),stamp.toString("MM-dd HH:mm"),i,"saved");
+                row["stamp"]=stamp.toMSecsSinceEpoch();
+                rows.append(row);
+            }
+            return rows;
+        };
+        auto &latest=p.groupRows;
+        latest=page(240);
+        p.cursor=241;
+        p.refresh();
+        stream->setProperty("follow",false);
+        QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtBeginning"));
+        QTRY_VERIFY(stream->property("atYBeginning").toBool() && bubble("msg240"));
+        shot("page");
+        const auto offset=[&] {
+            const auto *item=bubble("msg240");
+            return item ? item->mapToItem(stream,QPointF()).y() : -1000.;
+        };
+        const auto point=offset();
+        QSignalSpy additions(p.messages(),&QAbstractItemModel::rowsInserted);
+        p.prepend(181,page(180));
+        const auto immediate=view->grabWindow();
+        QVERIFY(!immediate.isNull());
+        qInfo()<<"initial offset"<<offset();
+        QVERIFY(qAbs(point-offset())<=1);
+        record("01-older",440);
+        shot("earlier");
+        qInfo()<<"reading offset"<<point<<offset();
+        QTRY_VERIFY(qAbs(point-offset())<=1);
+        latest.last()["mark"]="read";
+        p.refresh(true);
+        shot("progress");
+        qInfo()<<"after receipt"<<offset()<<"rows"<<p.messages()->rowCount();
+        QCOMPARE(p.messages()->rowCount(),120);
+        QCOMPARE(item(119).value("mark").toString(),QString("read"));
+        QCOMPARE(additions.size(),0);
+        QVERIFY(qAbs(point-offset())<=1);
+        p.prepend(181,page(180));
+        QCOMPARE(p.messages()->rowCount(),120);
+        latest=page(241);
+        latest.last()["body"]="大家先上山，我在湖边等你们。";
+        p.cursor=242;
+        p.refresh(true);
+        QTRY_COMPARE(p.messages()->rowCount(),121);
+        QCOMPARE(additions.size(),1);
+        QCOMPARE(item(120).value("id").toString(),QStringLiteral("msg300"));
+        QTRY_VERIFY(qAbs(point-offset())<=1);
+        shot("reading");
+        p.groupDetails("msg181");
+        QVERIFY(!p.messageInfo.isEmpty());
+        p.groupDetails({});
+        QCOMPARE(p.reference("msg181"),words.at(181%8));
+        QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtBeginning"));
+        QTRY_VERIFY(stream->property("atYBeginning").toBool() && bubble("msg180"));
+        p.prepend(121,page(120));
+        QCOMPARE(p.messages()->rowCount(),180);
+        QVERIFY(p.detached());
+        QCOMPARE(additions.size(),1);
+        QTRY_VERIFY(bubble("msg180"));
+        QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtEnd"));
+        QTRY_VERIFY(stream->property("atYEnd").toBool());
+        shot("past");
+        auto *down=locate("latestHistory");
+        QVERIFY(down && down->isEnabled() && down->opacity()>0.95);
+        QVERIFY(down->mapRectToItem(stream,down->boundingRect()).top()>=stream->height());
+        QVERIFY(view->contentItem()->boundingRect().contains(down->mapRectToScene(down->boundingRect())));
+        click(down);
+        record("02-latest",420);
+        QTRY_VERIFY(!p.detached() && stream->property("atYEnd").toBool() && bubble("msg300"));
+        QCOMPARE(p.messages()->rowCount(),60);
+        QCOMPARE(p.cursor,242);
+        QCOMPARE(additions.size(),1);
+        shot("now");
+
+        conversation(false);
+        p.history=page(240);
+        p.cursor=241;
+        p.refresh();
+        for (int i=4;i>=0;--i) p.prepend(i*60+1,page(i*60));
+        QCOMPARE(p.messages()->rowCount(),300);
+        QCOMPARE(p.history.size(),60);
+        QCOMPARE(item(0).value("id").toString(),QStringLiteral("msg0"));
+        QVERIFY(p.wire);
+        QVERIFY(QMetaObject::invokeMethod(p.wire,[&p]{emit p.wire->read("msg171");}));
+        QTRY_COMPARE(item(171).value("mark").toString(),QStringLiteral("read"));
+        p.history.last()["mark"]="double";
+        p.refresh();
+        QCOMPARE(item(299).value("mark").toString(),QStringLiteral("double"));
+        p.latestHistory();
+        QCOMPARE(p.messages()->rowCount(),60);
+        p.cursor=0;
+        p.refresh();
     }
 
     void profile() {
