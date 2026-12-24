@@ -422,6 +422,9 @@ private slots:
         qInfo()<<"platform"<<QGuiApplication::platformName()<<"renderer"<<view->rendererInterface()->graphicsApi()
                <<"scale"<<view->devicePixelRatio();
     }
+    void init() {
+        QTest::failOnWarning(QRegularExpression("^DelegateModel::cancel: index out range"));
+    }
     void art() {
         const auto path=temp.filePath("isolated");
         const auto image=temp.filePath("landscape.png");
@@ -1126,6 +1129,64 @@ private slots:
         QCOMPARE(p.messages()->rowCount(),60);
         p.cursor=0;
         p.refresh();
+    }
+
+    void cycles() {
+        seed();
+        auto &p=*panel;
+        size(800,600);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        conversation(true);
+        qInfo()<<"buffer"<<stream->property("cacheBuffer").toInt();
+        QVERIFY(!view->grabWindow().isNull());
+        QList<QVariantMap> rows;
+        for (int i=0;i<96;++i) {
+            auto sender=i%4<2 ? lin : me;
+            auto message=note(sender,i%3 ? "还记得那段沿湖的步道吗？" : "我们在车站等你，慢慢来。","10:35",i);
+            message["account"]=lin;
+            rows.append(message);
+        }
+        int stale=0,early=0;
+        for (int i=0;i<16;++i) {
+            p.roomSelected=false;
+            p.peer=lin;
+            p.history=rows;
+            p.groupRows.clear();
+            p.refresh();
+            stream->setProperty("follow",false);
+            QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtIndex",Q_ARG(int,18+i),Q_ARG(int,0)));
+            QVERIFY(!view->grabWindow().isNull());
+            QCOMPARE(p.messages()->rowCount(),rows.size());
+            if (i==0) shot("long-list");
+            conversation(true);
+            const auto frame=view->grabWindow();
+            QVERIFY(!frame.isNull());
+            QCOMPARE(p.messages()->rowCount(),8);
+            if (!bubble("msg7") || !stream->property("atYEnd").toBool() || locate("downToLatest")) {
+                if (early==0 && !folder.isEmpty()) QVERIFY(frame.save(folder+"/not-at-end.png"));
+                ++early;
+            }
+            for (auto *part:bubbles()) {
+                if (part->property("note").toMap().value("account").toString()==room) continue;
+                if (stale==0) {
+                    if (!folder.isEmpty()) QVERIFY(frame.save(folder+"/stale.png"));
+                    const auto *row=part->parentItem();
+                    qInfo()<<"old row"<<i<<row->property("index")<<row->isEnabled()<<row->opacity()
+                           <<part->mapRectToItem(stream,part->boundingRect());
+                }
+                ++stale;
+            }
+            if (i==0) {
+                if (!folder.isEmpty()) QVERIFY(frame.save(folder+"/switch-first.png"));
+                record("03-switch",370);
+                shot("short-list");
+            }
+            QTRY_VERIFY(stream->property("atYEnd").toBool() && bubble("msg7"));
+        }
+        qInfo()<<"shortened"<<16<<"stale"<<stale<<"early"<<early;
+        QCOMPARE(stale,0);
+        QCOMPARE(early,0);
     }
 
     void contrast() {

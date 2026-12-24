@@ -652,6 +652,9 @@ ApplicationWindow {
         body.text=drafts.get(key) || ""
         body.cursorPosition=body.length
         if (drafts.delete(key) || drafts.size) ++draftRevision
+        anchor.cancel()
+        stream.follow=true
+        stream.settle()
         switcher.restart()
     }
     Connections { target: chat
@@ -1899,8 +1902,8 @@ ApplicationWindow {
                     Icon {
                         objectName:"downToLatest"
                         enabled:!stream.detached && !stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
-                        visible:opacity>0; opacity:enabled ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration:t.select; easing.type:t.curve } }
+                        visible:opacity>0 && (enabled || !switcher.running); opacity:enabled ? 1 : 0
+                        Behavior on opacity { enabled:!switcher.running; NumberAnimation { duration:t.select; easing.type:t.curve } }
                         symbol:"down"; tint:t.accent; text:"回到最新"
                         onClicked:stream.latest()
                     }
@@ -2034,6 +2037,9 @@ ApplicationWindow {
                     }
                     ListView {
                         id:stream; reuseItems:true; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"
+                        // 不在旧会话的行号上异步准备气泡。
+                        cacheBuffer:0
+                        displayMarginBeginning:112; displayMarginEnd:112
                         anchors.fill:parent
                         anchors.leftMargin:Math.max(win.inset,(parent.width-1040)/2)
                         anchors.rightMargin:anchors.leftMargin
@@ -2051,7 +2057,12 @@ ApplicationWindow {
                             settle()
                         }
                         function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
-                        onContentHeightChanged:Qt.callLater(settle)
+                        onContentHeightChanged:{
+                            if (!follow || moving || !count) return
+                            const last=itemAtIndex(count-1)
+                            if (last && height>0) contentY=last.y+last.height-height
+                            Qt.callLater(settle)
+                        }
                         onHeightChanged:Qt.callLater(settle)
                         onWidthChanged:Qt.callLater(settle)
                         property bool follow:true
@@ -2119,6 +2130,9 @@ ApplicationWindow {
                         delegate: Item {
                             required property var entry
                             id:line; objectName:"messageRow"
+                            property bool pooled:false
+                            visible:!pooled && index>=0 && (!chat.accounts || entry.account===chat.peer)
+                            enabled:visible
                             required property int index
                             readonly property bool member:win.inGroup && !entry.mine
                             readonly property int gap:entry.joinedAbove ? 3 : 10
@@ -2132,8 +2146,9 @@ ApplicationWindow {
                             }
                             ListView.onAdd:if (stream.follow && win.visible && win.visibility!==Window.Minimized &&
                                 win.openSession && win.page==="chat" && !t.reduced) arrival.restart()
-                            ListView.onReused:bubble.animate=true
+                            ListView.onReused:{ pooled=false; bubble.animate=true }
                             ListView.onPooled:{
+                                pooled=true
                                 if(anchor.pin===line)anchor.cancel()
                                 bubble.animate=false
                                 arrival.stop(); opacity=1; lift.y=0

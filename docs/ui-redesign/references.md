@@ -25,3 +25,8 @@
 ## 矢量壁纸
 
 - 用 [Qt Quick 图片提供器](https://doc.qt.io/qt-6/qquickimageprovider.html)和[引擎注册](https://doc.qt.io/qt-6/qqmlengine.html#addImageProvider)在本机内存中交换图片。考虑到 [Image 的缓存和加载规则](https://doc.qt.io/qt-6/qml-qtquick-image.html)及 [QCache 对共享数据的处理](https://doc.qt.io/qt-6/qcache.html)，分别缓存缩略图与墙纸。项目自绘路径，没有下载纹样。
+
+## 搜索与列表换页
+
+- 参考 [Qt Shortcut](https://doc.qt.io/qt-6/qml-qtquick-shortcut.html) 和 [ListView 的键盘选择、定位与复用接口](https://doc.qt.io/qt-6/qml-qtquick-listview.html)。姓名、时间、文件名都由已有本机记录和联系人信息提供。
+- 根据 [Qt 6.12.1 的视图实现](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/items/qquickitemview.cpp) 与[代理模型实现](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/qmlmodels/qqmldelegatemodel.cpp)排查视图尚有异步请求时重置数据的警告。用 [Qt Test 的警告断言](https://doc.qt.io/qt-6/qtest.html#failOnWarning)复验。使用公开接口，没有复制 Qt 代码或新增 Qt 模块。
