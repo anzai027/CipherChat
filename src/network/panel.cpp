@@ -1,4 +1,5 @@
 #include "panel.h"
+#include "notice.h"
 #include "privacy.h"
 #include "attachment.h"
 #include <QStandardPaths>
@@ -25,7 +26,7 @@ void fileRow(QVariantMap &row) {
     if (!Attachment::encoded(body)) return;
     Attachment::Description file;
     const auto valid=Attachment::inspect(body,file);
-    row["body"]=valid ? file.name : QStringLiteral("附件描述无法识别");
+    row["body"]=valid ? file.name : QStringLiteral("无法识别此文件");
     row["file"]=valid;
     row["bytes"]=file.size;
     row["media"]=file.media;
@@ -50,7 +51,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             const auto ready=wire->groupsReady();
             const auto files=wire->attachmentsReady();
             QMetaObject::invokeMethod(this,[this,ready,files]{
-                state="online"; roomsAvailable=ready; filesAvailable=files; emit changed();
+                notice.clear(); state="online"; roomsAvailable=ready; filesAvailable=files; emit changed();
             });
         });
         connect(wire,&Messenger::groupsChanged,this,[this](const QJsonArray &rows){
@@ -80,13 +81,14 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             security.clear();
             detailId.clear(); messageInfo.clear(); targets.clear();
             state=why=="reconnecting" ? "connecting" : "offline";
-            notice=why=="closed" ? QString{} : why=="reconnecting" ? QStringLiteral("网络中断，正在重连") : why;
+            notice=why=="closed" ? QString{} : why;
+            if (why=="closed") warnings.clear();
             online.clear(); details.clear();
             roomsAvailable=false;
             filesAvailable=false;
             searched=false; match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
-        connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
+        connect(wire,&Messenger::notice,this,&Panel::report);
         connect(wire,&Messenger::fileQueued,this,[this](QString peer,QString id,QString name,QString media,qint64 bytes){
             append(peer,{{"mine",true},{"sender",nick},{"body",name},{"file",true},{"media",media},
                          {"bytes",bytes},{"fileEnvelope",true},{"id",id},{"pending",true},{"mark","sending"},{"status","等待确认"}});
@@ -95,8 +97,8 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             fileBusy=true;
             fileRetry=false;
             fraction=total>0 && (stage=="upload" || stage=="download") ? double(bytes)/total : -1;
-            if (stage=="encrypt") fileStatus="正在加密附件";
-            else if (stage=="authenticate") fileStatus="正在认证并导出文件";
+            if (stage=="encrypt") fileStatus="正在准备文件…";
+            else if (stage=="authenticate") fileStatus="正在检查文件…";
             else fileStatus=QStringLiteral("%1 %2%").arg(stage=="upload" ? QStringLiteral("上传") : QStringLiteral("下载"))
                 .arg(total>0 ? bytes*100/total : 0);
             emit changed();
@@ -105,25 +107,30 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             fileBusy=false;
             fileRetry=stage=="retry";
             if (fileRetry) {
-                fileStatus="传输中断 · 连接恢复后可重试原密文";
+                fileStatus="传输中断，恢复连接后可以重试。";
                 emit changed();
                 return;
             }
             if (stage=="authenticated") {
                 if (authenticatedFiles.size()>=256) authenticatedFiles.erase(authenticatedFiles.begin());
                 authenticatedFiles.insert(fileMessage);
-                fileStatus="已认证解密并保存";
+                fileStatus.clear();
+                if (!suspended) emit feedback("已保存到本机");
             } else if (stage=="envelope_attempted") {
-                fileStatus="密文已上传 · 正在发送附件描述";
-
-            } else if (error=="blob_cancelled") fileStatus="传输已取消";
-            else if (error=="blob_identity_changed") fileStatus="设备或群成员版本已变化，请重新核验";
-            else if (error=="blob_unavailable") fileStatus="附件不可用，可能已过期或权限已变化";
-            else if (error=="blob_export") fileStatus="导出失败，请选择一个尚不存在的本地文件";
-            else fileStatus=QStringLiteral("附件操作失败 · ")+error;
+                fileStatus.clear();
+            } else if (error=="blob_cancelled") {
+                fileStatus.clear();
+                if (!suspended) emit feedback("已取消传输");
+            } else if (Notice::urgent(error)) {
+                fileStatus.clear();
+                report(error);
+            } else {
+                fileStatus=Notice::text(error);
+                if (fileStatus.isEmpty()) fileStatus="文件传输失败，请稍后重试。";
+            }
             if (stage!="envelope_attempted" && !queue.isEmpty()) {
                 queue.clear();
-                fileStatus+=" · 已停止剩余附件";
+                fileStatus+="其余文件已停止发送。";
             }
             fileMessage.clear();
             advance();
@@ -174,6 +181,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
         connect(wire,&Messenger::result,this,[this](QString id,bool ok,QString why){
             for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
                 if (ok) used.insert(row.value("account").toString());
+                else if (Notice::urgent(why)) report(why);
                 if (row.value("delivered").toBool()) break;
                 row["mark"]=ok ? "saved" : why=="delivery_unknown" ? "unknown" :
                     why=="message_expired" ? "expired" : why=="device_replaced" ? "invalid" : "failed";
@@ -213,13 +221,36 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
         });
     });
 }
+QString Panel::problem() const {
+    if (notice.isEmpty() || state!="offline") return {};
+    const auto text=Notice::text(notice);
+    return text.isEmpty() ? QStringLiteral("登录未完成，请检查网络和账号设置。") : text;
+}
+
+void Panel::report(const QString &code) {
+    notice=code;
+    const auto text=Notice::text(code);
+    if (Notice::urgent(code)) {
+        if (!warnings.contains(text)) warnings.append(text);
+    } else if (!text.isEmpty() && !suspended) {
+        emit feedback(code=="invalid_credentials" ? QStringLiteral("当前密码不正确。") : text);
+    }
+    emit changed();
+}
+
+void Panel::acknowledge() {
+    if (warnings.isEmpty()) return;
+    warnings.removeFirst();
+    emit changed();
+}
+
 Panel::~Panel() { thread.quit(); thread.wait(); }
 
 void Panel::login(QString host,int port,QString ca,QString name) {
     if (accountMode) { emit endpoint(host,port,ca,name); return; }
     if (state!="offline") return;
     if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || name.trimmed().isEmpty()) {
-        notice="请填写服务器、证书和昵称"; emit changed(); return;
+        notice="missing_login"; emit changed(); return;
     }
     nick=name.trimmed(); notice.clear(); state="connecting";
     emit endpoint(host,port,ca,nick); emit changed();
@@ -227,11 +258,16 @@ void Panel::login(QString host,int port,QString ca,QString name) {
 }
 void Panel::loginAccount(QString host,int port,QString ca,QString name,QString user,QString password,bool create) {
     if (!accountMode || state!="offline") return;
-    if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || user.trimmed().isEmpty() ||
-        password.toUtf8().size()<12 || password.toUtf8().size()>256 || (create && name.trimmed().isEmpty())) {
-        notice="请填写连接信息、用户名和至少 12 字节的密码"; emit changed(); return;
-    }
-    notice.clear(); state="connecting"; emit changed();
+    static const QRegularExpression username("^[A-Za-z0-9_]{3,24}\\z");
+    if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty()) notice="missing_connection";
+    else if (create && name.trimmed().isEmpty()) notice="empty_name";
+    else if (user.trimmed().isEmpty() || password.isEmpty()) notice="invalid_login";
+    else if (create && !username.match(user.trimmed()).hasMatch()) notice="invalid_username";
+    else if (password.toUtf8().size()<12) notice="short_password";
+    else if (password.toUtf8().size()>256) notice="long_password";
+    else notice.clear();
+    if (!notice.isEmpty()) { emit changed(); return; }
+    state="connecting"; emit changed();
     QMetaObject::invokeMethod(worker,[this,host,port,ca,name,user,password,create]{
         wire->loginAccount(host,quint16(port),ca,create ? name.trimmed() : QString{},user.trimmed(),password,create);
     });
@@ -243,7 +279,7 @@ void Panel::changePassword(QString previous,QString password) {
 void Panel::recoverAccount(QString host,int port,QString ca,QString user,QString password,QString code) {
     if (!accountMode || state!="offline") return;
     if (host.isEmpty() || port<1 || port>65535 || ca.isEmpty() || user.trimmed().isEmpty() || code.trimmed().size()!=32) {
-        notice="请填写连接信息、用户名和 32 位恢复码"; emit changed(); return;
+        notice="missing_recovery"; emit changed(); return;
     }
     notice.clear(); state="connecting"; emit changed();
     QMetaObject::invokeMethod(worker,[this,host,port,ca,user,password,code]{
@@ -260,8 +296,8 @@ void Panel::replaceContact(QString account) {
                 for (auto &row : history) if (row.value("account")==account && row.value("pending").toBool()) {
                     row["pending"]=false; row["retry"]=false; row["mark"]="invalid"; row["status"]="身份已更换 · 旧密文已取消";
                 }
-                notice="已接受新公钥，请再次核验安全号码";
-            } else notice="无法更换联系人身份";
+                emit feedback("已更换设备，请再次核对安全号码");
+            } else emit feedback("无法确认这台新设备，请重新核验。");
             refresh(); inspect();
         });
     });
@@ -446,7 +482,7 @@ void Panel::load(qint64 before) {
         const auto page=wire->historyPage(id,before);
         QMetaObject::invokeMethod(this,[this,id,before,page]{
             if (id!=peer || roomSelected) return;
-            if (page.value("error").toBool()) { notice="历史记录无法读取"; emit changed(); return; }
+            if (page.value("error").toBool()) { report("history_storage_unavailable"); return; }
             cursor=page.value("next").toLongLong();
             QList<QVariantMap> older;
             for (const auto &value : page.value("rows").toList()) {
@@ -509,7 +545,7 @@ void Panel::loadGroup(qint64 before,bool live) {
         const auto page=wire->groupHistory(id,before);
         QMetaObject::invokeMethod(this,[this,id,before,live,page]{
             if (!roomSelected || peer!=id) return;
-            if (page.value("error").toBool()) { notice="群聊历史无法读取"; emit changed(); return; }
+            if (page.value("error").toBool()) { report("group_history_unavailable"); return; }
             cursor=page.value("next").toLongLong();
             QList<QVariantMap> rows;
             for (const auto &value : page.value("rows").toList()) {
@@ -569,7 +605,7 @@ void Panel::searchHistory(QString search,bool more) {
         const auto page=group ? wire->groupHistory(id,before,search) : wire->historyPage(id,before,search);
         QMetaObject::invokeMethod(this,[this,id,search,page,group]{
             if (id!=peer || search!=term || roomSelected!=group) return;
-            if (page.value("error").toBool()) notice="历史记录无法读取";
+            if (page.value("error").toBool()) report("history_storage_unavailable");
             else {
                 matches.clear();
                 for (const auto &value : page.value("rows").toList()) {
@@ -592,7 +628,7 @@ void Panel::clear(const QString &id,bool group) {
         if (suspended.load()) return;
         const bool cleared=group ? wire->groupClear(id) : wire->historyClear(id);
         QMetaObject::invokeMethod(this,[this,id,cleared,group]{
-            if (!cleared) { notice="历史记录无法删除"; emit changed(); return; }
+            if (!cleared) { emit feedback("暂时无法删除聊天记录。"); return; }
             if (!group) history.removeIf([&](const auto &row){return row.value("account")==id && !row.value("pending").toBool();});
             if (id==peer && roomSelected==group) {
                 cursor=searchCursor=0;
@@ -729,7 +765,7 @@ bool Panel::room() {
     for (auto it=history.begin(); it!=history.end(); ++it) if (!it->value("pending").toBool()) {
         history.erase(it); return true;
     }
-    notice="待处理消息已满，请先处理发送失败的消息"; emit changed(); return false;
+    emit feedback("待发送的消息太多，请先检查未发出的消息。"); return false;
 }
 void Panel::append(QString account,QVariantMap row) {
     if (!room()) return;
@@ -745,7 +781,8 @@ void Panel::append(QString account,QVariantMap row) {
     refresh(live);
 }
 bool Panel::send(QString body) {
-    if (Attachment::encoded(body)) return false;
+    if (Attachment::encoded(body)) { emit feedback("请通过附件按钮发送文件。"); return false; }
+    if (body.toUtf8().size()>8192) { emit feedback("消息太长，请分几条发送。"); return false; }
     if (roomSelected) {
         if (groupSubmitting || !group().value("canSend").toBool() || body.trimmed().isEmpty()) return false;
         groupSubmitting=true;
@@ -788,7 +825,7 @@ QString Panel::checkFiles(const QList<QUrl> &urls) const {
 void Panel::submitFiles(const QList<QUrl> &urls,const QString &target) {
     if (fileBusy || fileRetry || !queue.isEmpty()) return;
     fileStatus=checkFiles(urls);
-    if (target.isEmpty() || target!=destination()) fileStatus="接收对象或身份已变化，请重新选择";
+    if (target.isEmpty() || target!=destination()) fileStatus="收件人或设备已变化，请重新选择。";
     if (!fileStatus.isEmpty()) { emit changed(); return; }
     recipient=target;
     queue=urls;
@@ -799,7 +836,7 @@ void Panel::advance() {
     if (queue.isEmpty()) return;
     if (recipient!=destination()) {
         queue.clear();
-        fileStatus="目标发生变化，已停止发送剩余附件";
+        fileStatus="收件人已变化，其余文件已停止发送。";
         emit changed();
         return;
     }
@@ -862,7 +899,7 @@ bool Panel::resend(QString id) {
 }
 bool Panel::submit(const QString &body,const QString &reply) {
     if (std::count_if(history.cbegin(),history.cend(),[](const auto &row){return row.value("pending").toBool();})>=128) {
-        notice="待处理的发送已达上限"; emit changed(); return false;
+        emit feedback("待发送的消息太多，请稍后再试。"); return false;
     }
     if (state!="online" || !(accountMode ? details.contains(peer) : online.contains(peer)) || (trust!="unverified" && trust!="verified") ||
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;

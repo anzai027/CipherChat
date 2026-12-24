@@ -334,6 +334,14 @@ class VisualTest : public QObject {
         QTRY_VERIFY2(contained(popup),qPrintable(name));
     }
 
+    void configured(bool ready=true) {
+        auto *prefs=find("connectionPreferences");
+        QVERIFY(prefs);
+        prefs->setProperty("mode","custom");
+        prefs->setProperty("path",ready ? temp.filePath("scene-only.pem") : QString());
+        QCOMPARE(view->property("certificate").toString().isEmpty(),!ready);
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(temp.isValid());
@@ -395,6 +403,11 @@ private slots:
         view->setProperty("page","login");
         panel->state="offline";
         emit panel->changed();
+        configured(false);
+        QVERIFY(!locate("password") && !locate("username"));
+        shot("first-use");
+        configured();
+        QTRY_VERIFY(locate("password") && locate("username"));
         shot("login");
         view->setProperty("signup",true);
         shot("register");
@@ -710,7 +723,7 @@ private slots:
         shot("transfer");
         p.fileBusy=false;
         p.fileRetry=true;
-        p.fileStatus="传输中断 · 连接恢复后可重试原密文";
+        p.fileStatus="传输中断，恢复连接后可以重试。";
         emit p.changed();
         shot("interrupted");
         p.fileRetry=false;
@@ -832,7 +845,78 @@ private slots:
         QVERIFY(p.targets.isEmpty() && p.messageInfo.isEmpty());
         size(1280,720);
     }
+    void alerts() {
+        configured();
+        seed();
+        auto &p=*panel;
+        size(800,600);
+        view->setProperty("night",false);
+        view->setProperty("page","chat");
+        conversation(false);
+        QSignalSpy feedback(&p,&Panel::feedback);
+        p.report("contact_updated");
+        p.report("read_pending");
+        QCOMPARE(feedback.count(),0);
+        auto *alert=find("safetyAlert");
+        QVERIFY(alert);
+        QVERIFY(!alert->property("visible").toBool());
+        p.report("decrypt_failed");
+        p.report("contact_updated");
+        p.report("group_identity_or_history_conflict");
+        p.report("decrypt_failed");
+        QTRY_VERIFY(alert->property("visible").toBool());
+        QCOMPARE(p.warnings.size(),2);
+        QVERIFY(p.warning().contains("消息未通过验证"));
+        record("09-warning",420);
+        shot("message-risk");
+        click(locate("acknowledge"));
+        QTRY_VERIFY(p.warning().contains("群成员"));
+        shot("group-risk");
+        click(locate("acknowledge"));
+        QTRY_VERIFY(!alert->property("visible").toBool());
+        QMetaObject::invokeMethod(p.worker,[&p]{ emit p.wire->fileComplete({},"blob_authentication"); });
+        QTRY_VERIFY(alert->property("visible").toBool());
+        QVERIFY(p.warning().contains("文件验证失败"));
+        QVERIFY(p.fileStatus.isEmpty());
+        view->setProperty("night",true);
+        shot("file-risk");
+        click(locate("acknowledge"));
+        p.fileMessage=p.peer+"/msg8";
+        QMetaObject::invokeMethod(p.worker,[&p]{ emit p.wire->fileComplete("authenticated",{}); });
+        QTRY_COMPARE(feedback.count(),1);
+        QVERIFY(p.fileStatus.isEmpty());
+        QTRY_VERIFY(locate("feedback"));
+        record("10-saved",560);
+        shot("saved");
+        p.state="connecting";
+        p.notice="reconnecting";
+        emit p.changed();
+        QTRY_VERIFY(locate("stopReconnect"));
+        QVERIFY(!locate("password") && !locate("username"));
+        auto *prefs=find("localPreferences");
+        auto *icon=locate("reconnectIcon");
+        QVERIFY(prefs && icon);
+        QTRY_VERIFY(icon->rotation()>1);
+        record("11-rejoin",880);
+        prefs->setProperty("reduced",true);
+        QTRY_COMPARE(icon->rotation(),0.);
+        shot("reconnect");
+        prefs->setProperty("reduced",false);
+        p.state="offline";
+        p.notice="account_device_conflict";
+        emit p.changed();
+        shot("device-risk");
+        p.notice="internal_test_code_999";
+        emit p.changed();
+        QVERIFY(!p.problem().contains("internal_test_code"));
+        p.notice.clear();
+        view->setProperty("night",false);
+        seed();
+        conversation(true);
+    }
+
     void catalogue() {
+        configured();
         auto &p=*panel;
         size(800,600);
         view->setProperty("night",false);

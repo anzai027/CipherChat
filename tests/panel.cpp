@@ -499,7 +499,11 @@ private slots:
             find("path")->setProperty("text",cert+"/ca.pem");
             QVERIFY(QMetaObject::invokeMethod(find("apply"),"clicked"));
             QTRY_COMPARE(view->property("certificate").toString(),cert+"/ca.pem");
+            QTRY_VERIFY(!find("connection")->property("visible").toBool());
+            QVERIFY(find("password")->property("visible").toBool());
+            shot(view,"login-ready","V061_EVIDENCE");
             view->setProperty("signup",true);
+            shot(view,"register-ready","V061_EVIDENCE");
             find("nickname")->setProperty("text","示例");
             find("username")->setProperty("text","demo");
             find("password")->setProperty("text",password);
@@ -534,10 +538,14 @@ private slots:
             QCOMPARE(find("port")->property("text").toString(),"8443");
             client.loginAccount("localhost",server.port(),cert+"/missing.pem",{},"demo",password,false);
             QTRY_COMPARE(client.property("notice").toString(),"invalid_ca");
+            QVERIFY(client.problem().contains("证书"));
+            shot(view,"missing-certificate","V061_EVIDENCE");
             client.loginAccount("localhost",server.port(),other+"/ca.pem",{},"demo",password,false);
             QTRY_COMPARE(client.property("state").toString(),"offline");
             QVERIFY(!client.property("notice").toString().isEmpty());
             QVERIFY(client.property("notice").toString()!="connection_timeout");
+            QCOMPARE(client.property("notice").toString(),QStringLiteral("certificate_rejected"));
+            QVERIFY(client.problem().contains("证书验证失败"));
         }
         const auto expired=cert+"/expired.pem";
         QCOMPARE(QProcess::execute("openssl",{"x509","-req","-in",cert+"/server.csr",
@@ -567,6 +575,9 @@ private slots:
             QTRY_COMPARE(client.property("state").toString(),"offline");
             QVERIFY(!client.property("notice").toString().isEmpty());
             QVERIFY(client.property("notice").toString()!="connection_timeout");
+            QCOMPARE(client.property("notice").toString(),QStringLiteral("certificate_rejected"));
+            QVERIFY(client.problem().contains("证书验证失败"));
+            shot(view,"certificate-error","V061_EVIDENCE");
             client.loginAccount("127.0.0.1",server.port(),view->property("certificate").toString(),{},"demo",password,false);
             QTRY_COMPARE(client.property("state").toString(),"online");
         }
@@ -593,6 +604,8 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         QVERIFY(view && view->isVisible());
+        shot(view,"first-use","V061_EVIDENCE");
+        emit alice.endpoint("localhost",server.port(),cert+"/ca.pem",{});
         shot(view,"login","V061_EVIDENCE");
         view->setProperty("signup",true);
         view->setProperty("page","login");

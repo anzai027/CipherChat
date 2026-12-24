@@ -23,7 +23,7 @@ ApplicationWindow {
     font.family: t.family
     font.pixelSize: t.body
     font.hintingPreference: Font.PreferVerticalHinting
-    Settings { id: prefs; property int paper:1; property int alerts:2; property bool reduced:false; property bool night: false }
+    Settings { id: prefs; objectName:"localPreferences"; property int paper:1; property int alerts:2; property bool reduced:false; property bool night: false }
     property alias wallpaper: prefs.paper
     Native.FileDialog {
         id:portraitPicker
@@ -40,7 +40,7 @@ ApplicationWindow {
         required property string account
         Layout.alignment:Qt.AlignHCenter
         Action {
-            quiet:true; text:"选择本机头像"
+            quiet:true; text:"设置本机头像"
             onClicked:{ win.photoError=""; portraitPicker.key=account; portraitPicker.open() }
         }
         Action {
@@ -53,7 +53,7 @@ ApplicationWindow {
         Layout.fillWidth:true; wrapMode:Text.Wrap; text:win.photoError; color:t.danger; visible:!!text
     }
     Settings {
-        id: prefsNet
+        id: prefsNet; objectName:"connectionPreferences"
         location:chat.accounts ? chat.preferences : ""
         category:"connection"
         property string address:"127.0.0.1"
@@ -68,20 +68,20 @@ ApplicationWindow {
     function advanced() {
         host.text=prefsNet.address
         port.text=String(prefsNet.number)
-        if (prefsNet.mode==="custom") custom.checked=true
+        if (prefsNet.mode==="custom" || !win.bundled) custom.checked=true
         else built.checked=true
         ca.text=prefsNet.path
         connection.open()
     }
     Native.FileDialog {
         id:picker
-        title:"选择可信 CA 的公开证书"
-        nameFilters:["PEM 证书 (*.pem *.crt *.cer)","所有文件 (*)"]
+        title:"选择管理员提供的公开证书"
+        nameFilters:["公开证书 (*.pem *.crt *.cer)","所有文件 (*)"]
         onAccepted:ca.text=chat.accounts ? chat.local(selectedFile) : decodeURIComponent(selectedFile.toString().replace("file:///",""))
     }
     Sheet {
         id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:416; padding:22
-        title:"高级连接设置"
+        title:"连接设置"
         contentItem:ColumnLayout {
             spacing:10
             Caption { text:"服务器地址与端口" }
@@ -89,22 +89,22 @@ ApplicationWindow {
                 Field { id:host; objectName:"address"; Layout.fillWidth:true; enabled:chat.state==="offline"; maximumLength:253 }
                 Field { id:port; objectName:"port"; Layout.preferredWidth:84; validator:IntValidator { bottom:1; top:65535 } }
             }
-            Caption { text:"信任来源" }
-            Source { id:built; text:"内置 CA 证书"; checked:true; palette.windowText:t.ink }
-            Source { id:custom; objectName:"custom"; text:"自定义 CA 证书"; palette.windowText:t.ink }
+            Caption { text:"信任证书" }
+            Source { id:built; enabled:!chat.accounts || win.bundled; opacity:enabled ? 1 : 0.6; text:"使用内置证书"; checked:true; palette.windowText:t.ink }
+            Source { id:custom; objectName:"custom"; text:"选择本机证书"; palette.windowText:t.ink }
             RowLayout {
                 visible:custom.checked
-                Field { id:ca; objectName:"path"; Layout.fillWidth:true; placeholderText:"PEM 公开证书路径" }
+                Field { id:ca; objectName:"path"; Layout.fillWidth:true; placeholderText:"证书文件位置" }
                 Action { text:"浏览…"; onClicked:picker.open() }
             }
             Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
-                text:custom.checked ? "只选择管理员提供并已核对的公开证书。切换服务器前请确认地址。" :
-                     win.bundled ? "已随客户端提供。连接时会验证服务器名称和证书。" : "当前版本未内置 CA，请选择自定义证书后再登录。" }
+                text:custom.checked ? "请先向管理员核对服务器地址和证书，切勿使用来源不明的文件。" :
+                     win.bundled ? "连接时会自动核对服务器名称和证书。" : "没有内置证书，请选择管理员提供的公开证书。" }
             RowLayout {
                 Action { objectName:"defaults"; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
                 Item { Layout.fillWidth:true }
-                Action { text:"取消"; onClicked:connection.reject() }
-                Action { objectName:"apply"; text:"保存"; enabled:host.enabled && !!host.text.trim() && port.acceptableInput && (!custom.checked || !!ca.text.trim())
+                Action { text:"取消"; quiet:true; onClicked:connection.reject() }
+                Action { objectName:"apply"; primary:true; text:"保存"; enabled:host.enabled && !!host.text.trim() && port.acceptableInput && (!custom.checked || !!ca.text.trim())
                     onClicked:{
                         password.clear(); recovery.clear()
                         prefsNet.address=host.text.trim(); prefsNet.number=Number(port.text)
@@ -113,7 +113,7 @@ ApplicationWindow {
                     }
                 }
             }
-            Action { visible:chat.accounts && !win.signup && !win.recovering; text:"原设备已丢失"; onClicked:{
+            Action { visible:chat.accounts && !!win.certificate && !win.signup && !win.recovering; text:"原设备丢失了？"; onClicked:{
                 connection.reject(); win.recovering=true; win.page="login"; password.clear(); recovery.clear()
             } }
         }
@@ -122,19 +122,45 @@ ApplicationWindow {
     readonly property var preferences:prefs
     property alias securityOpen:configuration.audit
     Binding { target:chat.secure ? chat : null; property:"notification"; value:prefs.alerts }
-    Connections {
-        target:chat; ignoreUnknownSignals:true
-        function onBanner(text) {
-            if (win.openSession && prefs.alerts!==3) { toast.text=text; toastTimer.restart() }
+    function inform(message) {
+        if (win.openSession && chat.state==="online" && message) {
+            toast.text=message
+            toastTimer.restart()
         }
     }
-    Timer { id:toastTimer; interval:3500; onTriggered:toast.text="" }
+    Connections {
+        target:chat; ignoreUnknownSignals:true
+        function onBanner(text) { if (prefs.alerts!==3) win.inform(text) }
+        function onFeedback(text) { win.inform(text) }
+    }
+    Timer { id:toastTimer; interval:3200; onTriggered:toast.text="" }
     Label {
-        id:toast; visible:text!=="" && win.openSession && !memberDialog.visible && !details.visible; z:105
-        anchors.horizontalCenter:parent.horizontalCenter; y:win.height-height-99; padding:10
+        id:toast; objectName:"feedback"
+        visible:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible
+        z:105
+        anchors.horizontalCenter:parent.horizontalCenter; y:win.height-height-94
+        padding:10; leftPadding:16; rightPadding:16
         width:Math.min(implicitWidth,parent.width-100); elide:Text.ElideRight; maximumLineCount:1
-        color:t.ink; textFormat:Text.PlainText
-        background:Rectangle { radius:12; color:t.wash; border.color:t.accent }
+        color:t.panel; textFormat:Text.PlainText
+        background:Rectangle { radius:12; color:t.ink }
+        onTextChanged:if (toast.text) appear.restart()
+        NumberAnimation { id:appear; target:toast; property:"opacity"; from:0.4; to:1; duration:t.hover; easing.type:t.curve }
+    }
+    header:Rectangle {
+        objectName:"safetyAlert"
+        visible:win.openSession && chat.secure && chat.state==="online" && !!chat.warning
+        implicitHeight:warning.implicitHeight+12
+        color:t.dark ? "#4b2528" : "#fff1ec"
+        RowLayout {
+            id:warning
+            x:20; y:6; width:parent.width-34; spacing:12
+            Glyph { symbol:"alert"; tint:t.danger; Layout.preferredWidth:22; Layout.preferredHeight:22 }
+            Label {
+                Layout.fillWidth:true; color:t.danger; textFormat:Text.PlainText; wrapMode:Text.Wrap
+                font.weight:t.bold; text:chat.secure ? chat.warning : ""
+            }
+            Action { objectName:"acknowledge"; text:"知道了"; quiet:true; onClicked:chat.acknowledge() }
+        }
     }
     readonly property bool systemReduced: typeof reducedMotion!=="undefined" && reducedMotion
     readonly property var motion: t
@@ -194,7 +220,7 @@ ApplicationWindow {
                 anchors.right:parent.right; anchors.rightMargin:20; y:7; spacing:8
                 Action { text:"取消"; quiet:true; onClicked:sheet.reject() }
                 Action {
-                    text:sheet.acceptText; primary:!sheet.destructive; danger:sheet.destructive
+                    objectName:"confirmSheet"; text:sheet.acceptText; primary:!sheet.destructive; danger:sheet.destructive
                     enabled:sheet.ready && win.openSession
                     onClicked:sheet.accept()
                 }
@@ -373,7 +399,7 @@ ApplicationWindow {
     Native.FileDialog {
         id: attachmentPicker
         property string target
-        title: "选择要加密发送的文件"
+        title: "选择要发送的文件"
         fileMode: Native.FileDialog.OpenFile
         onAccepted: if (win.openSession) chat.submitFiles([selectedFile],target)
     }
@@ -486,7 +512,13 @@ ApplicationWindow {
                 prefsNet.sync()
             }
             if (chat.state!=="online" || !win.openSession || (chat.secure && !chat.messageInfo.mark)) deliveryDialog.close()
-            if (chat.state === "offline") { body.clear(); lightbox.hide() }
+            if (chat.state!=="online") {
+                toast.text=""; lightbox.hide()
+                details.close(); memberDialog.close(); safety.close(); historyDialog.close()
+                passwordDialog.close(); profileDialog.close(); groupForm.close(); batch.close(); rotation.close()
+                clearDialog.close(); relation.close(); groupConfirm.close(); resendGroup.close()
+            }
+            if (chat.state==="offline") body.clear()
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
         }
     }
@@ -510,14 +542,14 @@ ApplicationWindow {
         ColumnLayout {
             width: parent.width
             Field { id:groupName; objectName:"groupName"; visible:groupForm.mode!=="invite"; Layout.fillWidth:true; maximumLength:48; placeholderText:"群名称" }
-            Field { id:groupAvatar; visible:groupForm.mode!=="invite"; Layout.fillWidth:true; maximumLength:8; placeholderText:"群头像字符（可选）" }
+            Field { id:groupAvatar; visible:groupForm.mode!=="invite"; Layout.fillWidth:true; maximumLength:8; placeholderText:"群头像符号（可选）" }
             Caption { visible:groupForm.mode!=="edit"; text:"请先通过安全号码核验要邀请的好友。" }
             ListView {
                 Layout.fillWidth:true; Layout.preferredHeight:groupForm.mode==="edit" ? 0 : 180
                 visible:groupForm.mode!=="edit"; clip:true
                 model:chat.accounts ? chat.groupFriends : []
                 delegate:Check {
-                    id:candidate; required property var modelData
+                    id:candidate; objectName:"invitePerson"; required property var modelData
                     width:ListView.view.width; height:48; text:modelData.name || ""; leftPadding:32
                     contentItem:RowLayout {
                         Avatar { t:win.colors; key:"p/"+candidate.modelData.account; name:candidate.text
@@ -553,7 +585,7 @@ ApplicationWindow {
                 ColumnLayout {
                     spacing:4; Layout.fillWidth:true
                     Heading { Layout.fillWidth:true; text:win.inGroup ? chat.title : ""; elide:Text.ElideRight; font.pixelSize:17 }
-                    Caption { text:win.inGroup ? (chat.group.members||[]).length+" 位成员   ·   版本 "+chat.group.epoch : "" }
+                    Caption { text:win.inGroup ? (chat.group.members||[]).length+" 位成员" : "" }
                 }
                 Icon {
                     symbol:"ellipsis"; text:"群聊操作"; objectName:"groupTools"
@@ -585,18 +617,15 @@ ApplicationWindow {
                 Item { Layout.fillWidth:true }
                 Action { quiet:true; text:"邀请好友"; visible:memberDialog.editor; onClicked:{ groupForm.mode="invite"; groupForm.open() } }
             }
-            Caption {
-                Layout.fillWidth:true; wrapMode:Text.Wrap
-                text:"消息通过 Signal 分别加密。请逐一核验设备。成员版本和摘要有签名，服务器可见成员与投递状态。"
+            RowLayout {
+                Layout.fillWidth:true; spacing:8
+                Glyph { symbol:"lock-keyhole"; tint:t.accent; Layout.preferredWidth:16; Layout.preferredHeight:16 }
+                Caption { Layout.fillWidth:true; wrapMode:Text.Wrap
+                    text:"群消息采用端到端加密。服务方可见成员和送达状态。" }
             }
             Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line }
             RowLayout {
                 Label { text:"群成员"; font.weight:t.bold; color:t.ink }
-                Caption { Layout.fillWidth:true; elide:Text.ElideRight; horizontalAlignment:Text.AlignRight
-                    text:win.inGroup ? ({"create":"群已创建","edit":"已更新资料","invite":"已发出邀请",
-                        "accept":"有成员加入","decline":"邀请被拒绝","remove":"有成员被移除","leave":"有成员退出",
-                        "promote":"已设置管理员","demote":"已撤销管理员","transfer":"群主已转让",
-                        "replace":"已更新设备绑定","dissolve":"群已解散","cancel":"邀请已撤销"}[chat.group.action] || "") : "" }
             }
             ListView {
                 Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:2
@@ -635,11 +664,11 @@ ApplicationWindow {
                     }
                     ContextMenu.menu:PopupList {
                         id:tools; objectName:"memberActions"
-                        Choice { symbol:"shield-check"; text:"查看私聊与身份"
+                        Choice { symbol:"shield-check"; text:"私聊与身份核验"
                             onTriggered:{ memberDialog.close(); chat.select(member.modelData.account); win.page="chat" } }
                         Choice { symbol:"users"; visible:member.manage && memberDialog.owner && member.modelData.role==="member"; text:"设为管理员"; onTriggered:member.change("promote",text) }
                         Choice { symbol:"users"; visible:member.manage && memberDialog.owner && member.modelData.role==="admin"; text:"撤销管理员"; onTriggered:member.change("demote",text) }
-                        Choice { symbol:"sync"; visible:member.manage && memberDialog.owner; text:"绑定已核验的新设备"; onTriggered:member.change("replace",text) }
+                        Choice { symbol:"sync"; visible:member.manage && memberDialog.owner; text:"更新已核验的设备"; onTriggered:member.change("replace",text) }
                         Choice { symbol:"user-round"; visible:member.manage && memberDialog.owner; danger:true; text:"转让群主"; onTriggered:member.change("transfer",text) }
                         Choice { symbol:"minus"; visible:member.manage; danger:true; text:"移出群聊"; onTriggered:member.change("remove",text) }
                     }
@@ -794,7 +823,7 @@ ApplicationWindow {
         ready:chat.accounts && chat.state==="online" && chat.peer===account && chat.trust==="changed"
         onAccepted:chat.replaceContact(account)
         Caption { width:parent.width; wrapMode:Text.Wrap
-            text:"先通过独立渠道确认对方确实更换了设备。接受后将取消发送给旧身份的待发密文，需要重新比对安全号码。已有历史仍保留。" }
+            text:"请先当面或通过其他可信方式确认对方已换设备。接受后，发往旧设备的待发消息将取消。聊天记录会保留，请重新核对安全号码。" }
     }
     Sheet {
         id:historyDialog; onAboutToShow:find.text=chat.keyword || ""; modal:true; anchors.centerIn:parent; width:Math.min(520,win.width-48)
@@ -844,7 +873,7 @@ ApplicationWindow {
             else chat.clearHistory()
         }
         Caption { width:parent.width; wrapMode:Text.Wrap
-            text:"删除此设备上「"+clearDialog.name+"」的聊天记录。会话密钥和待发密文会保留。" }
+            text:"删除此设备上「"+clearDialog.name+"」的聊天记录。待发送的消息和聊天加密设置会保留。" }
     }
     Sheet {
         id:details; objectName:"contactDetails"; side:true; modal:true
@@ -873,9 +902,12 @@ ApplicationWindow {
                     Glyph { symbol:"shield-check"; tint:chat.trust==="verified" ? t.accent : t.warning }
                     ColumnLayout {
                         spacing:3
-                        Label { text:chat.trust==="verified" ? "身份已核验" : chat.trust==="changed" ? "密钥已变化" : "身份未核验"
+                        Label { text:chat.trust==="verified" ? "身份已核验" : chat.trust==="changed" ? "设备身份已变化" : "身份未核验"
                             color:chat.trust==="verified" ? t.accent : t.warning; font.weight:t.bold }
-                        Caption { text:chat.accounts && chat.encrypted ? "TLS 1.3 · Signal 端到端加密" : "TLS 1.3" }
+                            Caption {
+                                text:chat.secure && chat.trust==="changed" ? "已暂停发送" :
+                                    chat.secure && chat.encrypted ? "已启用端到端加密" : "发送消息时自动加密"
+                            }
                     }
                     Item { Layout.fillWidth:true }
                     Icon {
@@ -889,7 +921,7 @@ ApplicationWindow {
                         }
                     }
                 }
-                Command { visible:chat.accounts && !!chat.number; text:"安全号码与二维码"; symbol:"lock-keyhole"; onClicked:{details.close();safety.open()} }
+                Command { visible:chat.accounts && !!chat.number; text:"安全号码与二维码"; objectName:"viewNumber"; symbol:"lock-keyhole"; onClicked:{details.close();safety.open()} }
                 Command { text:"搜索聊天记录"; symbol:"search"; onClicked:{details.close();historyDialog.open()} }
                 Command { text:chat.accounts && chat.contact.pinned ? "取消置顶" : "置顶会话"
                     symbol:chat.accounts && chat.contact.pinned ? "unpin" : "pin"; onClicked:chat.settings(!chat.contact.pinned,chat.contact.muted) }
@@ -913,7 +945,7 @@ ApplicationWindow {
             Field { id:display; Layout.fillWidth:true; placeholderText:"显示昵称"; maximumLength:24 }
             Field { id:glyph; Layout.fillWidth:true; placeholderText:"头像符号，例如 🌿"; maximumLength:6 }
             Field { id:bio; Layout.fillWidth:true; placeholderText:"个人简介"; maximumLength:192 }
-            Action { text:"保存"; onClicked:{ chat.edit(display.text,glyph.text,bio.text); profileDialog.close() } }
+            Action { primary:true; text:"保存"; onClicked:{ chat.edit(display.text,glyph.text,bio.text); profileDialog.close() } }
         }
     }
     Sheet {
@@ -925,7 +957,7 @@ ApplicationWindow {
             width:parent.width
             Field { id:oldPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"当前密码" }
             Field { id:newPassword; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新密码" }
-            Action { text:"保存"; enabled:!!oldPassword.text && !!newPassword.text
+            Action { primary:true; text:"保存"; enabled:!!oldPassword.text && !!newPassword.text
                 onClicked:{ chat.changePassword(oldPassword.text,newPassword.text); passwordDialog.close() } }
         }
     }
@@ -936,14 +968,14 @@ ApplicationWindow {
         onClosed:{ previous.clear(); secret.clear(); repeat.clear() }
         ColumnLayout {
             width:parent.width; spacing:12
-            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"与账号密码分开设置。锁定会中断传输并退出聊天，解锁后需要重新登录。忘记口令无法在本机找回，请事先保管好账号恢复码。" }
+            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"应用锁口令与账号密码分开。锁定会中断传输并退出登录。忘记口令无法在本机找回，请妥善保管账号恢复码。" }
             Field { id:previous; visible:!!win.gate && win.gate.enabled; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"原应用锁口令" }
             Field { id:secret; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"新应用锁口令，至少 8 个字符" }
             Field { id:repeat; Layout.fillWidth:true; echoMode:TextInput.Password; placeholderText:"再次输入新口令" }
             Selector { t:win.colors; objectName:"lockDuration"; Accessible.name:"空闲锁定"; id:duration; Layout.fillWidth:true; model:["关闭空闲锁定","空闲 1 分钟","空闲 5 分钟","空闲 15 分钟","空闲 30 分钟"] }
             Caption { text:repeat.text!==secret.text ? "两次输入不一致" : win.gate ? win.gate.warning : "" }
             RowLayout {
-                Action { text:"保存"; enabled:secret.text.length>=8 && secret.text===repeat.text
+                Action { primary:true; text:"保存"; enabled:secret.text.length>=8 && secret.text===repeat.text
                     onClicked:if (win.gate.configure(previous.text,secret.text,[0,1,5,15,30][duration.currentIndex],false)) lockForm.close() }
                 Action { text:"关闭应用锁"; visible:previous.visible; onClicked:if (win.gate.configure(previous.text,"",0,true)) lockForm.close() }
                 Action { text:"取消"; onClicked:lockForm.close() }
@@ -952,7 +984,7 @@ ApplicationWindow {
     }
     Native.FileDialog {
         id:scanFile
-        title:"导入独立渠道取得的对方二维码"
+        title:"导入通过其他可信方式取得的二维码"
         nameFilters:["图片 (*.png *.jpg *.jpeg)"]
         onAccepted:if (win.openSession) chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
     }
@@ -964,7 +996,7 @@ ApplicationWindow {
         }
         function onCompared(account,digits,matched) {
             if (account===safety.account && digits===safety.digits)
-                safety.report=matched ? "核验成功，已保存当前设备身份" : "核验失败，请重新确认联系人和图片来源"
+                safety.report=matched ? "核验成功，已确认对方的设备。" : "核验失败，请重新确认联系人和图片来源。"
         }
     }
     Sheet {
@@ -974,29 +1006,68 @@ ApplicationWindow {
         property string picture:""
         property string report:""
         readonly property bool current:!!digits && chat.number===digits && chat.peer===account && chat.state==="online"
+        property string label
+        property string handle
+        property string face
         onAboutToShow: {
             digits=chat.number; account=chat.peer; picture=""; report=""; channel.checked=false
+            label=chat.title || "联系人"
+            face=chat.accounts ? chat.contact.avatar || "" : ""
+            safety.handle=chat.accounts && chat.contact.username ? "@"+chat.contact.username : ""
             if (current) chat.fingerprint(account,digits)
         }
         title:"核验联系人身份"
         ColumnLayout {
-            width:parent.width
-            Caption { text:"账号  " + safety.account; wrapMode:Text.WrapAnywhere; Layout.fillWidth:true }
+            width:parent.width; spacing:10
+            RowLayout {
+                Layout.fillWidth:true; spacing:10
+                Avatar {
+                    t:win.colors; key:"p/"+safety.account
+                    name:safety.label; glyph:safety.face
+                    Layout.preferredWidth:40; Layout.preferredHeight:40
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:0
+                    Heading { font.pixelSize:16; text:safety.label; Layout.fillWidth:true; elide:Text.ElideRight }
+                    Caption { visible:!!text; text:safety.handle; Layout.fillWidth:true; elide:Text.ElideRight }
+                }
+            }
             Image {
                 visible:safety.current && !!safety.picture
                 Layout.alignment:Qt.AlignHCenter
-                Layout.preferredWidth:Math.min(192,win.height-405)
+                Layout.preferredWidth:Math.max(108,Math.min(204,win.height-414))
                 Layout.preferredHeight:Layout.preferredWidth
                 source:safety.current ? safety.picture : ""; cache:false; smooth:false
             }
-            Caption { text:"当面核对，或通过独立可信渠道交换二维码。"; wrapMode:Text.Wrap }
-            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:20; color:t.ink; text:safety.digits ? safety.digits.match(/.{1,5}/g).join("  ") : "" }
-            RowLayout {
-                CheckBox { id:channel; text:"图片来自独立可信渠道" }
-                Action { text:"导入核验"; enabled:channel.checked && safety.current; onClicked:scanFile.open() }
+            Label {
+                Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter
+                textFormat:Text.PlainText; font.family:"Consolas"; font.pixelSize:20; color:t.ink
+                text:safety.current ? safety.digits.match(/.{20}/g).map(line=>line.match(/.{5}/g).join("  ")).join("\n") : ""
             }
-            Caption { color:safety.current && safety.report.startsWith("核验成功") ? t.accent : t.dark ? "#ffb59c" : "#a33220"; visible:!safety.current || !!safety.report; text:safety.current ? safety.report : "身份或连接已变化，请重新核验" }
-            Action { text:"我已逐组核对，一致"; enabled:chat.secure && !!safety.digits && chat.number===safety.digits && chat.peer===safety.account; onClicked:{chat.verify(safety.digits); safety.close()} }
+            Caption {
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:"请当面逐组核对号码，或导入通过其他可信方式取得的二维码。"
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                Check { id:channel; Layout.fillWidth:true; text:"图片来自其他可信渠道" }
+                Action { text:"导入二维码"; enabled:channel.checked && safety.current; onClicked:scanFile.open() }
+            }
+            Caption {
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                color:safety.current && safety.report.startsWith("核验成功") ? t.accent : t.danger
+                visible:!safety.current || !!safety.report
+                text:safety.current ? safety.report : "身份或连接已变化，请重新核验。"
+            }
+            Action {
+                Layout.fillWidth:true; primary:true; objectName:"verifyNumber"
+                text:safety.report.startsWith("核验成功") && safety.current ? "完成" : "我已逐组核对，号码一致"
+                enabled:chat.secure && safety.current
+                onClicked:{
+                    if (!safety.report.startsWith("核验成功")) chat.verify(safety.digits)
+                    safety.close()
+                }
+            }
         }
     }
     Rectangle {
@@ -1024,6 +1095,7 @@ ApplicationWindow {
             Layout.preferredWidth: win.railWidth
             component Destination: Icon {
                 property string page
+                objectName:"nav-"+page
                 Layout.alignment: Qt.AlignHCenter
                 implicitWidth: win.compact ? 38 : 42
                 rail: true
@@ -1054,7 +1126,6 @@ ApplicationWindow {
                     symbol: "lock-keyhole"; text: "立即锁定  Ctrl+L"
                     onClicked:win.gate.lock()
                 }
-                Destination { page:"servers"; symbol:"server"; text:"服务器" }
                 Destination { page:"settings"; symbol:"settings"; text:"设置"; Layout.bottomMargin:chat.accounts ? 4 : 16 }
                 AbstractButton {
                     Layout.alignment:Qt.AlignHCenter; Layout.bottomMargin:16
@@ -1119,7 +1190,7 @@ ApplicationWindow {
                             id:options
                             objectName:"conversationMenu"
                             Choice { symbol:"message-circle"; text:"打开会话"; onTriggered:tile.clicked() }
-                            Choice { symbol:"user-round"; visible:chat.accounts; text:entry.group?"群成员与安全":"联系人资料"; onTriggered:{ tile.clicked(); Qt.callLater(win.showInfo) } }
+                            Choice { symbol:"user-round"; visible:chat.accounts; text:entry.group?"群资料":"联系人资料"; onTriggered:{ tile.clicked(); Qt.callLater(win.showInfo) } }
                                 Choice { symbol:entry.pinned ? "unpin" : "pin"; visible:tile.manageable; text:entry.pinned?"取消置顶":"置顶会话"; onTriggered:chat.configure(entry.key,!entry.pinned,!!entry.muted) }
                                 Choice { symbol:entry.muted ? "bell" : "bell-off"; visible:tile.manageable; text:entry.muted?"取消静音":"消息静音"; onTriggered:chat.configure(entry.key,!!entry.pinned,!entry.muted) }
                                 Choice { objectName:"markLocal"; symbol:"ticks"; visible:tile.manageable && entry.unread>0; text:"标记已读"; onTriggered:chat.markRead(entry.key) }
@@ -1224,14 +1295,35 @@ ApplicationWindow {
                 color:t.panel
                 readonly property bool connected:chat.state==="online"
                 id:access
+                readonly property bool welcome:chat.accounts && !win.certificate && !connected
+                readonly property bool reconnecting:chat.state==="connecting" && chat.notice==="reconnecting"
                 Landscape {
                     id:scenery; t:win.colors
                     height:parent.height
                     visible:!access.connected
                     width:visible ? Math.round(parent.width*0.417) : 0
                 }
+                ColumnLayout {
+                    anchors.centerIn:signIn
+                    visible:access.reconnecting
+                    spacing:12
+                    Glyph {
+                        Layout.alignment:Qt.AlignHCenter; Layout.preferredWidth:30; Layout.preferredHeight:30
+                        id:syncing; objectName:"reconnectIcon"; symbol:"sync"; tint:t.accent
+                        RotationAnimation on rotation {
+                            from:0; to:360; duration:1700; loops:Animation.Infinite
+                            onStopped:syncing.rotation=0
+                            running:access.reconnecting && !t.reduced && win.visible && win.openSession
+                        }
+                    }
+                    Heading { text:"正在重新连接…"; Layout.alignment:Qt.AlignHCenter }
+                    Caption { text:"网络中断，连接恢复后将自动返回。"; Layout.alignment:Qt.AlignHCenter }
+                    Action { text:"取消连接"; objectName:"stopReconnect"; quiet:true
+                        onClicked:chat.logout(); Layout.alignment:Qt.AlignHCenter }
+                }
                 ScrollView {
                     id:signIn
+                    visible:!access.reconnecting
                     anchors.left:scenery.right; anchors.right:parent.right
                     height:parent.height; contentWidth:availableWidth; clip:true
                     contentHeight:Math.max(height,form.implicitHeight+48)
@@ -1243,13 +1335,14 @@ ApplicationWindow {
                         spacing:9
                         Glyph { visible:access.connected; symbol:"server"; tint:t.accent; Layout.preferredWidth:36; Layout.preferredHeight:36 }
                         Heading {
-                            text:access.connected ? "服务器连接" : win.recovering ? "更换账号设备" : win.signup ? "创建账号" : "欢迎回来"
+                            text:access.connected ? "服务器连接" : access.welcome ? "欢迎使用 CipherChat" : win.recovering ? "更换账号设备" : win.signup ? "创建账号" : "欢迎回来"
                             font.pixelSize:26; Layout.bottomMargin:12
                         }
                         RowLayout {
                             visible:chat.state!=="offline"
                             Rectangle { width:9; height:9; radius:5; color:access.connected ? t.online : t.warning }
-                            Label { color:t.ink; text:access.connected ? "已连接 · TLS 1.3" : "正在验证并登录…" }
+                            Label { color:t.ink; text:access.connected ? "已安全连接" :
+                                "正在连接…" }
                         }
                         Caption {
                             visible:access.connected; Layout.fillWidth:true; wrapMode:Text.Wrap
@@ -1257,49 +1350,48 @@ ApplicationWindow {
                         }
                         Caption {
                             visible:access.connected && chat.accounts; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            text:(prefsNet.mode==="builtin" ? "内置证书" : "自定义证书")+" · 更换服务器或证书前请先退出登录。"
+                            text:"要更换服务器或证书，请先退出登录。"
                         }
                         Label { visible:nick.visible; text:chat.accounts ? "显示昵称" : "临时昵称"; color:t.ink }
                         Field {
-                            id:nick; objectName:"nickname"; visible:!access.connected && (!chat.accounts || win.signup)
-                            Layout.fillWidth:true; placeholderText:"输入昵称"; enabled:host.enabled
+                            id:nick; objectName:"nickname"; visible:!access.welcome && !access.connected && (!chat.accounts || win.signup)
+                            Layout.fillWidth:true; placeholderText:"输入昵称"; maximumLength:24; enabled:host.enabled
                             onAccepted:if(chat.accounts) user.forceActiveFocus(); else join.clicked()
                         }
                         Label { visible:user.visible; text:"用户名"; color:t.ink; Layout.topMargin:nick.visible ? 4 : 0 }
                         Field {
                             id:user; objectName:"username"; text:prefsNet.username
-                            visible:chat.accounts && !access.connected; Layout.fillWidth:true
+                            visible:chat.accounts && !access.connected && !access.welcome; Layout.fillWidth:true
                             Accessible.name:"用户名"; placeholderText:win.signup ? "3–24 位英文字母、数字或下划线" : ""
                             enabled:host.enabled; onAccepted:password.forceActiveFocus()
                         }
                         Label { visible:password.visible; text:"密码"; color:t.ink; Layout.topMargin:4 }
                         Field {
-                            id:password; objectName:"password"; visible:chat.accounts && !access.connected
+                            id:password; objectName:"password"; placeholderText:win.signup ? "建议至少使用 12 个字符" : ""; visible:chat.accounts && !access.connected && !access.welcome
                             Layout.fillWidth:true; echoMode:TextInput.Password; Accessible.name:"密码"
                             enabled:host.enabled; onAccepted:if(win.recovering) recovery.forceActiveFocus(); else join.clicked()
                         }
-                        Caption { visible:win.recovering && !access.connected; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            text:"使用新的本机资料目录，向服务管理员领取一次性恢复码。旧会话、离线队列和信任状态不会转入新设备。" }
-                        Field { id:recovery; visible:win.recovering && !access.connected; Layout.fillWidth:true
+                        Caption { visible:win.recovering && !access.connected && !access.welcome; Layout.fillWidth:true; wrapMode:Text.Wrap
+                            text:"请在新设备上使用管理员提供的一次性恢复码。原聊天记录、待收消息和核验结果不会转入新设备。" }
+                        Field { id:recovery; visible:win.recovering && !access.connected && !access.welcome; Layout.fillWidth:true
                             echoMode:TextInput.Password; enabled:host.enabled; placeholderText:"一次性恢复码"; onAccepted:join.clicked() }
                         Label {
-                            text: ({
-                                connection_timeout:"连接超时，请核对服务器地址、端口和服务是否已启动。",
-                                duplicate_name:"该昵称已被使用，请换一个昵称。", invalid_ca:"无法读取 CA 证书，请检查路径。",
-                                invalid_credentials:"用户名或密码错误。", invalid_registration:"注册资料格式不正确。",
-                                registration_unavailable:"用户名或当前设备已绑定，或服务器账号容量已满。",
-                                account_device_conflict:"这个账号绑定了其他设备。请使用原资料目录，身份不会自动替换。",
-                                identity_conflict:"设备在线或身份绑定冲突。", login_rate_limited:"请求过多，请稍后再试。",
-                                invalid_recovery:"密码或恢复码错误，或恢复码已过期。", recovery_storage:"设备更换失败，服务器记录未替换。",
-                                recovery_requires_fresh_profile:"请选择一个从未登录过的本机资料目录。",
-                                password_changed:"密码已修改，设备身份保持不变。", invalid_password:"新密码长度不合要求。"
-                            })[chat.notice] || chat.notice
+                            objectName:"loginNotice"
+                            text:chat.secure ? chat.problem : chat.notice ? "连接未完成，请检查设置。" : ""
                             visible:!!text; Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText
-                            color:chat.notice==="password_changed" ? t.accent : t.danger; font.pixelSize:t.caption
+                            color:t.danger; font.pixelSize:t.caption
+                        }
+                        Caption {
+                            visible:access.welcome && host.enabled && !chat.problem
+                            Layout.fillWidth:true; wrapMode:Text.Wrap
+                            font.pixelSize:t.body; lineHeight:1.35
+                            text:"第一次使用，需要先设置安全连接。请向管理员获取服务器地址和证书文件，设置好就可以注册或登录了。"
                         }
                         Action {
                             id:join; objectName:"join"; primary:!access.connected; danger:access.connected; Layout.fillWidth:true; Layout.preferredHeight:42; Layout.topMargin:8
-                            text:chat.state === "online" ? "退出登录" : chat.state === "connecting" ? "取消连接" : win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
+                            text:access.connected ? "退出登录" : chat.state==="connecting" ? "取消连接" :
+                                 access.welcome ? "设置连接" :
+                                 win.recovering ? "确认更换设备" : win.signup ? "注册并登录" : "登录"
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
                                 if (!win.certificate) { win.advanced(); return }
@@ -1312,16 +1404,16 @@ ApplicationWindow {
                             }
                         }
                         RowLayout { Layout.fillWidth:true
-                        Action { quiet:true; horizontalPadding:0; visible:chat.accounts && host.enabled && !win.recovering; text:win.signup ? "已有账号，返回登录" : "创建账号"
+                        Action { objectName:"toggleAccount"; quiet:true; horizontalPadding:0; visible:chat.accounts && host.enabled && !access.welcome && !win.recovering; text:win.signup ? "已有账号，返回登录" : "创建账号"
                             onClicked:{ win.signup=!win.signup; win.page="login"; password.clear() } }
-                        Action { quiet:true; horizontalPadding:0; visible:win.recovering; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear()} }
+                        Action { quiet:true; horizontalPadding:0; visible:win.recovering && !access.welcome; text:"返回登录"; onClicked:{win.recovering=false;password.clear();recovery.clear()} }
                         Item { Layout.fillWidth:true }
-                            Action { quiet:true; horizontalPadding:0; visible:host.enabled; text:"连接设置"; objectName:"networkSetup"; onClicked:win.advanced() }
+                            Action { quiet:true; horizontalPadding:0; visible:host.enabled && (!chat.accounts || !!win.certificate); text:"连接设置"; objectName:"networkSetup"; onClicked:win.advanced() }
                         }
                         Action { visible:chat.accounts && access.connected; quiet:true; Layout.fillWidth:true; text:"修改密码"; onClicked:passwordDialog.open() }
                         Caption {
-                            visible:!chat.accounts || win.signup || access.connected
-                            text:chat.secure ? "本机有独立的设备身份。首次聊天时请核对安全号码。" : "TLS 测试连接，服务器可读取正文。"
+                            visible:!chat.secure
+                            text:"测试连接。服务器可读取聊天内容。"
                             wrapMode:Text.Wrap; Layout.fillWidth:true
                         }
                     }
@@ -1389,37 +1481,50 @@ ApplicationWindow {
                     }
                     }
                 }
-                ColumnLayout {
+                Rectangle {
+                    id:trustBar
                     visible:chat.secure && !!chat.peer && !win.inGroup && ["new","changed"].includes(chat.trust)
-                    Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20
-                    Caption { color:chat.secure && chat.trust==="changed" ? (t.dark ? "#ffaea3" : "#923824") : t.muted; text:!chat.secure ? "" : chat.trust === "changed" ? "警告：联系人身份已变化，发送已停止。" : chat.trust === "new" ? "首次联系，请确认是否信任此设备。" : (chat.encrypted ? "Signal 端到端加密" : "等待建立 Signal 会话") + " · " + (chat.trust === "verified" ? "身份已核验" : "身份未核验") }
-                    Caption { visible:chat.secure && chat.trust==="new"; text:"设备所属账号  " + chat.peer }
+                    readonly property bool changed:chat.secure && chat.trust==="changed"
+                    Layout.fillWidth:true; implicitHeight:trustContent.implicitHeight+14
+                    color:changed ? (t.dark ? "#47262a" : "#fff0eb") : t.wash
                     RowLayout {
-                        Action { visible:chat.secure && chat.trust==="new"; text:"接受首次身份"; onClicked:chat.accept() }
-                        Action { visible:chat.secure && !!chat.number; text:"查看安全号码"; onClicked:safety.open() }
-                        Action { visible:chat.accounts && chat.trust==="changed"; text:"核对并接受新设备"; onClicked:rotation.open() }
+                        id:trustContent
+                        x:15; y:7; width:parent.width-30; spacing:9
+                        Glyph {
+                            symbol:trustBar.changed ? "alert" : "lock-keyhole"
+                            tint:trustBar.changed ? t.danger : t.accent; Layout.preferredWidth:20; Layout.preferredHeight:20
+                        }
+                        Label {
+                            Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText
+                            font.pixelSize:t.caption; color:trustBar.changed ? t.danger : t.ink
+                            text:trustBar.changed ? "对方的设备身份已变化。已暂停发送，请先向本人确认。" :
+                                "第一次聊天，请确认这是"+(chat.accounts && chat.contact.username ? " @"+chat.contact.username+" " : "对方")+"的设备。"
+                        }
+                        Action {
+                            visible:chat.secure && chat.trust==="new"; objectName:"acceptContact"
+                            primary:true; text:"信任此设备"; onClicked:chat.accept()
+                        }
+                        Action { visible:chat.secure && !!chat.number; text:"安全号码"; quiet:true; onClicked:safety.open() }
+                        Action {
+                            visible:chat.accounts && trustBar.changed; objectName:"replaceContact"
+                            danger:true; text:"核对新设备"; onClicked:rotation.open()
+                        }
                     }
-                    Caption { visible:!!chat.notice; text:chat.notice; wrapMode:Text.Wrap }
                 }
-                ColumnLayout {
-                    visible:win.inGroup && (!chat.group.canSend || (!!chat.notice && chat.notice!=="contact_updated"))
-                    Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20; Layout.topMargin:8
-                    Caption { visible:win.inGroup && !chat.group.invited && !chat.group.canSend; Layout.fillWidth:true; wrapMode:Text.Wrap
-                        text:!win.inGroup ? "" : chat.group.invited ? "你收到一条已签名的入群邀请" :
-                             chat.group.dissolved ? "此群已解散，保留已收到的本地历史" :
-                             !chat.group.joined ? "你已离开此群" : chat.group.canSend ?
-                             "成员已核验 · 发出时分别用 Signal 加密 · 版本 "+chat.group.epoch :
-                             "暂不能发送 · 请核验每位成员的设备身份" }
-                    Caption { visible:!!chat.notice && chat.notice!=="contact_updated"; Layout.fillWidth:true; wrapMode:Text.Wrap
-                        text:({"group_identity_unverified":"请先核验该好友的安全号码。",
-                                "group_identity_or_history_conflict":"群成员签名、历史版本或设备身份无法核验。",
-                                "group_epoch_mismatch":"成员版本已变化，旧版本的新增投递已停止。",
-                                "group_rate_limited":"群成员变更较快，请等当前变更完成。",
-                                "group_unavailable":"群组尚未就绪，请先完成同步。",
-                                "no_prekey":"目标设备的预密钥暂不可用，可稍后重试。",
-                                "group_queue_full":"本机有太多待确认的群消息。输入内容已保留，请等部分消息送达后重试。",
-                                "queue_full":"服务器队列已满。恢复投递后，可在送达详情中重试该成员的原密文。",
-                                "spool_storage":"服务器暂未保存这份密文，可以重试。" }[chat.notice] || chat.notice) }
+                RowLayout {
+                    visible:win.inGroup && !chat.group.invited && !chat.group.canSend
+                    Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:14; Layout.topMargin:6
+                    Glyph { symbol:"lock-keyhole"; tint:t.warning; Layout.preferredWidth:18; Layout.preferredHeight:18 }
+                    Caption {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap
+                        text:!win.inGroup ? "" : chat.group.dissolved ? "此群已解散，本机聊天记录仍可查看。" :
+                             !chat.group.joined ? "你已离开此群。" : "暂时无法发送。请先检查群成员和设备身份。"
+                    }
+                    Action {
+                        text:"查看成员"; quiet:true
+                        visible:win.inGroup && !!chat.group.joined
+                        onClicked:memberDialog.open()
+                    }
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true; Layout.minimumHeight:70
@@ -1441,9 +1546,9 @@ ApplicationWindow {
                         ColumnLayout {
                             id:invite; anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top; anchors.margins:20
                             Heading { Layout.fillWidth:true; text:"入群邀请" }
-                            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"加入后可收取发给当前设备的群消息。请在发送前核验其他成员。" }
+                            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"加入后就能接收群消息。发送前请先核对成员身份。" }
                             RowLayout {
-                                Action { text:"接受邀请"; onClicked:chat.groupAction("accept") }
+                                Action { objectName:"acceptGroup"; primary:true; text:"接受邀请"; onClicked:chat.groupAction("accept") }
                                 Action { text:"拒绝"; onClicked:chat.groupAction("decline") }
                             }
                         }
@@ -1583,6 +1688,7 @@ ApplicationWindow {
                 }
                 Rectangle {
                     id:transfer; objectName:"transfer"
+                    readonly property bool problem:!!win.dropError || (chat.accounts && !chat.fileBusy && !!chat.fileStatus)
                     visible:!!win.dropError || (chat.accounts && !!chat.fileStatus)
                     Layout.fillWidth:true
                     Layout.leftMargin:Math.max(win.inset,(pages.width-1040)/2); Layout.rightMargin:Layout.leftMargin
@@ -1590,13 +1696,13 @@ ApplicationWindow {
                     color:Qt.alpha(t.panel,0.92); radius:12
                     RowLayout {
                         id:transferRow; x:10; width:parent.width-16; y:4; spacing:8
-                        Glyph { symbol:win.dropError || (chat.accounts && chat.fileRetry) ? "alert" : "file"
-                            tint:win.dropError || (chat.accounts && chat.fileRetry) ? t.warning : t.accent
+                        Glyph { symbol:transfer.problem ? "alert" : "file"
+                            tint:transfer.problem ? t.warning : t.accent
                             Layout.preferredWidth:18; Layout.preferredHeight:18 }
                         ColumnLayout {
                             Layout.fillWidth:true; spacing:5
                             Caption { Layout.fillWidth:true; text:win.dropError || (chat.accounts ? chat.fileStatus : "")
-                                wrapMode:Text.Wrap; color:win.dropError || (chat.accounts && chat.fileRetry) ? t.warning : t.ink }
+                                wrapMode:Text.Wrap; color:transfer.problem ? t.warning : t.ink }
                             Rectangle {
                                 visible:chat.accounts && chat.fileBusy && !win.dropError
                                 Layout.fillWidth:true; implicitHeight:4; color:t.line; radius:2; clip:true
@@ -1780,21 +1886,19 @@ ApplicationWindow {
                                     Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } } }
                                 onAccepted:if(text.trim()) chat.search(text)
                             }
-                            Action { text:"查找"; primary:true; Layout.preferredHeight:40
+                            Action { objectName:"lookup"; text:"查找"; primary:true; Layout.preferredHeight:40
                                 enabled:!!query.text.trim(); onClicked:chat.search(query.text) }
                         }
                         Person {
                             visible:chat.accounts && !!chat.match.account &&
                                 query.text.trim().toLowerCase()===String(chat.match.username).toLowerCase()
                             person:chat.accounts ? chat.match : ({})
-                            Action { text:"发送申请"; quiet:true; onClicked:chat.relate(chat.match.account,"request") }
+                            Action { text:"发送申请"; objectName:"sendContact"; quiet:true; onClicked:chat.relate(chat.match.account,"request") }
                         }
                         Caption {
-                            text:!chat.accounts ? "" : chat.notice==="contact_updated" ? "好友关系已更新" :
-                                chat.notice==="contact_unavailable" ? "请检查好友申请或黑名单。" :
-                                chat.searched && !chat.match.account ? "没有找到这个用户名" : chat.notice
+                            text:chat.accounts && chat.searched && !chat.match.account && query.text.trim() ?
+                                 "没有找到这个用户名" : ""
                             visible:!!text; Layout.fillWidth:true; wrapMode:Text.Wrap
-                            color:chat.notice==="contact_updated" ? t.accent : t.muted
                         }
                         Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line; Layout.topMargin:6 }
                         Heading { text:"好友申请"; font.pixelSize:17 }
@@ -1811,7 +1915,7 @@ ApplicationWindow {
                                 }
                                 TextEdit { id:handle; visible:false; textFormat:TextEdit.PlainText }
                                 Caption { visible:!modelData.incoming; text:"等待对方同意" }
-                                Action { visible:!!modelData.incoming; text:"接受"; primary:true; onClicked:chat.relate(modelData.account,"accept") }
+                                Action { visible:!!modelData.incoming; text:"接受"; objectName:"acceptFriend"; primary:true; onClicked:chat.relate(modelData.account,"accept") }
                                 Action { visible:!!modelData.incoming; text:"拒绝"; quiet:true; onClicked:chat.relate(modelData.account,"reject") }
                             }
                         }

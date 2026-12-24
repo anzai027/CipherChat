@@ -29,6 +29,8 @@ class Panel final : public QObject {
     Q_PROPERTY(QString state MEMBER state NOTIFY changed)
     Q_PROPERTY(QString nick MEMBER nick NOTIFY changed)
     Q_PROPERTY(QString notice MEMBER notice NOTIFY changed)
+    Q_PROPERTY(QString problem READ problem NOTIFY changed)
+    Q_PROPERTY(QString warning READ warning NOTIFY changed)
     Q_PROPERTY(QString peer MEMBER peer NOTIFY changed)
     Q_PROPERTY(QString title READ title NOTIFY changed)
     Q_PROPERTY(QString trust MEMBER trust NOTIFY changed)
@@ -96,6 +98,9 @@ public:
     Q_INVOKABLE void selectGroup(QString room);
     Q_INVOKABLE void createGroup(QString name,QString avatar,QStringList accounts);
     Q_INVOKABLE void groupAction(QString action,QString target={},QString name={},QString avatar={});
+    QString problem() const;
+    QString warning() const { return warnings.value(0); }
+    Q_INVOKABLE void acknowledge();
     Q_INVOKABLE void groupDetails(QString id);
     Q_INVOKABLE void retryTarget(QString id);
     Q_INVOKABLE bool send(QString body);
@@ -117,6 +122,7 @@ public:
     }
     Q_INVOKABLE void retryFile();
 signals:
+    void feedback(QString text);
     void banner(QString text);
     void codeReady(QString account,QString digits,QString image);
     void compared(QString account,QString digits,bool matched);
@@ -160,6 +166,8 @@ private:
     QVariantMap messageInfo;
     QVariantList targets;
     QString detailId;
+    QStringList warnings;
+    void report(const QString &code);
     QSet<QString> online, used;
     QMap<QString,int> unread;
     QVariantMap profile, match, statistics, security;

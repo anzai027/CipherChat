@@ -32,7 +32,10 @@ Messenger::Messenger(const QString &path,bool archive)
     });
     connect(&socket,&QSslSocket::disconnected,this,[this]{ stop("disconnected",true); });
     connect(&socket,&QSslSocket::errorOccurred,this,[this](QAbstractSocket::SocketError error){
-        stop(socket.errorString(),error!=QAbstractSocket::SslHandshakeFailedError && error!=QAbstractSocket::SslInternalError);
+        const bool handshake=error==QAbstractSocket::SslHandshakeFailedError;
+        const bool secure=handshake || error==QAbstractSocket::SslInternalError;
+        if (!secure) return stop("network_offline",true);
+        stop(socket.sslHandshakeErrors().isEmpty() ? "secure_connection_failed" : "certificate_rejected");
     });
     reconnect.setSingleShot(true);
     connect(&reconnect,&QTimer::timeout,this,[this] {
