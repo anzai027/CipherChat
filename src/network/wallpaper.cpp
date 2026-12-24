@@ -1,6 +1,9 @@
 #include "art.h"
 
-#include <QBuffer>
+#include <QCache>
+#include <QMutex>
+#include <QQmlEngine>
+#include <QQuickImageProvider>
 #include <QPainter>
 #include <QPainterPath>
 #include <cmath>
@@ -103,7 +106,7 @@ void sketch(QPainter &p,int tag) {
 }
 
 // 跨边界的图形也绘制在相邻副本中。
-void trace(QPainter &p) {
+void trace(QPainter &p,int variant,const QRect &area) {
     struct Motif { int x,y,tag,tilt; double scale; };
     constexpr Motif motifs[]{
         {14,26,0,-18,1},{85,17,5,11,.82},{177,39,3,-23,1.04},
@@ -119,12 +122,17 @@ void trace(QPainter &p) {
         {168,185,11,-12,1.05},{358,241,11,8,.8},{212,254,11,-13,.75},{89,264,11,18,.67},
         {12,317,11,-16,.8},{151,353,11,20,1},{260,318,11,4,.64},{308,263,11,10,.88}
     };
+    constexpr int offset[]={0,7,3,9};
+    const auto visible=area.adjusted(-36,-36,36,36);
     for (const auto &item:motifs) {
+        if (!visible.contains(item.x,item.y)) continue;
+        const auto tag=item.tag==11 ? 11 : (item.tag+offset[variant])%11;
+        const auto drift=variant ? (item.y*variant)%7-3 : 0;
         p.save();
-        p.translate(item.x,item.y);
-        p.rotate(item.tilt);
+        p.translate(item.x+drift,item.y+(item.x*variant)%5);
+        p.rotate(item.tilt+drift*3);
         p.scale(item.scale,item.scale);
-        sketch(p,item.tag);
+        sketch(p,tag);
         p.restore();
     }
     p.drawPoints(QPolygon{{76,105},{11,136},{197,83},{318,28},{139,48},{65,212},
@@ -132,8 +140,10 @@ void trace(QPainter &p) {
         {82,304},{239,206},{167,249},{279,65},{183,335},{61,236},{326,348},{346,185}});
 }
 
-void contours(QPainter &p) {
+void contours(QPainter &p,const QRect &area) {
+    const auto visible=area.adjusted(-76,-76,76,76);
     for (const auto center:{QPoint(19,275),QPoint(145,59),QPoint(309,140),QPoint(235,296),QPoint(68,152)}) {
+        if (!visible.contains(center)) continue;
         for (int i=0;i<5;++i) {
             QPainterPath line;
             for (int n=0;n<=120;++n) {
@@ -162,30 +172,67 @@ void stars(QPainter &p) {
         for (const auto &point:points) p.drawEllipse(point,4,4);
     }
 }
-}
 
-QString Art::wallpaper(int style,bool dark) const {
-    if (style<1 || style>3) return {};
-    auto &url=tiles[2*(style-1)+int(dark)];
-    if (!url.isEmpty()) return url;
-    QImage tile(side*2,side*2,QImage::Format_ARGB32_Premultiplied);
+QImage paper(int style,bool dark,bool preview) {
+    const int span=style==1 && !preview ? 2 : 1;
+    const int size=preview ? side : side*2*span;
+    QImage tile(size,size,QImage::Format_ARGB32_Premultiplied);
     tile.fill(Qt::transparent);
     QPainter p(&tile);
     p.setRenderHint(QPainter::Antialiasing);
-    p.scale(2,2);
+    if (!preview) p.scale(2,2);
+    else if (style==1) {
+        p.translate(-side/4,-side/4);
+        p.scale(1.5,1.5);
+    }
     p.setPen(QPen(QColor(dark?"#bbefdc":"#216b5a"),style==2 ? 1.1 : 1.55,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-    for (int x=-1;x<=1;++x) for (int y=-1;y<=1;++y) {
+    for (int x=-1;x<=span;++x) for (int y=-1;y<=span;++y) {
+        if (preview && style==1 && (x || y)) continue;
+        const QRect area(-x*side,-y*side,span*side,span*side);
         p.save();
         p.translate(x*side,y*side);
-        if (style==1) trace(p);
-        else if (style==2) contours(p);
+        if (style==1) trace(p,(x+2)%2+2*((y+2)%2),area);
+        else if (style==2) contours(p,area);
         else stars(p);
         p.restore();
     }
     p.end();
-    QByteArray bytes;
-    QBuffer out(&bytes);
-    if (out.open(QIODevice::WriteOnly) && tile.save(&out,"PNG"))
-        url=QStringLiteral("data:image/png;base64,")+QString::fromLatin1(bytes.toBase64());
-    return url;
+    return tile;
+}
+
+class Patterns final : public QQuickImageProvider {
+    QMutex mutex;
+    QCache<int,QImage> tiles{12*1024};
+public:
+    Patterns() : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+    QImage requestImage(const QString &id,QSize *size,const QSize &request) override {
+        if (id.size()!=2 || id[0]<'1' || id[0]>'3' || (id[1]!='d' && id[1]!='l')) return {};
+        const int style=id[0].digitValue();
+        const bool dark=id[1]=='d';
+        const bool preview=request.isValid();
+        const int key=2*style+int(dark)+(preview ? 8 : 0);
+        // 只缓存固定图案，图片缓存目标为 12 MiB。
+        QMutexLocker lock(&mutex);
+        auto *saved=tiles.object(key);
+        if (saved) {
+            if (size) *size=saved->size();
+            return *saved;
+        }
+        auto image=paper(style,dark,preview);
+        if (image.isNull()) return {};
+        if (size) *size=image.size();
+        tiles.insert(key,new QImage(image),int(image.sizeInBytes()/1024));
+        return image;
+    }
+};
+}
+
+void Art::mount(QQmlEngine &engine) {
+    engine.addImageProvider("paper",new Patterns);
+}
+
+QString Art::wallpaper(int style,bool dark) const {
+    if (style<1 || style>3) return {};
+    return QStringLiteral("image://paper/")+QString::number(style)+(dark ? "d" : "l");
 }

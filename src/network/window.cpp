@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
         view->rootContext()->setContextProperty("reducedMotion",!effects);
         if (!guard.locked()) {
             panel=std::make_unique<Panel>(QDir(root).filePath("device.vault"),true);
-            view->rootContext()->setContextProperty("chat",panel.get());
+            panel->bind(*view);
         }
         view->load(QUrl(guard.locked() ? "qrc:/Lock.qml" : "qrc:/Chat.qml"));
         if (view->rootObjects().isEmpty()) return false;

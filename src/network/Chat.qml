@@ -1348,6 +1348,8 @@ ApplicationWindow {
             fillMode:Image.Tile
             smooth:true
             cache:true
+            objectName:"backdrop"
+            asynchronous:true; retainWhileLoading:true
             opacity:t.dark ? 0.067 : 0.092
             source:pages.currentIndex===1 && t.art && prefs.paper ? t.art.wallpaper(prefs.paper,t.dark) : ""
         }

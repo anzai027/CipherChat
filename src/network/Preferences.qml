@@ -196,8 +196,9 @@ RowLayout {
                                     width:parent.width; height:sample.height-28; color:page.t.paper; radius:10
                                     Image {
                                         anchors.fill:parent; anchors.margins:5
+                                        sourceSize:Qt.size(360,360)
                                         source:sample.index && page.t.art ? page.t.art.wallpaper(sample.index,page.t.dark) : ""
-                                        opacity:page.t.dark ? 0.28 : 0.4
+                                        opacity:page.t.dark ? 0.4 : 0.44
                                         fillMode:Image.PreserveAspectCrop; clip:true; mipmap:true
                                     }
                                     Rectangle {

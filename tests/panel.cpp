@@ -170,7 +170,7 @@ private slots:
         QQmlApplicationEngine first, second, third;
         second.rootContext()->setContextProperty("guard",&gate);
         auto window=[](QQmlApplicationEngine &engine,Panel &panel) {
-            engine.rootContext()->setContextProperty("chat",&panel);
+            panel.bind(engine);
             engine.load(QUrl("qrc:/Chat.qml"));
             return engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         };
@@ -490,7 +490,7 @@ private slots:
         {
             Panel client(path,true);
             QQmlApplicationEngine engine;
-            engine.rootContext()->setContextProperty("chat",&client);
+            client.bind(engine);
             engine.load(QUrl("qrc:/Chat.qml"));
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -530,7 +530,7 @@ private slots:
         {
             Panel client(path,true);
             QQmlApplicationEngine engine;
-            engine.rootContext()->setContextProperty("chat",&client);
+            client.bind(engine);
             engine.load(QUrl("qrc:/Chat.qml"));
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -575,7 +575,7 @@ private slots:
             Panel client(path,true);
             QVERIFY(client.bundled());
             QQmlApplicationEngine engine;
-            engine.rootContext()->setContextProperty("chat",&client);
+            client.bind(engine);
             engine.load(QUrl("qrc:/Chat.qml"));
             QVERIFY(!engine.rootObjects().isEmpty());
             auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -609,7 +609,7 @@ private slots:
         QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString());
         Panel alice(temp.filePath("alice"),true), bob(temp.filePath("bob"),true);
         QQmlApplicationEngine engine;
-        engine.rootContext()->setContextProperty("chat",&alice);
+        alice.bind(engine);
         engine.load(QUrl("qrc:/Chat.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
@@ -690,7 +690,7 @@ private slots:
         QCOMPARE(server.start(cert+"/server.pem",cert+"/server.key",0),QString());
         Panel alice(temp.filePath("alice")),bob(temp.filePath("bob"));
         QQmlApplicationEngine engine;
-        engine.rootContext()->setContextProperty("chat",&alice);
+        alice.bind(engine);
         engine.load(QUrl("qrc:/Chat.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *view=qobject_cast<QQuickWindow*>(engine.rootObjects().first());

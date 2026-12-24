@@ -56,6 +56,7 @@ class Panel final : public QObject {
 public:
     explicit Panel(const QString &path, bool accounts = false, const QString &folder = {});
     ~Panel() override;
+    void bind(QQmlEngine &engine);
     Art *artwork() { return &images; }
     bool secure() const { return true; }
     bool bundled() const;

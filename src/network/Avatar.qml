@@ -26,7 +26,11 @@ Item {
         radius:width/2
         visible:preview.status!==Image.Ready
         readonly property color hue: face.t.tones[face.badge.tone]
-        gradient: Gradient {
+        // 软件后端使用纯色保持圆边平滑。
+        color:hue
+        gradient:GraphicsInfo.api===GraphicsInfo.Software ? null : shade
+        Gradient {
+            id:shade
             GradientStop { position:0; color:Qt.lighter(disc.hue,face.t.sheen) }
             GradientStop { position:1; color:Qt.darker(disc.hue,1.06) }
         }

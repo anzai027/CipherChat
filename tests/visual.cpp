@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
@@ -240,6 +241,8 @@ class VisualTest : public QObject {
             return stable>=3;
         },3000);
         QVERIFY2(settled,qPrintable(name));
+        if (auto *paper=locate("backdrop");paper && !paper->property("source").toUrl().isEmpty())
+            QCOMPARE(paper->property("status").toInt(),1);
         QCOMPARE(image.size(),view->size()*view->devicePixelRatio());
         if (!folder.isEmpty()) QVERIFY(image.save(folder+"/"+name+".png"));
         qInfo().noquote()<<name<<view->size()<<image.size()<<view->devicePixelRatio();
@@ -400,7 +403,7 @@ private slots:
         if (!folder.isEmpty()) QVERIFY(QDir().mkpath(folder));
         guard=std::make_unique<Guard>(temp.filePath("lock"));
         panel=std::make_unique<Panel>(temp.filePath("device"),true);
-        engine.rootContext()->setContextProperty("chat",panel.get());
+        panel->bind(engine);
         engine.rootContext()->setContextProperty("guard",guard.get());
         engine.rootContext()->setContextProperty("reducedMotion",false);
         engine.load(QUrl("qrc:/Chat.qml"));
@@ -442,14 +445,40 @@ private slots:
             QCOMPARE(qAlpha(png.pixel(96,96)),255);
             QCOMPARE(a.portrait("g/1"),"");
             QVERIFY(a.wallpaper(0,false).isEmpty());
-            QElapsedTimer timer;
+            auto *images=static_cast<QQuickImageProvider *>(engine.imageProvider("paper"));
+        QVERIFY(images);
+        QVERIFY(images->requestImage("4d",nullptr,{}).isNull());
+        QVERIFY(images->requestImage("1l/x",nullptr,{}).isNull());
+        QSize extent;
+        auto load=[&](const QString &url) {
+            return images->requestImage(url.section('/',-1),&extent,{});
+        };
+        QElapsedTimer timer;
         timer.start();
         const auto tile=a.wallpaper(1,false);
+        const auto ink=load(tile);
         const auto elapsed=timer.nsecsElapsed();
+        QCOMPARE(extent,QSize(1440,1440));
+        QVERIFY(!ink.isNull());
         timer.restart();
         QCOMPARE(tile,a.wallpaper(1,false));
-        qInfo()<<"tile-ms"<<elapsed/1e6<<"cached-ms"<<timer.nsecsElapsed()/1e6<<"characters"<<tile.size();
+        const auto again=load(tile);
+        const auto cached=timer.nsecsElapsed();
+        QCOMPARE(ink.cacheKey(),again.cacheKey());
+        qInfo()<<"tile-ms"<<elapsed/1e6<<"cached-ms"<<cached/1e6<<"characters"<<tile.size();
         QVERIFY(a.wallpaper(1,false)!=a.wallpaper(1,true));
+        const QSize thumb(360,360);
+        timer.restart();
+        for (int style=1;style<=3;++style) {
+            auto sample=images->requestImage(a.wallpaper(style,true).section('/',-1),&extent,thumb);
+            QCOMPARE(sample.size(),thumb);
+        }
+        qInfo()<<"three previews-ms"<<timer.nsecsElapsed()/1e6;
+        QVERIFY(ink!=load(a.wallpaper(1,true)));
+        for (const int style:{2,3}) {
+            QVERIFY(!load(a.wallpaper(style,false)).isNull());
+            QCOMPARE(extent,QSize(720,720));
+        }
         }
         Art b(path);
         QCOMPARE(b.portrait("p/1"),url);

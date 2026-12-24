@@ -25,7 +25,7 @@ struct Client {
     QQmlApplicationEngine engine;
     QQuickWindow *view=nullptr;
     explicit Client(const QString &root) : gate(root+".guard"),panel(root,true,QFileInfo(root).absoluteDir().filePath("received")) {
-        engine.rootContext()->setContextProperty("chat",&panel);
+        panel.bind(engine);
         engine.rootContext()->setContextProperty("guard",&gate);
         engine.rootContext()->setContextProperty("reducedMotion",false);
         engine.load(QUrl("qrc:/Chat.qml"));

@@ -2,6 +2,8 @@
 #include "notice.h"
 #include "privacy.h"
 #include "attachment.h"
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QStandardPaths>
 #include <QDir>
 #include <QDateTime>
@@ -41,6 +43,11 @@ void fileRow(QVariantMap &row) {
 
 bool Panel::bundled() const {
     return QFile::exists(":/trust/ca.pem");
+}
+
+void Panel::bind(QQmlEngine &engine) {
+    Art::mount(engine);
+    engine.rootContext()->setContextProperty("chat",this);
 }
 
 Panel::Panel(const QString &path, bool accounts, const QString &folder)

@@ -21,3 +21,7 @@
 - 色彩计算参考万维网联盟的[文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)与[非文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)。对常用文字和底色组合按 4.5 比 1 检查，图标配色也采用该值作为内部目标。只覆盖列出的主题色和合成背景，未对整个桌面环境进行无障碍认证。
 - Brand.qml 按本项目的 B.svg 路径绘制，沿用原色和圆角。窗口资源仍为原来的 brand.ico 与 brand.png。
 - 软件后端按 [Qt 的局部重绘说明](https://doc.qt.io/qt-6/qtquick-visualcanvas-adaptations-software.html)、[图层坐标设置](https://doc.qt.io/qt-6/qml-qtquick-item.html#layer.textureMirroring-prop)和 [QSGSoftwareLayer 代码](https://codebrowser.dev/qt6/qtdeclarative/src/quick/scenegraph/adaptations/software/qsgsoftwarelayer.cpp.html)排查。没有移植 Qt 源码。在本机 6.12.1 上以实际渲染方向为准，同时检查尺寸和方向。
+
+## 矢量壁纸
+
+- 用 [Qt Quick 图片提供器](https://doc.qt.io/qt-6/qquickimageprovider.html)和[引擎注册](https://doc.qt.io/qt-6/qqmlengine.html#addImageProvider)在本机内存中交换图片。考虑到 [Image 的缓存和加载规则](https://doc.qt.io/qt-6/qml-qtquick-image.html)及 [QCache 对共享数据的处理](https://doc.qt.io/qt-6/qcache.html)，分别缓存缩略图与墙纸。项目自绘路径，没有下载纹样。
