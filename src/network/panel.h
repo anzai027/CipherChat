@@ -176,7 +176,8 @@ private:
     QMap<QString,QVariantMap> details;
     QMap<QString,QVariantMap> rooms;
     void decorate(QVariantMap &row) const;
-    QString pendingRoom;
+    QString pendingRoom,cachedRoom;
+    quint64 revision=0;
     QVariantMap groupStats;
     QList<QVariantMap> groupRows;
     void describe();

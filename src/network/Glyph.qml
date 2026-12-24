@@ -8,6 +8,9 @@ Item {
     implicitWidth: 20
     implicitHeight: 20
     Shape {
+        // 软件渲染时用小图层约束矢量路径的绘制范围。
+        layer.enabled:GraphicsInfo.api===GraphicsInfo.Software
+        layer.smooth:true
         preferredRendererType: Shape.CurveRenderer
         width: 24; height: 24
         anchors.centerIn: parent

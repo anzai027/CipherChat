@@ -532,13 +532,98 @@ private slots:
         QTRY_VERIFY(b.panel.property("security").toMap().value("certificate").toBool());
         shot("security");
         end();
+        begin(b,"switch");
+        click("nav-chat");
+        QTRY_VERIFY(locate("composer") && !view->property("inGroup").toBool());
+        const auto key=a.panel.group().value("room").toString();
+        int blank=0;
+        QElapsedTimer clock;
+        clock.start();
+        for (int i=0;i<24;++i) {
+            const bool group=i%2==0;
+            auto *tile=groupRow(view->contentItem(),group);
+            QVERIFY(tile);
+            const auto center=tile->mapToScene(tile->boundingRect().center()).toPoint();
+            QTest::mouseClick(view,Qt::LeftButton,{},center);
+            step.clicks<<(group ? "groupRow" : "privateRow");
+            QCOMPARE(view->property("inGroup").toBool(),group);
+            QCOMPARE(b.panel.property("peer").toString(),group ? key : a.id());
+            const auto count=b.panel.messages()->rowCount();
+            if (!count) ++blank;
+            for (int j=0;j<count;++j) QCOMPARE(b.message(j).value("account").toString(),group ? key : a.id());
+            QCOMPARE(locate("composer")->property("text").toString(),group ? "留在群聊的草稿" : "");
+            if (!folder.isEmpty() && i<4) {
+                const auto image=view->grabWindow();
+                QVERIFY(!image.isNull() && image.save(folder+"/switch"+QString::number(i)+".png"));
+            }
+        }
+        qInfo()<<"switches"<<24<<"empty"<<blank<<"elapsed-ms"<<clock.elapsed();
+        QCOMPARE(blank,0);
+        QTRY_COMPARE(b.panel.messages()->rowCount(),5);
+        QTRY_COMPARE(b.trust(),QString("verified"));
+        shot("switched");
+        end();
+        begin(a,"burst");
+        auto *peer=groupRow(view->contentItem(),false);
+        QVERIFY(peer);
+        QTest::mouseClick(view,Qt::LeftButton,{},peer->mapToScene(peer->boundingRect().center()).toPoint());
+        step.clicks<<"privateRow";
+        QTRY_COMPARE(a.trust(),QString("verified"));
+        QTRY_COMPARE(a.panel.messages()->rowCount(),5);
+        QTest::mouseMove(view,QPoint(1,1));
+        shot("before-burst");
+        const auto crop=[&](const QString &key) {
+            auto *item=locate(key);
+            if (!item) return QImage{};
+            auto area=item->mapRectToScene(item->boundingRect());
+            if (key=="openDetails") area.setLeft(area.center().x());
+            const auto image=view->grabWindow();
+            const auto scale=double(image.width())/view->width();
+            return image.copy(QTransform::fromScale(scale,scale).mapRect(area).toAlignedRect());
+        };
+        const auto header=crop("openDetails");
+        const auto button=crop("sendMessage");
+        QVERIFY(!header.isNull() && !button.isNull());
+        QSignalSpy additions(b.panel.messages(),&QAbstractItemModel::rowsInserted);
+        const QStringList lines{"到车站啦","A 口见","这边有便利店","你想喝什么？","热茶可以吗","对了","我带了两件雨衣",
+                                "还有相机和三脚架","人有点多","我在路牌旁边","浅蓝色外套","看到你啦！"};
+        clock.restart();
+        for (const auto &line:lines) {
+            type("composer",line);
+            enter();
+            QVERIFY(locate("composer")->property("text").toString().isEmpty());
+        }
+        const auto sent=clock.elapsed();
+        QTRY_COMPARE(b.panel.messages()->rowCount(),5+lines.size());
+        QTRY_COMPARE(a.panel.messages()->rowCount(),5+lines.size());
+        QSet<QString> ids;
+        for (int i=0;i<lines.size();++i) {
+            const auto incoming=b.message(i+5);
+            const auto outgoing=a.message(i+5);
+            QCOMPARE(incoming.value("body").toString(),lines[i]);
+            QCOMPARE(outgoing.value("body").toString(),lines[i]);
+            QVERIFY(!incoming.value("mine").toBool() && outgoing.value("mine").toBool());
+            const auto id=incoming.value("id").toString();
+            QVERIFY(!id.isEmpty() && !ids.contains(id));
+            ids.insert(id);
+            QTRY_VERIFY(a.message(i+5).value("mark")=="double" || a.message(i+5).value("mark")=="read");
+        }
+        qInfo()<<"burst messages"<<lines.size()<<"entry-ms"<<sent<<"delivered-ms"<<clock.elapsed()<<"updates"<<additions.size();
+        shot("burst");
+        QTRY_VERIFY(header==crop("openDetails"));
+        QTRY_VERIFY(button==crop("sendMessage"));
+        end();
+        begin(b,"arrival");
+        QTRY_VERIFY(find("conversationMessages")->property("atYEnd").toBool());
+        shot("arrival");
+        end();
     }
 private:
-    QQuickItem *groupRow(QQuickItem *parent) const {
+    QQuickItem *groupRow(QQuickItem *parent,bool group=true) const {
         for (auto *item:parent->childItems()) {
             if (!item->isVisible()) continue;
-            if (item->objectName()=="conversationRow" && item->property("entry").toMap().value("group").toBool()) return item;
-            if (auto *found=groupRow(item)) return found;
+            if (item->objectName()=="conversationRow" && item->property("entry").toMap().value("group").toBool()==group) return item;
+            if (auto *found=groupRow(item,group)) return found;
         }
         return nullptr;
     }

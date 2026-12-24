@@ -1490,9 +1490,9 @@ ApplicationWindow {
                             readonly property color fill:Qt.tint(t.panel,Qt.alpha(tile.down ? t.pressed : t.over,hover))
                             color:Qt.tint(fill,Qt.alpha(t.wash,active))
                             border.color:tile.visualFocus ? t.accent : "transparent"
-                            Behavior on active { enabled:!tile.pooled; NumberAnimation { duration:t.select; easing.type:t.curve } }
+                            Behavior on active { enabled:tile.selected && !tile.pooled; NumberAnimation { duration:t.select; easing.type:t.curve } }
                             Behavior on hover { enabled:!tile.pooled; NumberAnimation { duration:t.hover; easing.type:t.curve } }
-                            Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; opacity:surface.active }
+                            Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; visible:tile.selected; opacity:0.65+0.35*surface.active }
                         }
                         contentItem: RowLayout {
                             spacing:win.compact ? 9 : 12

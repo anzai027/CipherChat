@@ -77,6 +77,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             refresh();
         });
         connect(wire,&Messenger::groupHistoryChanged,this,[this](const QString &room){
+            if (cachedRoom==room) cachedRoom.clear();
             if (roomSelected && peer==room) loadGroup(0,true);
         });
         connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
@@ -96,7 +97,8 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             notice=why=="closed" ? QString{} : why;
             if (why=="closed") warnings.clear();
             online.clear(); details.clear();
-            pendingRoom.clear();
+            pendingRoom.clear(); cachedRoom.clear();
+            ++revision;
             roomsAvailable=false;
             filesAvailable=false;
             searched=false; match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
@@ -499,6 +501,8 @@ void Panel::audit() {
 
 void Panel::suspend() {
     suspended=true;
+    ++revision;
+    cachedRoom.clear();
     reading=false;
     cancelFile();
 }
@@ -523,10 +527,10 @@ void Panel::olderHistory() {
 }
 void Panel::load(qint64 before) {
     if (!accountMode || peer.isEmpty()) return;
-    QMetaObject::invokeMethod(worker,[this,id=peer,before]{
+    QMetaObject::invokeMethod(worker,[this,id=peer,before,ticket=revision]{
         const auto page=wire->historyPage(id,before);
-        QMetaObject::invokeMethod(this,[this,id,before,page]{
-            if (id!=peer || roomSelected) return;
+        QMetaObject::invokeMethod(this,[this,id,before,page,ticket]{
+            if (id!=peer || roomSelected || ticket!=revision) return;
             if (page.value("error").toBool()) { report("history_storage_unavailable"); return; }
             cursor=page.value("next").toLongLong();
             QList<QVariantMap> older;
@@ -586,10 +590,10 @@ void Panel::load(qint64 before) {
     });
 }
 void Panel::loadGroup(qint64 before,bool live) {
-    QMetaObject::invokeMethod(worker,[this,id=peer,before,live]{
+    QMetaObject::invokeMethod(worker,[this,id=peer,before,live,ticket=revision]{
         const auto page=wire->groupHistory(id,before);
-        QMetaObject::invokeMethod(this,[this,id,before,live,page]{
-            if (!roomSelected || peer!=id) return;
+        QMetaObject::invokeMethod(this,[this,id,before,live,page,ticket]{
+            if (!roomSelected || peer!=id || ticket!=revision) return;
             if (page.value("error").toBool()) { report("group_history_unavailable"); return; }
             cursor=page.value("next").toLongLong();
             QList<QVariantMap> rows;
@@ -632,10 +636,12 @@ void Panel::loadGroup(qint64 before,bool live) {
                 rows.append(row);
             }
             if (before>0) {
+                cachedRoom.clear();
                 groupRows=rows+groupRows;
                 while (groupRows.size()>180) groupRows.removeLast();
             } else {
                 groupRows=rows;
+                if (!suspended) cachedRoom=id;
                 if (reading) seen();
             }
             refresh(live);
@@ -675,7 +681,10 @@ void Panel::clear(const QString &id,bool group) {
         QMetaObject::invokeMethod(this,[this,id,cleared,group]{
             if (!cleared) { emit feedback("暂时无法删除聊天记录。"); return; }
             if (!group) history.removeIf([&](const auto &row){return row.value("account")==id && !row.value("pending").toBool();});
+            if (group && cachedRoom==id) cachedRoom.clear();
             if (id==peer && roomSelected==group) {
+                ++revision;
+                if (group) groupRows.clear();
                 cursor=searchCursor=0;
                 term.clear(); matches.clear(); boundary.clear(); incoming=0;
                 quote.clear(); quoted.clear();
@@ -689,6 +698,7 @@ void Panel::clear(const QString &id,bool group) {
 }
 void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();}); }
 void Panel::select(QString id) {
+    ++revision;
     boundary.clear();
     incoming=statistics.value(id).toMap().value("unread").toInt();
     detailId.clear(); messageInfo.clear(); targets.clear();
@@ -699,10 +709,12 @@ void Panel::select(QString id) {
 }
 void Panel::selectGroup(QString id) {
     if (!rooms.contains(id)) return;
+    ++revision;
     boundary.clear();
     incoming=groupStats.value(id).toMap().value("unread").toInt();
     roomSelected=true; peer=id; cursor=searchCursor=0; encrypted=false; trust.clear();
-    groupRows.clear(); term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); messageInfo.clear(); detailId.clear(); notice.clear();
+    if (cachedRoom!=id) { groupRows.clear(); cachedRoom.clear(); }
+    term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); messageInfo.clear(); detailId.clear(); notice.clear();
     refresh(); loadGroup(0);
     QMetaObject::invokeMethod(worker,[this,id]{ wire->syncGroup(id); });
 }
