@@ -9,6 +9,11 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <array>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 // 只给测试窗口提供固定的合成资料。
 class VisualTest : public QObject {
@@ -24,6 +29,14 @@ class VisualTest : public QObject {
     const QString me = "cass";
     const QString lin = "lin";
     const QString yan = "yan";
+
+    static qint64 resident() {
+#ifdef Q_OS_WIN
+        PROCESS_MEMORY_COUNTERS info{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(),&info,sizeof(info))) return info.WorkingSetSize/1024;
+#endif
+        return -1;
+    }
 
     static QImage landscape() {
         QImage image(496,312,QImage::Format_RGB32);
@@ -594,6 +607,16 @@ private slots:
         QVERIFY(preview);
         QTRY_VERIFY(preview->property("opened").toBool());
         shot("preview");
+        auto *pixel=locate("previewPixels");
+        QVERIFY(pixel);
+        QCOMPARE(pixel->width(),qreal(pixel->property("sourceSize").toSize().width()));
+        click(locate("zoomIn"));
+        record("03a-zoom",460);
+        QTRY_COMPARE(pixel->width(),qreal(pixel->property("sourceSize").toSize().width()*2));
+        shot("zoom");
+        click(locate("zoomOut"));
+        record("03b-zoom",460);
+        QTRY_COMPARE(pixel->width(),qreal(pixel->property("sourceSize").toSize().width()));
         QTest::keyClick(view,Qt::Key_Escape);
         record("04-close",450);
         QTRY_VERIFY(!preview->property("visible").toBool());
@@ -916,6 +939,115 @@ private slots:
         view->setProperty("night",false);
         seed();
         conversation(true);
+    }
+
+    void profile() {
+        // 上一次场景可能已经放入图片和聊天记录。
+        qInfo()<<"resident-entry-KiB"<<resident();
+        seed();
+        auto &p=*panel;
+        size(1280,720);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        conversation(false);
+        const auto intake=QDateTime(QDate::currentDate(),QTime(9,0));
+        p.history.clear();
+        for (int i=0;i<512;++i) {
+            const auto stamp=intake.addSecs(i*48);
+            const auto body=i%9==0 ? "靠窗那排视野很好，能看到湖边。\n到站后先去寄存行李吧。" :
+                i%5==0 ? "Seven little steps before sunset." :
+                i%7==0 ? "好" : "我已经把新的路线发到群里了。";
+            auto row=note((i/2)%2 ? me : lin,body,stamp.toString("MM-dd HH:mm"),i);
+            row["stamp"]=stamp.toMSecsSinceEpoch();
+            if (i%13==1) row["reply"]="msg"+QString::number(i-1);
+            p.history.append(row);
+        }
+        // 合成联系人只增加渲染负载，不发起网络连接。
+        for (int i=0;i<72;++i) {
+            const auto id=QString("demo%1").arg(i);
+            p.names[id]=QString("测试好友 %1").arg(i);
+            p.details[id]={{"name",p.names[id]},{"account",id},{"username",id}};
+            p.statistics[id]=QVariantMap{{"last",intake.addSecs(-60*i).toMSecsSinceEpoch()},
+                {"message","sample"+id},{"progress",1},{"author",me},{"preview","周末见"}};
+        }
+        p.refresh();
+        QTRY_COMPARE(stream->property("count").toInt(),512);
+        QTRY_VERIFY(stream->property("atYEnd").toBool() && fits());
+        shot("history");
+        auto report=[](QString label,QList<double> values) {
+            if (values.isEmpty()) return;
+            std::sort(values.begin(),values.end());
+            const auto p95=(values.size()*95+99)/100-1;
+            qInfo().noquote()<<label<<"n"<<values.size()<<"p50"<<values[values.size()/2]<<"p95"<<values[p95]
+                <<"max"<<values.last()<<"over33"<<std::count_if(values.begin(),values.end(),[](double n){return n>33.34;});
+        };
+        qInfo()<<"resident-start-KiB"<<resident();
+        std::array<QList<double>,2> samples;
+        QSignalSpy added(p.messages(),&QAbstractItemModel::rowsInserted);
+        QSignalSpy reset(p.messages(),&QAbstractItemModel::modelReset);
+        for (int i=0;i<66;++i) {
+            auto &last=p.history.last();
+            last["mark"]=i%2 ? "read" : "double";
+            QElapsedTimer clock;
+            clock.start();
+            p.refresh(true);
+            if (i>=6) samples[0].append(clock.nsecsElapsed()/1e6);
+            clock.restart();
+            p.filter(i%2 ? "" : "林小满");
+            if (i>=6) samples[1].append(clock.nsecsElapsed()/1e6);
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        }
+        report("receipt-ms",samples[0]);
+        report("filter-ms",samples[1]);
+        p.filter("DEMO68");
+        QCOMPARE(p.inbox.rowCount(),1);
+        QCOMPARE(p.inbox.data(p.inbox.index(0),Qt::UserRole).toMap().value("account"),"demo68");
+        p.filter("");
+        QCOMPARE(p.inbox.rowCount(),83);
+        QCOMPARE(added.size(),0);
+        QCOMPARE(reset.size(),0);
+        const auto before=resident();
+        stream->setProperty("follow",false);
+        const auto start=stream->property("contentY").toReal();
+        QVERIFY(start-stream->property("originY").toReal()>11000);
+        QPropertyAnimation scroll(stream,"contentY");
+        scroll.setDuration(2400);
+        scroll.setStartValue(start);
+        scroll.setEndValue(start-9800);
+        struct Trace {
+            QMutex mutex;
+            QList<qint64> stamps;
+            QElapsedTimer clock;
+        };
+        auto trace=std::make_shared<Trace>();
+        trace->clock.start();
+        const auto connection=connect(view,&QQuickWindow::frameSwapped,view,[trace]{
+            QMutexLocker lock(&trace->mutex);
+            trace->stamps.append(trace->clock.nsecsElapsed());
+        },Qt::DirectConnection);
+        scroll.start();
+        const auto stopped=QTest::qWaitFor([&]{return scroll.state()==QAbstractAnimation::Stopped;},5000);
+        disconnect(connection);
+        QVERIFY(stopped);
+        QList<double> intervals;
+        {
+            QMutexLocker lock(&trace->mutex);
+            for (int i=1;i<trace->stamps.size();++i)
+                intervals.append((trace->stamps[i]-trace->stamps[i-1])/1e6);
+        }
+        QVERIFY(!intervals.isEmpty());
+        report("swap-ms",intervals);
+        QTRY_VERIFY(fits());
+        shot("scroll");
+        qInfo()<<"resident-KiB"<<before<<resident()<<"visible"<<bubbles().size()<<"delegates"<<stream->property("contentItem").value<QQuickItem *>()->childItems().size();
+        auto *down=locate("downToLatest");
+        QTRY_VERIFY(down && down->isEnabled() && down->opacity()>0.95);
+        click(down);
+        QTRY_VERIFY(stream->property("atYEnd").toBool() && fits());
+        QCOMPARE(added.size(),0);
+        QCOMPARE(reset.size(),0);
+        shot("latest");
     }
 
     void catalogue() {

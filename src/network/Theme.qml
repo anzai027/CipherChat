@@ -2,6 +2,13 @@ import QtQuick
 
 QtObject {
     property var art: null
+    function sizeLabel(value) {
+        const bytes=Number(value)
+        if (!Number.isFinite(bytes) || bytes<0) return ""
+        if (bytes<1000) return bytes+" 字节"
+        const unit=bytes<1000000 ? 1000 : 1000000
+        return (bytes/unit).toFixed(bytes<10*unit ? 1 : 0)+(unit===1000 ? " KB" : " MB")
+    }
     readonly property var tones: ["#267c76","#946135","#6c62ad","#396ba7","#ae4f69",
                                    "#3c7957","#8a5699","#416e88","#af563b","#5a703d"]
     readonly property var names: dark ? ["#80dace","#ffcc93","#c4baff","#96c8ff","#ffadc4",

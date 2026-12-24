@@ -972,13 +972,33 @@ bool Panel::submit(const QString &body,const QString &reply) {
     QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply]{wire->send(account,body,id,reply);});
     return true;
 }
+void Panel::filter(QString text) {
+    const auto query=text.trimmed();
+    if (needle==query) return;
+    needle=query;
+    list();
+}
+
+void Panel::list() {
+    if (needle.isEmpty()) return inbox.reconcile(catalog);
+    QList<QVariantMap> hits;
+    for (const auto &row:std::as_const(catalog))
+        if (row.value("name").toString().contains(needle,Qt::CaseInsensitive) ||
+            row.value("username").toString().contains(needle,Qt::CaseInsensitive)) hits.append(row);
+    inbox.reconcile(hits);
+}
+
 void Panel::refresh(bool live) {
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
     for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());
     QList<QVariantMap> visible, people;
+    QHash<QString,QString> marks;
     for (const auto &row : std::as_const(history)) {
         const auto account=row.value("account").toString(); retained.insert(account);
-        if (account==peer) visible.append(row);
+        if (!roomSelected && account==peer) visible.append(row);
+        if (row.value("mine").toBool() && row.contains("mark") &&
+            row.value("id")==statistics.value(account).toMap().value("message"))
+            marks.insert(account,row.value("mark").toString());
     }
     for (auto it=names.begin(); it!=names.end();) {
         if (!retained.contains(it.key())) { unread.remove(it.key()); it=names.erase(it); } else ++it;
@@ -986,7 +1006,7 @@ void Panel::refresh(bool live) {
     for (const auto &id : retained) {
         const auto status=statistics.value(id).toMap();
         people.append({{"account",id},{"name",names.value(id,id)},{"online",online.contains(id)},
-                       {"avatar",details.value(id).value("avatar")},{"unread",accountMode ? status.value("unread").toInt() : unread.value(id)},
+                       {"avatar",details.value(id).value("avatar")},{"username",details.value(id).value("username")},{"unread",accountMode ? status.value("unread").toInt() : unread.value(id)},
                        {"pinned",status.value("pinned")},{"muted",status.value("muted")},{"last",status.value("last")}});
     }
     std::sort(people.begin(),people.end(),[](const auto &a,const auto &b){
@@ -1005,7 +1025,6 @@ void Panel::refresh(bool live) {
     auto include=[&](QVariantMap row,bool group) {
         const auto id=row.value(group ? "room" : "account").toString();
         const auto stats=(group ? groupStats : statistics).value(id).toMap();
-        if (!row.value("name").toString().contains(needle,Qt::CaseInsensitive)) return;
         row["key"]=(group ? "g/" : "p/")+id;
         row["group"]=group;
         row["selected"]=roomSelected==group && peer==id;
@@ -1022,13 +1041,7 @@ void Panel::refresh(bool live) {
             const int progress=stats.value("progress").toInt();
             row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
                 progress<0 ? (progress==-1 ? "expired" : "invalid") : "unknown";
-            if (!group) {
-                for (auto it=history.crbegin();it!=history.crend();++it) {
-                    if (!it->value("mine").toBool() || it->value("account")!=id || it->value("id")!=message) continue;
-                    if (it->contains("mark")) row["mark"]=it->value("mark");
-                    break;
-                }
-            }
+            if (!group && marks.contains(id)) row["mark"]=marks.value(id);
         }
         items.append(row);
     };
@@ -1040,7 +1053,8 @@ void Panel::refresh(bool live) {
             return a.value("last").toLongLong()>b.value("last").toLongLong();
         return a.value("key").toString()<b.value("key").toString();
     });
-    inbox.reconcile(items);
+    catalog=std::move(items);
+    list();
     roster.replace(people);
     if (incoming>0 && boundary.isEmpty()) {
         int left=incoming;
@@ -1050,17 +1064,51 @@ void Panel::refresh(bool live) {
                 break;
             }
     }
+    if (!detailId.isEmpty()) describe();
+    present(std::move(rows),live && !suspended);
+    emit changed();
+}
+
+void Panel::present(QList<QVariantMap> rows,bool live) {
     const auto today=QDate::currentDate();
+    const auto target=(roomSelected ? "g/" : "p/")+peer;
+    const auto owner=profile.value("account").toString();
+    qsizetype keep=0;
+    if (timeline.day==today && timeline.target==target &&
+        timeline.owner==owner && timeline.divider==boundary) {
+        const auto common=std::min(rows.size(),timeline.source.size());
+        while (keep<common && rows.at(keep)==timeline.source.at(keep)) ++keep;
+        if (keep==common && rows.size()==timeline.source.size()) return;
+    }
+    // 连续消息的第一条变化也会改变上一条的圆角。
+    if (keep>0) --keep;
+    const auto source=rows;
+    for (qsizetype i=0;i<keep;++i) rows[i]=timeline.formatted.at(i);
+    auto start=today.startOfDay().toMSecsSinceEpoch();
+    auto end=today.addDays(1).startOfDay().toMSecsSinceEpoch();
+    auto bucket=today;
     QDate day;
     qint64 last=0;
     QString author;
     bool outgoing=false;
-    for (int i=0;i<rows.size();++i) {
+    if (keep) {
+        const auto &prev=rows.at(keep-1);
+        last=prev.value("stamp").toLongLong();
+        day=last>0 ? QDateTime::fromMSecsSinceEpoch(last).date() : today;
+        author=prev.value("author").toString();
+        outgoing=prev.value("mine").toBool();
+    }
+    for (qsizetype i=keep;i<rows.size();++i) {
         auto &row=rows[i];
         const auto stamp=row.value("stamp").toLongLong();
-        const auto date=stamp>0 ? QDateTime::fromMSecsSinceEpoch(stamp).date() : today;
+        if (stamp>0 && (stamp<start || stamp>=end)) {
+            bucket=QDateTime::fromMSecsSinceEpoch(stamp).date();
+            start=bucket.startOfDay().toMSecsSinceEpoch();
+            end=bucket.addDays(1).startOfDay().toMSecsSinceEpoch();
+        }
+        const auto date=stamp>0 ? bucket : today;
         const bool mine=row.value("mine").toBool();
-        if (!roomSelected) row["author"]=mine ? profile.value("account").toString() : peer;
+        if (!roomSelected) row["author"]=mine ? owner : peer;
         const auto writer=row.value("author").toString();
         const bool first=!boundary.isEmpty() && row.value("id")==boundary;
         const bool join=!first && day==date && author==writer && mine==outgoing &&
@@ -1080,7 +1128,6 @@ void Panel::refresh(bool live) {
         author=writer;
         outgoing=mine;
     }
-    if (!detailId.isEmpty()) describe();
-    feed.present(rows,live && !suspended);
-    emit changed();
+    timeline={today,target,owner,boundary,source,rows};
+    feed.present(rows,live);
 }

@@ -139,7 +139,7 @@ ApplicationWindow {
     Label {
         id:toast; objectName:"feedback"
         property bool notification:false
-        visible:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible
+        visible:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible && !lightbox.visible
         z:105
         x:Math.round(pages.x+(pages.width-width)/2)
         y:Math.max(12,parent.height-height-(inputBar.visible ? inputBar.height+26 : 44))
@@ -432,21 +432,48 @@ ApplicationWindow {
     Sheet {
         id:lightbox; objectName:"imageViewer"
         anchors.centerIn:parent
-        width:Math.min(610,win.width-80)
-        height:Math.min(474,win.height-64)
+        property real factor:zoom
+        Behavior on factor { enabled:lightbox.opened; NumberAnimation { duration:t.appear; easing.type:t.curve } }
+        width:Math.min(win.width-64,Math.max(326,Math.round(preview.sourceSize.width*factor)+52))
+        height:Math.min(win.height-56,Math.max(198,Math.round(preview.sourceSize.height*factor)+146))
+        Shortcut { sequences:[StandardKey.ZoomIn]; enabled:lightbox.opened; onActivated:lightbox.zoom=2 }
+        Shortcut { sequences:[StandardKey.ZoomOut]; enabled:lightbox.opened; onActivated:lightbox.zoom=1 }
         modal:true
+        property int zoom:1
         property string dataUrl
+        property string sizeLabel
         function showImage(note) {
             if (!win.openSession || !note.fileVerified || !note.filePreview) return
             title=note.body
+            toast.text=""
+            zoom=1
+            sizeLabel=t.sizeLabel(note.bytes)
             dataUrl=note.filePreview
             open()
         }
         function hide() { dataUrl=""; title=""; close() }
-        onClosed:{dataUrl="";title=""}
+        onClosed:{dataUrl="";title="";sizeLabel=""}
         contentItem:ColumnLayout {
-            Image { source:lightbox.dataUrl; Layout.fillHeight:true; Layout.fillWidth:true
-                fillMode:Image.PreserveAspectFit; cache:false; smooth:true }
+            spacing:8
+            Rectangle {
+                Layout.fillWidth:true; Layout.fillHeight:true; radius:t.corner; color:t.canvas
+                Image {
+                    id:preview; objectName:"previewPixels"
+                    anchors.centerIn:parent; width:Math.min(parent.width,Math.round(sourceSize.width*lightbox.factor))
+                    height:Math.min(parent.height,Math.round(sourceSize.height*lightbox.factor))
+                    source:lightbox.dataUrl; fillMode:Image.PreserveAspectFit; cache:false; smooth:true
+                }
+                TapHandler { onDoubleTapped:lightbox.zoom=lightbox.zoom===1 ? 2 : 1 }
+            }
+            RowLayout {
+                spacing:4
+                Caption { Layout.fillWidth:true; elide:Text.ElideRight; text:"图片预览 · "+lightbox.sizeLabel }
+                Icon { text:"缩小"; symbol:"minus"; objectName:"zoomOut"; enabled:lightbox.zoom>1; opacity:enabled ? 1 : 0.4
+                    onClicked:lightbox.zoom=1 }
+                Caption { text:lightbox.zoom*100+"%"; color:t.ink; horizontalAlignment:Text.AlignHCenter; Layout.preferredWidth:42 }
+                Icon { text:"放大"; symbol:"plus"; objectName:"zoomIn"; enabled:lightbox.zoom<2; opacity:enabled ? 1 : 0.4
+                    onClicked:lightbox.zoom=2 }
+            }
         }
     }
     function showDelivery(id) {
@@ -1422,7 +1449,7 @@ ApplicationWindow {
                     }
                 }
                 ListView {
-                    id:inbox
+                    id:inbox; reuseItems:true
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:0
                     boundsBehavior:Flickable.StopAtBounds
                     Caption { visible:inbox.count===0; anchors.horizontalCenter:parent.horizontalCenter; y:42
@@ -1430,6 +1457,9 @@ ApplicationWindow {
                     model:chat.accounts ? chat.conversations : chat.people
                     delegate: ItemDelegate {
                         id:tile; objectName:"conversationRow"
+                        property bool pooled:false
+                        ListView.onPooled:{ pooled=true; options.close() }
+                        ListView.onReused:pooled=false
                         readonly property bool manageable:chat.accounts && (!entry.group || !!entry.joined)
                         Keys.onMenuPressed: options.near(tile)
                         Keys.onPressed:event=>{if(event.key===Qt.Key_F10 && event.modifiers & Qt.ShiftModifier){options.near(tile);event.accepted=true}}
@@ -1460,8 +1490,8 @@ ApplicationWindow {
                             readonly property color fill:Qt.tint(t.panel,Qt.alpha(tile.down ? t.pressed : t.over,hover))
                             color:Qt.tint(fill,Qt.alpha(t.wash,active))
                             border.color:tile.visualFocus ? t.accent : "transparent"
-                            Behavior on active { NumberAnimation { duration:t.select; easing.type:t.curve } }
-                            Behavior on hover { NumberAnimation { duration:t.hover; easing.type:t.curve } }
+                            Behavior on active { enabled:!tile.pooled; NumberAnimation { duration:t.select; easing.type:t.curve } }
+                            Behavior on hover { enabled:!tile.pooled; NumberAnimation { duration:t.hover; easing.type:t.curve } }
                             Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; opacity:surface.active }
                         }
                         contentItem: RowLayout {

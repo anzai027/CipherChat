@@ -395,6 +395,10 @@ private slots:
         click("openImage");
         open("imageViewer");
         shot("preview");
+        QVERIFY(!locate("feedback"));
+        click("zoomIn");
+        QTRY_COMPARE(find("imageViewer")->property("zoom").toInt(),2);
+        shot("zoom");
         escape("imageViewer");
         end();
         begin(a,"batch");

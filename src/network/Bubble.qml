@@ -32,7 +32,8 @@ Rectangle {
         natural+space<=limit-2*padding
     readonly property real preferred:Math.max(42,natural+(inlineTime ? space : 0),
         header ? Math.min(260,measure.advanceWidth(note.sender || "")+6) : 0,quote ? 246 : 0)
-    width:Math.min(limit,file ? (photo ? 272 : 310) : preferred+2*padding)
+    width:Math.min(limit,file ? (photo ? 272 : Math.min(328,Math.max(216,
+        Math.ceil(Math.max(measure.advanceWidth(words.text),info.implicitWidth))+indent+2*padding+6))) : preferred+2*padding)
     height:inside.implicitHeight+15
     color:mine ? t.sent : t.received
     radius:t.bubble
@@ -146,7 +147,7 @@ Rectangle {
                 font.pixelSize:bubble.t.small
                 color:bubble.t.muted
                 textFormat:Text.PlainText
-                text:bubble.file ? Qt.locale().formattedDataSize(bubble.note.bytes)+" · "+
+                text:bubble.file ? bubble.t.sizeLabel(bubble.note.bytes)+" · "+
                     ({"application/pdf":"PDF 文件","image/png":"PNG 图片","image/jpeg":"JPEG 图片",
                       "image/webp":"WebP 图片","text/plain":"文本文档"}[bubble.note.media] || "文件")+
                     (bubble.note.fileVerified ? " · 已保存到本机" : "") : ""

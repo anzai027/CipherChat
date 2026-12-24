@@ -3,6 +3,12 @@
 
 void Rows::reconcile(const QList<QVariantMap> &items) {
     for (int i=0;i<items.size();++i) {
+        if (i==rows.size()) {
+            beginInsertRows({},i,items.size()-1);
+            rows.append(items.mid(i));
+            endInsertRows();
+            return;
+        }
         const auto &item=items.at(i);
         int j=i;
         while (j<rows.size() && rows.at(j).value("key")!=item.value("key")) ++j;
@@ -32,6 +38,7 @@ void Rows::present(const QList<QVariantMap> &items,bool live) {
     for (int i=0;i<rows.size();++i) {
         const auto &old=rows.at(i);
         const auto &next=items.at(i);
+        if (old.isSharedWith(next)) continue;
         if (old.value("id")!=next.value("id") || old.value("account")!=next.value("account") ||
             old.value("mine")!=next.value("mine") || old.value("author")!=next.value("author"))
             return replace(items);

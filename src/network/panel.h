@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <QDate>
 #include "desktop.h"
 #include "art.h"
 #include "messenger.h"
@@ -61,7 +62,7 @@ public:
     bool accounts() const { return accountMode; }
     QString keyword() const { return completed ? term : QString{}; }
     Rows *conversations() { return &inbox; }
-    Q_INVOKABLE void filter(QString text) { needle=text.trimmed(); refresh(); }
+    Q_INVOKABLE void filter(QString text);
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return roomSelected ? group().value("name").toString() : names.value(peer,peer); }
@@ -152,9 +153,17 @@ private:
     QObject *worker;
     Messenger *wire = nullptr;
     Rows roster,feed,inbox;
+    struct Timeline {
+        QDate day;
+        QString target,owner,divider;
+        QList<QVariantMap> source,formatted;
+    } timeline;
+    void present(QList<QVariantMap> rows,bool live);
     QString boundary;
     int incoming=0;
     QString needle;
+    QList<QVariantMap> catalog;
+    void list();
     bool filesAvailable=false,fileBusy=false,fileRetry=false;
     double fraction=-1;
     QString fileStatus,fileMessage,recipient;
