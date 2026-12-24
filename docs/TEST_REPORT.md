@@ -828,3 +828,10 @@ ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_
 - 在本机临时目录拆分测量。恢复流程四组各 4/4。另用不联网的进程对照，连续启动 16 次，模拟空闲后 32 次。有 5 次在建立安全连接对象时耗时超过 1 秒，最长 6284 毫秒。此阶段不接入网络，不能反推线上连接耗时。方法、数据及局限见[性能记录](ui-redesign/performance.md)。
 - 设备恢复和群聊测试共用与 Windows 桌面一致的事件间隔采样，记录进程启动、提交、到达、回滚和后续送达。保留业务逻辑、证书校验、原断言和原超时。执行 `cmake --build build/premium -j 6 --target offline_test groups_test` 成功。执行 `ctest --test-dir build/premium -j 1 --no-tests=error -R '^cipherchat\.(device_recovery|groups_state|group_delay|groups_crash|journey)$'`，5/5，129.52 秒。日志 build/ui/inspect-r5。
 - 接着用同一命令改为 `-R '^cipherchat\.(offline|device_recovery|profile_workload|expiry|attachments_large|attachments_storage)$'`，6/6，181.97 秒。日志 build/ui/inspect-r6。两组设备恢复从提交测试输入到观察到换机申请都为 2282 毫秒。后一次计时器启动本身用去 2188 毫秒，已计入总耗时。完整候选回归与定向测试分别统计。
+
+### 2026-12-25 · 第三次完整回归与外观复核
+
+- 提交 `054968ca440a9f2720efa400ce6d751781657fab` 使用干净源码 build/q3 和空构建目录 build/bp3。在 165.409 秒内完成 195/195 步。执行 `ctest --test-dir build/bp3 -j 1 --output-on-failure --no-tests=error --output-log build/third-tests.log`，2026-12-25 本地时间 04:18:55 至 04:51:40，30/30 通过，1965.33 秒。设备恢复 30.11 秒，启动采样计时器耗时 3268 毫秒，从提交到收到申请 2270 毫秒。故意触发数据库回滚的三个警告均保留。群状态、延迟接收和群重启分别用时 19.01、19.10、13.34 秒。包含常规 20 人群检查 1372.29 秒，没有另外做百人或长时间专项。六个窗口测试日志均无 Qt 警告。双端切换 24 次共 661 毫秒，0 次空白，12 条消息全部收到用时 920 毫秒。
+- 解压后实测登录页开销和设置操作。第 39 轮 `f47c33fdb22cf2ec8911cedb86f47ac9ad0056cb` 按栏目建立设置页，外观开关、壁纸增加整行和键盘入口。原有隐私关闭用例继续确认关闭只发生一次。执行 `cmake --build build/premium -j 6` 及[分场景脚本](ui-redesign/acceptance.md)。试改期间有两次焦点测试失败，一次慢放发现亮边。修复后定向检查 6/6，启动、桌面、面板 3/3。五档缩放各 3/3。单独软件绘制检查 5/5。
+- 此后两次实机复查覆盖 275 和 276 张窗口截图。使用 Windows 平台的 Qt 图形界面，系统 150% 缩放。包括 120 个窗口与缩放场景，逐一匹配捕获尺寸。另有双端、启动、桌面、面板 4/4，83.72 秒，44 条操作计数与前一轮一致。组合录制有一个帧间隔为 42.309 毫秒。单独做两组各 6 次滚动，2375 个间隔均未超过 33.34 毫秒。
+- 串行执行 `ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-39/tests.log`，7/7，132.96 秒。两端切换 24 次无空白，12 条消息全部收到。测试脚本使用合成资料，保留故障和输入法模拟的边界。含文档的候选随后另做干净构建与完整回归，结果随本机报告交付。

@@ -53,3 +53,9 @@
 ## 窗口与输入事件
 
 [Qt Quick 6.12.1 的鼠标事件处理](https://raw.githubusercontent.com/qt/qtdeclarative/v6.12.1/src/quick/util/qquickdeliveryagent.cpp)会在渲染过程中重新判断悬停。用 [QTest 的鼠标事件](https://doc.qt.io/qt-6/qtest.html#mouseMove-1)模拟进入按钮，并在原坐标验证点击。查看 [Popup.opened 的定义](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html#opened-prop)与 [QQuickItem 布局时机](https://doc.qt.io/qt-6/qquickitem.html#ensurePolished)以区分菜单打开和内容排版完毕。另见[窗口空闲时的实测记录与计时器源码](performance.md)。只参考接口和行为，没有引入 Qt 私有头文件。
+
+## 按需创建和键盘操作
+
+对照本机 Qt 6.12.1 的 Basic/SwitchDelegate.qml、QtQuick/plugins.qmltypes 和 QQmlProperty 声明，并查阅 [Loader 的生存期和焦点](https://doc.qt.io/qt-6/qml-qtquick-loader.html)、[SwitchDelegate 的开关交互](https://doc.qt.io/qt-6/qml-qtquick-controls-switchdelegate.html)、[Item 的焦点策略](https://doc.qt.io/qt-6/qml-qtquick-item.html#focusPolicy-prop)和 [QQmlProperty 的读取接口](https://doc.qt.io/qt-6/qqmlproperty.html)。使用现有 Qt 组件，绘制和布局由项目实现。根据 [W3C 单选组的键盘操作建议](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)设计壁纸选择，只参考操作习惯。未复制示例代码。沿用现有 Qt 授权条件。
+
+本机内存采样参照微软的 [GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) 和 [PROCESS_MEMORY_COUNTERS_EX2 字段定义](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)。只在 Windows 测试目录中比较工作集与专用提交量。未引入新的运行依赖。

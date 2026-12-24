@@ -465,6 +465,18 @@ const gallery = {
       "final/settings-night"
     ],
     [
+      "整行开关",
+      "round-39/hover"
+    ],
+    [
+      "开关键盘焦点",
+      "round-39/focus"
+    ],
+    [
+      "方向键选背景",
+      "round-39/arrow"
+    ],
+    [
       "编辑资料",
       "final/profile"
     ],
