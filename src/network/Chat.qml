@@ -571,6 +571,60 @@ ApplicationWindow {
     component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.weight:t.bold; textFormat:Text.PlainText }
     component Action: Press { t:win.colors }
     component Field: Entry { t:win.colors }
+    component Lookup: Field {
+        id:lookup
+        property ListView results:null
+        property string hint
+        readonly property bool choosing:activeFocus && !!text.trim() && !!results && results.count>0
+        leftPadding:36; rightPadding:32
+        maximumLength:256
+        signal reset()
+        signal chosen(int row)
+        function first() {
+            results.forceLayout()
+            results.currentIndex=results.count ? 0 : -1
+            results.positionViewAtBeginning()
+        }
+        function focusSearch() { forceActiveFocus(); selectAll() }
+        function dismiss() { clear(); reset(); forceActiveFocus() }
+        function move(amount) {
+            results.currentIndex=Math.max(0,Math.min(results.count-1,results.currentIndex+amount))
+            results.positionViewAtIndex(results.currentIndex,ListView.Contain)
+        }
+        Keys.onPressed:event=>{
+            if (inputMethodComposing || event.modifiers!==Qt.NoModifier || !results) return
+            if (event.key===Qt.Key_Escape && text) dismiss()
+            else if (choosing && (event.key===Qt.Key_Down || event.key===Qt.Key_Up)) move(event.key===Qt.Key_Down ? 1 : -1)
+            else return
+            event.accepted=true
+        }
+        onAccepted:if (!inputMethodComposing && results && text.trim())
+            chosen(Math.max(0,results.currentIndex))
+        Glyph { x:11; anchors.verticalCenter:parent.verticalCenter; width:17; height:17; symbol:"search"; tint:lookup.activeFocus?t.accent:t.muted }
+        Icon {
+            anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
+            visible:lookup.length>0
+            symbol:"x"; size:16; implicitWidth:32; implicitHeight:32; text:"清除搜索"
+            onClicked:lookup.dismiss()
+        }
+        Label {
+            visible:!!lookup.hint && !lookup.text && !lookup.activeFocus && lookup.width>250 && lookup.hovered
+            anchors.right:parent.right; anchors.rightMargin:11; anchors.verticalCenter:parent.verticalCenter
+            text:lookup.hint; font.pixelSize:t.small; color:t.muted
+        }
+    }
+    readonly property bool searchable:openSession && chat.accounts && chat.state==="online" &&
+        (page==="chat" || page==="contacts") && !body.inputMethodComposing &&
+        !friends.inputMethodComposing && !searchBox.inputMethodComposing && !query.inputMethodComposing
+    function searchShortcut(log) {
+        for (let item=activeFocusItem; item; item=item.parent)
+            if (item===win.Overlay.overlay) return
+        if (page==="contacts") friends.focusSearch()
+        else if (log && chat.peer && (!inGroup || !chat.group.invited)) historyDialog.open()
+        else searchBox.focusSearch()
+    }
+    Shortcut { id:globalSearch; sequence:"Ctrl+K"; enabled:win.searchable; onActivated:win.searchShortcut(false) }
+    Shortcut { id:localSearch; sequence:"Ctrl+F"; enabled:win.searchable; onActivated:win.searchShortcut(true) }
     property string previousPeer
     readonly property var drafts:new Map()
     property int draftRevision:0
@@ -638,6 +692,9 @@ ApplicationWindow {
                 clearDialog.close(); relation.close(); groupConfirm.close(); resendGroup.close()
             }
             if (chat.state==="offline") {
+                if (searchBox.text) { searchBox.clear(); chat.filter("") }
+                if (friends.text) friends.clear()
+                if (find.text) find.clear()
                 if (win.drafts.size) { win.drafts.clear(); ++win.draftRevision }
                 if (body.text) body.clear()
             }
@@ -1054,38 +1111,85 @@ ApplicationWindow {
             text:"请先当面或通过其他可信方式确认对方已换设备。接受后，发往旧设备的待发消息将取消。聊天记录会保留，请重新核对安全号码。" }
     }
     Sheet {
-        id:historyDialog; onAboutToShow:find.text=chat.keyword || ""; modal:true; anchors.centerIn:parent; width:Math.min(520,win.width-48)
-        title:"搜索本地记录"
-        objectName:"historyDialog"; onOpened:find.forceActiveFocus()
+        id:historyDialog
+        objectName:"historyDialog"; modal:true; width:Math.min(520,win.width-48)
+        x:Math.round((win.width-width)/2)
+        y:Math.min(132,Math.round((win.height-414)/2))
+        title:"搜索聊天记录"
+        onAboutToShow:find.text=chat.keyword || ""
+        onOpened:find.focusSearch()
+        readonly property bool same:chat.accounts && !!chat.keyword && find.text.trim()===chat.keyword
+        readonly property bool ready:chat.accounts && !chat.looking && !!find.text.trim() && !find.inputMethodComposing
         ColumnLayout {
-            width:parent.width; spacing:10
+            width:parent.width; spacing:12
             RowLayout {
-                Layout.fillWidth:true
-                Field { id:find; objectName:"historyQuery"; Layout.fillWidth:true
-                    placeholderText:"搜索正文或文件名"; maximumLength:256; onAccepted:if(text.trim()) chat.searchHistory(text,false) }
-                Action { text:"搜索"; primary:true; enabled:!!find.text.trim(); onClicked:chat.searchHistory(find.text,false) }
+                Layout.fillWidth:true; spacing:9
+                Lookup {
+                    id:find; objectName:"historyQuery"; Layout.fillWidth:true
+                    placeholderText:"搜索消息或文件名"
+                    onAccepted:if(historyDialog.ready) chat.searchHistory(text,false)
+                }
+                Action { text:"搜索"; primary:true; enabled:historyDialog.ready; onClicked:chat.searchHistory(find.text,false) }
+            }
+            Caption {
+                Layout.fillWidth:true; elide:Text.ElideRight
+                text:"在「"+(chat.title || "")+"」的本机记录中查找"
+                visible:!historyDialog.same
+            }
+            Caption {
+                objectName:"searchNote"; Layout.fillWidth:true; Layout.preferredHeight:60
+                verticalAlignment:Text.AlignVCenter; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap
+                font.pixelSize:t.body
+                visible:historyDialog.same && (hits.count===0 || chat.looking || chat.searchFailed)
+                color:chat.accounts && chat.searchFailed ? t.danger : t.muted
+                text:chat.accounts && chat.looking ? "正在搜索…" : chat.accounts && chat.searchFailed ? "无法读取聊天记录，请重试" :
+                    chat.accounts && chat.moreMatches ? "这段时间内没有匹配的消息" : "没有匹配的消息，换个关键词试试"
             }
             ListView {
-                id:hits
-                Layout.fillWidth:true; Layout.preferredHeight:Math.min(275,win.height-238); clip:true; spacing:3
-                model:chat.accounts ? chat.matches : []
+                id:hits; objectName:"searchResults"
+                Layout.fillWidth:true; Layout.preferredHeight:Math.min(255,Math.max(75,contentHeight))
+                clip:true; boundsBehavior:Flickable.StopAtBounds; reuseItems:true
+                visible:count>0 && !chat.looking && !chat.searchFailed
+                model:historyDialog.same ? chat.matches : []
                 ScrollBar.vertical:ScrollBar { width:5 }
-                delegate:Column {
+                delegate:Item {
+                    id:hit
                     required property var modelData
-                    width:ListView.view.width-6; padding:8; spacing:6
-                    Caption { text:modelData.time; color:t.accent }
-                    Label { width:parent.width-16; wrapMode:Text.Wrap; textFormat:Text.PlainText; color:t.ink; text:modelData.body }
-                    Rectangle { width:parent.width-16; height:1; color:t.line }
-                }
-                Caption {
-                    visible:hits.count===0
-                    anchors.centerIn:parent; font.pixelSize:t.body
-                    text:!chat.accounts || !chat.keyword ? "输入关键词，查找本机聊天记录" :
-                        chat.moreMatches ? "这批记录中没有匹配的消息" : "没有匹配的消息"
+                    required property int index
+                    width:ListView.view.width-9; height:Math.max(64,content.implicitHeight+22)
+                    Avatar {
+                        x:1; y:10; width:36; height:36; t:win.colors; reactive:false
+                        name:hit.modelData.sender || ""; glyph:hit.modelData.avatar || ""
+                        key:hit.modelData.author ? "p/"+hit.modelData.author : ""
+                    }
+                    ColumnLayout {
+                        id:content; x:48; y:9; width:parent.width-x; spacing:4
+                        RowLayout {
+                            Layout.fillWidth:true
+                            Heading { objectName:"resultSender"; Layout.fillWidth:true; font.pixelSize:t.body; elide:Text.ElideRight
+                                text:hit.modelData.mine ? "我" : hit.modelData.sender || "群成员" }
+                            Caption {
+                                text:hit.modelData.stamp ? Qt.formatDateTime(new Date(Number(hit.modelData.stamp)),
+                                    new Date(Number(hit.modelData.stamp)).getFullYear()===new Date().getFullYear() ? "MM-dd hh:mm" : "yyyy-MM-dd hh:mm") : hit.modelData.time || ""
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth:true; spacing:5
+                            Glyph { visible:!!hit.modelData.file; Layout.preferredWidth:18; Layout.preferredHeight:18; symbol:"file"; tint:t.accent }
+                            TextEdit {
+                                objectName:"resultText"; Layout.fillWidth:true; readOnly:true; selectByMouse:true
+                                wrapMode:TextEdit.Wrap; textFormat:TextEdit.PlainText; color:t.ink
+                                font.family:t.family; font.pixelSize:t.body
+                                selectionColor:t.accent; selectedTextColor:t.solidText
+                                text:hit.modelData.body
+                            }
+                        }
+                    }
+                    Rectangle { visible:hit.index>0; x:48; width:parent.width-x; height:1; color:t.line }
                 }
             }
-            Action { text:"继续搜索更早内容"; visible:chat.accounts && chat.moreMatches
-                enabled:chat.accounts && find.text.trim()===chat.keyword
+            Action { text:"继续搜索更早的记录"; visible:historyDialog.same && chat.moreMatches
+                Layout.alignment:Qt.AlignHCenter; enabled:historyDialog.ready
                 onClicked:chat.searchHistory(find.text,true) }
         }
     }
@@ -1469,27 +1573,28 @@ ApplicationWindow {
                     Heading { text:"聊天"; Layout.fillWidth:true; font.pixelSize:22 }
                     Icon { symbol:"square-pen"; visible:chat.accounts && chat.groupsReady; text:"新建群聊"; objectName:"newGroup"; onClicked:{ groupForm.mode="create"; groupForm.open() } }
                 }
-                Field {
-                    id:searchBox
-                    objectName:"filter"
+                Lookup {
+                    id:searchBox; objectName:"filter"; results:inbox; hint:globalSearch.nativeText
                     visible:chat.accounts
                     Layout.fillWidth:true
                     Layout.leftMargin:12; Layout.rightMargin:12; Layout.bottomMargin:10
-                    implicitHeight:36
-                    leftPadding:36; rightPadding:32
-                    font.pixelSize:t.caption
+                    implicitHeight:36; font.pixelSize:t.caption
                     placeholderText:"搜索联系人和群聊"
-                    onTextEdited:chat.filter(text)
-                    Glyph { x:11; anchors.verticalCenter:parent.verticalCenter; width:17; height:17; symbol:"search"; tint:searchBox.activeFocus?t.accent:t.muted }
-                    Icon {
-                        anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
-                        visible:searchBox.length>0
-                        symbol:"x"; size:16; implicitWidth:32; text:"清除搜索"
-                        onClicked:{ searchBox.clear(); chat.filter(""); searchBox.forceActiveFocus() }
+                    onReset:chat.filter("")
+                    onTextEdited:{ chat.filter(text); first() }
+                    onChosen:row=>openChat(chat.filtered(text,row))
+                    function openChat(entry) {
+                        if (!entry || (!entry.room && !entry.account && !entry.name)) return
+                        if (!entry.selected) {
+                            if (entry.group) chat.selectGroup(entry.room)
+                            else chat.select(entry.account || entry.name)
+                        }
+                        if (text) { clear(); chat.filter("") }
+                        body.forceActiveFocus()
                     }
                 }
                 ListView {
-                    id:inbox; reuseItems:true
+                    id:inbox; objectName:"chats"; reuseItems:true
                     Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:0
                     boundsBehavior:Flickable.StopAtBounds
                     Caption { visible:inbox.count===0; anchors.horizontalCenter:parent.horizontalCenter; y:42
@@ -1515,6 +1620,7 @@ ApplicationWindow {
                         }
                         required property var entry
                         readonly property bool selected:chat.accounts ? !!entry.selected : chat.peer===entry.name
+                        readonly property bool candidate:searchBox.choosing && ListView.isCurrentItem
                         readonly property bool reveal:hovered || visualFocus || more.activeFocus
                         readonly property int diameter:win.compact ? 40 : t.face
                         width:ListView.view.width
@@ -1526,10 +1632,10 @@ ApplicationWindow {
                         background:Rectangle {
                             id:surface
                             property real active:tile.selected ? 1 : 0
-                            property real hover:tile.hovered || tile.visualFocus || tile.down ? 1 : 0
+                            property real hover:tile.candidate || tile.hovered || tile.visualFocus || tile.down ? 1 : 0
                             readonly property color fill:Qt.tint(t.panel,Qt.alpha(tile.down ? t.pressed : t.over,hover))
                             color:Qt.tint(fill,Qt.alpha(t.wash,active))
-                            border.color:tile.visualFocus ? t.accent : "transparent"
+                            border.color:tile.candidate || tile.visualFocus ? t.accent : "transparent"
                             Behavior on active { enabled:tile.selected && !tile.pooled; NumberAnimation { duration:t.select; easing.type:t.curve } }
                             Behavior on hover { enabled:!tile.pooled; NumberAnimation { duration:t.hover; easing.type:t.curve } }
                             Rectangle { width:3; height:32; radius:1; anchors.verticalCenter:parent.verticalCenter; color:t.accent; visible:tile.selected; opacity:0.65+0.35*surface.active }
@@ -1596,12 +1702,7 @@ ApplicationWindow {
                                 }
                             }
                         }
-                        onClicked:{
-                            if (entry.selected) return
-                            if (entry.group) chat.selectGroup(entry.room)
-                            else chat.select(entry.account || entry.name)
-                            body.forceActiveFocus()
-                        }
+                        onClicked:searchBox.openChat(entry)
                     }
                 }
             }
@@ -1803,7 +1904,7 @@ ApplicationWindow {
                         symbol:"down"; tint:t.accent; text:"回到最新"
                         onClicked:stream.latest()
                     }
-                    Icon { symbol:"search"; text:"搜索记录"; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
+                    Icon { symbol:"search"; text:"搜索聊天记录  "+localSearch.nativeText; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
                     Icon {
                         symbol:"ellipsis"; objectName:"moreChat"; text:"更多操作"; visible:chat.accounts && !!chat.peer
                         onClicked:conversationTools.near(this)
@@ -2259,11 +2360,12 @@ ApplicationWindow {
                             Heading { text:"联系人"; Layout.fillWidth:true }
                             Caption { text:directory.contacts.length+" 位" }
                         }
-                        Field {
-                            id:friends; objectName:"filterFriends"
+                        Lookup {
+                            id:friends; objectName:"filterFriends"; results:contacts; hint:localSearch.nativeText
                             Layout.fillWidth:true; Layout.leftMargin:12; Layout.rightMargin:12; Layout.bottomMargin:10
-                            placeholderText:"在好友中搜索"; leftPadding:34; font.pixelSize:t.caption
-                            Glyph { x:10; anchors.verticalCenter:parent.verticalCenter; symbol:"search"; tint:t.icon; width:17; height:17 }
+                            placeholderText:"在好友中搜索"; font.pixelSize:t.caption
+                            onTextEdited:first()
+                            onChosen:row=>{ if (contacts.model[row]) win.talk(contacts.model[row].account) }
                         }
                         ListView {
                             id:contacts
@@ -2279,12 +2381,14 @@ ApplicationWindow {
                                 id:friend
                                 required property var modelData
                                 objectName:"friendRow"
+                                readonly property bool candidate:friends.choosing && ListView.isCurrentItem
                                 width:ListView.view.width; height:62; leftPadding:16; rightPadding:14
                                 Accessible.name:modelData.name
                                 hoverEnabled:true
                                 background:Rectangle {
                                     color:friend.down ? t.pressed : t.over
-                                    opacity:friend.hovered || friend.visualFocus || friend.down ? 1 : 0
+                                    border.color:friend.candidate ? t.accent : "transparent"
+                                    opacity:friend.candidate || friend.hovered || friend.visualFocus || friend.down ? 1 : 0
                                     Behavior on opacity { NumberAnimation { duration:t.hover; easing.type:t.curve } }
                                 }
                                 contentItem:Person {

@@ -115,6 +115,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             if (why=="closed") warnings.clear();
             online.clear(); details.clear();
             pendingRoom.clear(); cachedRoom.clear(); pages={};
+        resetMatches();
             ++revision;
             roomsAvailable=false;
             filesAvailable=false;
@@ -532,6 +533,7 @@ void Panel::suspend() {
     suspended=true;
     ++revision;
     cachedRoom.clear(); pages={};
+    resetMatches();
     reading=false;
     cancelFile();
 }
@@ -748,21 +750,44 @@ void Panel::loadGroup(qint64 before,bool live,const QString &sent) {
         });
     });
 }
+void Panel::resetMatches() {
+    looking=completed=searchFailed=false;
+    term.clear();
+    matches.clear();
+    searchCursor=0;
+}
+
 void Panel::searchHistory(QString search,bool more) {
-    if (!accountMode || peer.isEmpty() || search.trimmed().isEmpty()) return;
-    if (!more) { completed=false; term=search.trimmed(); searchCursor=0; matches.clear(); emit changed(); }
+    search=search.trimmed();
+    if (!accountMode || suspended || state!="online" || peer.isEmpty() || looking ||
+        search.isEmpty() || search.size()>256 || (more && (!moreMatches() || term!=search))) return;
+    if (!more) resetMatches();
+    looking=true;
+    searchFailed=false;
+    term=search;
     const auto before=searchCursor;
-    QMetaObject::invokeMethod(worker,[this,id=peer,search=term,before,group=roomSelected]{
+    QMetaObject::invokeMethod(worker,[this,id=peer,search,before,group=roomSelected,ticket=revision]{
+        if (suspended.load()) return;
         const auto page=group ? wire->groupHistory(id,before,search) : wire->historyPage(id,before,search);
-        QMetaObject::invokeMethod(this,[this,id,search,page,group]{
-            if (id!=peer || search!=term || roomSelected!=group) return;
-            if (page.value("error").toBool()) report("history_storage_unavailable");
+        QMetaObject::invokeMethod(this,[this,id,search,page,group,ticket]{
+            if (ticket!=revision || suspended || id!=peer || search!=term || roomSelected!=group) return;
+            looking=false;
+            searchFailed=page.value("error").toBool();
+            if (searchFailed) report(group ? "group_history_unavailable" : "history_storage_unavailable");
             else {
                 matches.clear();
-                for (const auto &value : page.value("rows").toList()) {
-                    auto row=value.toMap();
+                const auto rows=page.value("rows").toList();
+                for (auto it=rows.crbegin(); it!=rows.crend(); ++it) {
+                    auto row=it->toMap();
                     fileRow(row);
-                    matches.append(row);
+                    const bool mine=row.value("mine").toBool();
+                    const auto author=mine ? profile.value("account").toString() :
+                        group ? row.value("sender").toString() : id;
+                    const auto label=mine ? nick : names.value(author,group ? QStringLiteral("群成员") : QStringLiteral("联系人"));
+                    matches.append(QVariantMap{{"author",author},{"sender",label},{"mine",mine},
+                        {"avatar",mine ? profile.value("avatar") : details.value(author).value("avatar")},
+                        {"time",row.value("time")},{"stamp",row.value("stamp")},
+                        {"body",row.value("body")},{"file",row.value("file").toBool()}});
                 }
                 completed=true;
                 searchCursor=page.value("next").toLongLong();
@@ -770,6 +795,7 @@ void Panel::searchHistory(QString search,bool more) {
             emit changed();
         });
     });
+    emit changed();
 }
 void Panel::clearHistory() {
     if (accountMode && !suspended && !peer.isEmpty()) clear(peer,roomSelected);
@@ -785,8 +811,8 @@ void Panel::clear(const QString &id,bool group) {
             if (id==peer && roomSelected==group) {
                 ++revision; pages={};
                 if (group) groupRows.clear();
-                cursor=searchCursor=0;
-                term.clear(); matches.clear(); boundary.clear(); incoming=0;
+                cursor=0;
+                resetMatches(); boundary.clear(); incoming=0;
                 quote.clear(); quoted.clear();
             }
             const auto prefix=id+"/";
@@ -803,8 +829,8 @@ void Panel::select(QString id) {
     incoming=statistics.value(id).toMap().value("unread").toInt();
     detailId.clear(); messageInfo.clear(); targets.clear();
     roomSelected=false;
-    peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); cursor=searchCursor=0;
-    term.clear(); matches.clear(); quote.clear(); quoted.clear();
+    peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); cursor=0;
+    resetMatches(); quote.clear(); quoted.clear();
     refresh(); inspect(); load(0);
 }
 void Panel::selectGroup(QString id) {
@@ -812,9 +838,9 @@ void Panel::selectGroup(QString id) {
     ++revision; pages={};
     boundary.clear();
     incoming=groupStats.value(id).toMap().value("unread").toInt();
-    roomSelected=true; peer=id; cursor=searchCursor=0; encrypted=false; trust.clear();
+    roomSelected=true; peer=id; cursor=0; encrypted=false; trust.clear();
     if (cachedRoom!=id) { groupRows.clear(); cachedRoom.clear(); }
-    term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); messageInfo.clear(); detailId.clear(); notice.clear();
+    resetMatches(); quote.clear(); quoted.clear(); targets.clear(); messageInfo.clear(); detailId.clear(); notice.clear();
     refresh(); loadGroup(0);
     QMetaObject::invokeMethod(worker,[this,id]{ wire->syncGroup(id); });
 }
@@ -1089,6 +1115,12 @@ void Panel::filter(QString text) {
     if (needle==query) return;
     needle=query;
     list();
+}
+
+QVariantMap Panel::filtered(QString text,int index) const {
+    if (!accountMode || suspended || state!="online" || needle.isEmpty() || needle!=text.trimmed() ||
+        index<0 || index>=inbox.rowCount()) return {};
+    return inbox.data(inbox.index(index),Qt::UserRole).toMap();
 }
 
 void Panel::list() {

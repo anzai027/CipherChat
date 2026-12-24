@@ -153,6 +153,10 @@ class Journey : public QObject {
         QVERIFY2(field->property("text").toString()==value,qPrintable(name));
         ++step.inputs;
     }
+    void shortcut(Qt::Key key) {
+        QTest::keyClick(view,key,Qt::ControlModifier);
+        step.keys<<(key==Qt::Key_K ? "Ctrl+K" : "Ctrl+F");
+    }
     void enter(bool shift=false) {
         QTest::keyClick(view,Qt::Key_Return,shift ? Qt::ShiftModifier : Qt::NoModifier);
         step.keys<<(shift ? "Shift+Enter" : "Enter");
@@ -549,7 +553,7 @@ private slots:
         QTRY_VERIFY(locate("composer") && !view->property("inGroup").toBool());
         const auto key=a.panel.group().value("room").toString();
         auto bounds=[&](QQuickItem *item) {
-            return item ? item->mapRectToScene(item->boundingRect()) : QRectF{};
+            return item ? item->mapRectToScene(QRectF(QPointF(),item->size())) : QRectF{};
         };
         qInfo()<<"before layout"<<bounds(groupRow(view->contentItem()))<<bounds(locate("filter"));
         const auto frame=view->grabWindow();
@@ -644,6 +648,95 @@ private slots:
         begin(b,"arrival");
         QTRY_VERIFY(find("conversationMessages")->property("atYEnd").toBool());
         shot("arrival");
+        end();
+        begin(b,"find-file");
+        shortcut(Qt::Key_F);
+        open("historyDialog");
+        QTRY_VERIFY(locate("historyQuery") && locate("historyQuery")->hasActiveFocus());
+        type("historyQuery","湖畔");
+        enter();
+        auto found=[&](const QString &term){
+            return b.panel.keyword()==term && !b.panel.property("looking").toBool() &&
+                   !b.panel.property("searchFailed").toBool();
+        };
+        auto hits=[&]{ return b.panel.property("matches").toList(); };
+        QTRY_VERIFY(found("湖畔"));
+        QCOMPARE(hits().size(),1);
+        const auto file=hits().first().toMap();
+        QVERIFY(file.value("file").toBool());
+        QCOMPARE(file.value("body").toString(),"湖畔.png");
+        QCOMPARE(file.value("sender").toString(),"林小满");
+        QCOMPARE(file.value("author").toString(),b.id());
+        QTRY_VERIFY(locate("resultSender"));
+        QCOMPARE(locate("resultSender")->property("text").toString(),"我");
+        shot("file-search");
+        type("historyQuery","三脚架");
+        QTRY_COMPARE(find("searchResults")->property("count").toInt(),0);
+        enter();
+        QTRY_VERIFY(found("三脚架"));
+        QCOMPARE(hits().size(),1);
+        QCOMPARE(hits().first().toMap().value("sender").toString(),"许知夏");
+        QCOMPARE(hits().first().toMap().value("body").toString(),"还有相机和三脚架");
+        shot("text-search");
+        escape("historyDialog");
+        end();
+        begin(b,"find-room");
+        shortcut(Qt::Key_K);
+        QTRY_VERIFY(locate("filter") && locate("filter")->hasActiveFocus());
+        type("filter","周末");
+        QTRY_COMPARE(b.panel.conversations()->rowCount(),1);
+        QTRY_VERIFY(groupRow(view->contentItem()));
+        shot("filter-room");
+        enter();
+        QTRY_COMPARE(b.panel.property("peer").toString(),key);
+        QTRY_VERIFY(view->property("inGroup").toBool());
+        QTRY_COMPARE(b.panel.conversations()->rowCount(),2);
+        QCOMPARE(locate("filter")->property("text").toString(),QString());
+        QCOMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
+        QVERIFY(b.panel.keyword().isEmpty() && hits().isEmpty());
+        end();
+        begin(b,"find-message");
+        shortcut(Qt::Key_F);
+        open("historyDialog");
+        QTRY_VERIFY(locate("historyQuery") && locate("historyQuery")->hasActiveFocus());
+        shortcut(Qt::Key_K);
+        QVERIFY(locate("historyQuery")->hasActiveFocus());
+        type("historyQuery","北门");
+        enter();
+        QTRY_VERIFY(found("北门"));
+        QCOMPARE(hits().size(),1);
+        const auto match=hits().first().toMap();
+        QCOMPARE(match.value("body").toString(),"明早六点在北门碰面。");
+        QCOMPARE(match.value("author").toString(),b.id());
+        QVERIFY(match.value("mine").toBool());
+        QVERIFY(match.value("stamp").toLongLong()>0);
+        shot("my-search");
+        escape("historyDialog");
+        QCOMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
+        QCOMPARE(b.panel.messages()->rowCount(),1);
+        end();
+        begin(a,"find-author");
+        shortcut(Qt::Key_K);
+        QTRY_VERIFY(locate("filter") && locate("filter")->hasActiveFocus());
+        type("filter","周末山行");
+        QTRY_COMPARE(a.panel.conversations()->rowCount(),1);
+        enter();
+        QTRY_COMPARE(a.panel.property("peer").toString(),key);
+        QTRY_VERIFY(view->property("inGroup").toBool());
+        shortcut(Qt::Key_F);
+        open("historyDialog");
+        type("historyQuery","北门");
+        enter();
+        QTRY_VERIFY(a.panel.keyword()=="北门" && !a.panel.property("looking").toBool());
+        const auto list=a.panel.property("matches").toList();
+        QCOMPARE(list.size(),1);
+        QCOMPARE(list.first().toMap().value("author").toString(),b.id());
+        QCOMPARE(list.first().toMap().value("sender").toString(),"林小满");
+        QTRY_VERIFY(locate("resultSender"));
+        QCOMPARE(locate("resultSender")->property("text").toString(),"林小满");
+        shot("group-search");
+        escape("historyDialog");
+        QCOMPARE(a.panel.messages()->rowCount(),1);
         end();
     }
 private:

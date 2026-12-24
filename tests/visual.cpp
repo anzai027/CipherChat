@@ -1,3 +1,4 @@
+#include <QInputMethodEvent>
 #include "guard.h"
 #include "panel.h"
 #include <QBuffer>
@@ -1451,6 +1452,24 @@ private slots:
         shot("no-results");
         find("filter")->setProperty("text","");
         p.filter({});
+        QTest::keyClick(view,Qt::Key_K,Qt::ControlModifier);
+        QTRY_VERIFY(locate("filter")->hasActiveFocus());
+        QInputMethodEvent commit;
+        commit.setCommitString("周");
+        QCoreApplication::sendEvent(locate("filter"),&commit);
+        QTRY_COMPARE(p.conversations()->rowCount(),2);
+        QCOMPARE(find("chats")->property("currentIndex").toInt(),0);
+        QCOMPARE(p.filtered("周",0).value("room").toString(),room);
+        QVERIFY(p.filtered("另一个词",0).isEmpty() && p.filtered("周",2).isEmpty());
+        QTest::keyClick(view,Qt::Key_Down);
+        QCOMPARE(find("chats")->property("currentIndex").toInt(),1);
+        QCOMPARE(p.filtered("周",1).value("account").toString(),yan);
+        shot("filter-keys");
+        QTest::keyClick(view,Qt::Key_Up);
+        QCOMPARE(find("chats")->property("currentIndex").toInt(),0);
+        QTest::keyClick(view,Qt::Key_Escape);
+        QVERIFY(find("filter")->property("text").toString().isEmpty());
+        QTRY_VERIFY(p.conversations()->rowCount()>2);
         conversation(false);
         p.trust="new";
         p.encrypted=false;
@@ -1472,16 +1491,32 @@ private slots:
         p.term="路线";
         p.matches={p.history.at(1)};
         p.refresh();
-        open("historyDialog");
+        QTest::keyClick(view,Qt::Key_F,Qt::ControlModifier);
+        record("00a-search",370);
+        QTRY_VERIFY(contained(find("historyDialog")));
+        QTRY_VERIFY(locate("historyQuery") && locate("historyQuery")->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_K,Qt::ControlModifier);
+        QVERIFY(locate("historyQuery")->hasActiveFocus());
+        QTRY_VERIFY(locate("resultSender") && locate("resultText"));
+        QCOMPARE(locate("resultSender")->property("text").toString(),"林小满");
+        QCOMPARE(locate("resultText")->property("text").toString(),"我找到一条沿湖的路线。");
         shot("search");
+        find("historyQuery")->setProperty("text","北门");
+        QTRY_COMPARE(find("searchResults")->property("count").toInt(),0);
+        shot("retype");
+        p.term="北门";
+        p.matches={p.history.at(4),p.history.at(3)};
+        emit p.changed();
+        QTRY_COMPARE(find("searchResults")->property("count").toInt(),2);
+        QTRY_VERIFY(locate("resultText"));
+        shot("search-two");
         p.matches.clear();
         p.term="未找到";
         find("historyQuery")->setProperty("text",p.term);
         emit p.changed();
         shot("empty-search");
         escape(find("historyDialog"));
-        p.term.clear();
-        p.completed=false;
+        p.resetMatches();
         open("contactDetails");
         record("01-profile",410);
         click(locate("personTools"));

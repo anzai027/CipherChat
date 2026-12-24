@@ -18,6 +18,8 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantMap match MEMBER match NOTIFY changed)
     Q_PROPERTY(bool searched MEMBER searched NOTIFY changed)
     Q_PROPERTY(QString keyword READ keyword NOTIFY changed)
+    Q_PROPERTY(bool looking MEMBER looking NOTIFY changed)
+    Q_PROPERTY(bool searchFailed MEMBER searchFailed NOTIFY changed)
     Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
     Q_PROPERTY(QVariantList requests MEMBER requests NOTIFY changed)
     Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
@@ -62,9 +64,10 @@ public:
     bool bundled() const;
     Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
     bool accounts() const { return accountMode; }
-    QString keyword() const { return completed ? term : QString{}; }
+    QString keyword() const { return completed || looking || searchFailed ? term : QString{}; }
     Rows *conversations() { return &inbox; }
     Q_INVOKABLE void filter(QString text);
+    Q_INVOKABLE QVariantMap filtered(QString text,int index) const;
     Rows *contacts() { return &roster; }
     Rows *messages() { return &feed; }
     QString title() const { return roomSelected ? group().value("name").toString() : names.value(peer,peer); }
@@ -205,7 +208,8 @@ private:
     QVariantMap profile, match, statistics, security;
     int notification=2;
     void notify(const QString &room,const QString &from,const QString &text);
-    bool searched=false,completed=false;
+    void resetMatches();
+    bool searched=false,completed=false,looking=false,searchFailed=false;
     QVariantList requests, blocks, matches;
     QString quoted, quote, term;
     qint64 cursor=0, searchCursor=0;
