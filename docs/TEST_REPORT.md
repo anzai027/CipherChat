@@ -1,3 +1,76 @@
+# Azure 小范围部署验收 · 2026-12-24
+
+本节仅记录 `deployment/azure` 的部署验收。稳定标签 `v1.0.0` 和 `main` 指向 `3919635`。新分支基于原桌面重构历史，保留到 `8d7e141` 的界面改动。构建和验收在独立 Git 工作树进行。没有合入主分支、重新发布标签或推送。具体操作见[运维文档](AZURE.md)。
+
+本次核心提交为 `02bde70`（Linux 服务端）、`0f79db0`（Windows 预设与资料隔离）、`e1263e9`（界面集成和键盘回归）、`5141d2a`（安装、证书与更新工具）。部署后的界面分支仍独立开发，后续改动不计入本次验收。
+
+## 环境和命令
+
+- Windows 11 x64、MSVC、Qt 6.12.1、libsodium 1.0.22、ZXing 2.3.0、Rust 1.98.1 MSVC、CMake 与 Ninja。私有包的地址、证书、编译缓存和测试用户资料都在仓库外。
+- 本机 Docker 里的官方 Ubuntu 24.04 x86-64 镜像，GCC 13.3、Qt 6.4.2、libsodium 1.0.18、Rust 1.98.1。libsignal 固定在 `10415b1cce9e96880e6c0161d0380ec133790efc`。C++ 与 Cargo 各自限 4 路。本地构建避免在小内存虚拟机上编译 Rust。
+- 云端 Ubuntu 24.04.5 LTS，2 个虚拟处理器、1 GiB 内存、无交换分区，已有 30 GiB 系统盘。实测 Linux 可见内存 836 MiB，重启后的空闲测试时段服务占用约 32 MiB，根分区约 26 GiB 可用。未在 Azure 配置图形桌面或新建付费资源。
+
+Linux 发布构建和实际部署使用过的核心命令如下。内网地址和公网地址由管理端提供，首次安装与后续更新是不同阶段。
+
+~~~bash
+JOBS=4 bash scripts/azure/build.sh build
+sudo bash prepare.sh
+sudo env SSH_CONNECTION="$SSH_CONNECTION" bash firewall.sh "$admin" "$nic"
+sudo bash install.sh "$nic" "$vm"
+sudo systemctl start cipherchat
+sudo bash install.sh
+sudo systemctl is-enabled cipherchat
+sudo journalctl -u cipherchat -n 50 --no-pager
+~~~
+
+Windows 在 x64 开发环境设置 `CIPHERCHAT_DEPS`、`PROTOC` 与仓库外的 `CIPHERCHAT_SITE`。以下是可复现的构建与定向测试命令。实际按改动分组执行，不将多次运行相加当作独立用例数。`remote_test` 只显式运行，不随常规 CTest 在公网上注册账号。
+
+~~~bat
+cmake -S . -B build\win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DCMAKE_PREFIX_PATH=%CIPHERCHAT_DEPS%\sdk" "-DCIPHERCHAT_SODIUM_ROOT=%CIPHERCHAT_DEPS%\libsodium-1.0.22\libsodium" "-DPROTOC=%PROTOC%"
+cmake --build build\win -j 4 --target cipherchat chat_server remote_test visual_test journey_test panel_test cipherchat_test desktop_test network_test history_test
+ctest --test-dir build\win -j1 --output-on-failure --no-tests=error -R "^cipherchat\.(startup|network|desktop|history|visual|journey|panel)$"
+scripts\azure\client.cmd pack
+~~~
+
+首轮还按下面的分组构建相应目标并回归。公网三个阶段与桌面复验的命令详见 [accept.ps1 说明](AZURE.md#windows-打包与测试)。
+
+~~~bat
+cmake --build build\win -j 4 --target network_test attachments_test accounts_test directory_test privacy_test offline_test auth_test sealed_test visual_test journey_test panel_test groups_test
+ctest --test-dir build\win -j1 --output-on-failure --no-tests=error -R "^cipherchat\.(network|panel|journey|visual|attachments_format|accounts|directory|privacy|offline|device_recovery|auth|sealed|groups_state|groups_crash|attachments_storage|group_delay)$"
+~~~
+
+## 实际公网验收
+
+所有账号、消息、群、附件均为合成数据。三个客户端实例运行在同一台 Windows 机器，真实流量经批准的公网出口到 Azure。群组和私聊测试在客户端库中执行，界面登录另用加载正式 QML 的进程执行。没有向真实联系人发消息。
+
+| 输入和动作 | 观察到的结果 |
+| --- | --- |
+| 云端安装与网络 | 仅允许一个已批准的 /32 到指定网卡的 TCP 22 和 18443，UFW 启用。临时管理监听已关闭，18443 由 `chat_server` 独占。无 SSH 会话时聊天仍可用。 |
+| TLS 验证 | 从公网取得 TLS 1.3 连接，对端证书与签发的证书一致。改用错误名称或不信任该 CA，连接分别被拒绝。Windows 客户端核验通过。 |
+| `remote_test exchange` | 17.172 秒。注册 3 个账号，按用户名查找、申请并接受 3 组好友。双方算出的安全号码相同，故意填错时拒绝验证。 |
+| Signal 私聊 | 核对消息标识和完整原文、双端会话、解密回执、已读回执。无关测试账号未收到私聊。 |
+| 三人群聊 | 两人接受邀请后，两个接收端均解密出相同的群消息。 |
+| 图片和文件 | 合成 PNG 148 字节、跨加密分块的文件 70,000 字节，均经认证后下载，逐字节相同。 |
+| 离线与更新 | 收件人退出后，发送端得到 `queued`。所有客户端退出。重复安装同版本、终止服务进程触发自动恢复、通过 Azure 重启整台虚拟机。各阶段待投递密文均保留 1 条。 |
+| 开机恢复 | `systemctl` 报告 `enabled` 和 `active`。账号、好友、群事件、待投递密文和附件数分别为 3、3、5、1、2。两个 SQLite 库只读 `quick_check` 均为 `ok`，文件权限均为 0600。云端实际程序、桥接库和服务单元摘要与本机包一致。 |
+| `remote_test resume` | 1.889 秒。发送者未重新登录时，收件人在另一个进程收到并解密原消息，之前核验的身份仍标为已验证。回执后复查，待投递密文变为 0，两个库仍正常。 |
+| `remote_test restored` | 收件人从历史记录重新下载上述两个附件，认证和原文比对均通过。初测 4.991 秒，交付版复验 3.761 秒。 |
+| `remote_test desktop` | 交付版两次独立进程登录分别为 1.927、2.024 秒。第二次在全新解压副本中仅加测试程序和 Qt 测试库，使用随包的 Windows TLS 后端。已检查内置证书、地址、端口、自动恢复用户名、密码框为空、配置无测试口令、登录后安全页的 TLS、证书与历史状态。 |
+| 独立运行 | ZIP 扫描 1,569 个文件，未发现私钥、账号库、真实会话文件或测试程序。去掉开发工具路径后，交付的 `cipherchat.exe` 标准、本地、减少动画、两种顺序的本地加减少动画启动均退出 0。两份本机资料使用不同目录，服务只监听回环地址，本地证书通过，Azure CA 拒绝本地演示证书。 |
+
+## 本机验证和曾经的失败
+
+- Linux 首次链接因元对象编译器生成了客户端符号而失败。服务端构建排除客户端声明后通过。最终 `cipherchat.listener` 1/1 通过，安装目录程序复验也通过。覆盖无效监听参数拒绝、另一接口不可达、TLS 1.3、错误名称拒绝、账号库和附件索引创建。Windows 对本机 Ubuntu 容器的 `exchange`、`resume` 也通过。
+- Windows 最初在受限环境测试，套接字访问遇到 10013 错误，`journey` 与 `panel` 失败。放到可正常联网的环境后仍复现了恢复默认时没有选择内置证书的问题。修正后，`network`、`attachments_format`、`accounts`、`directory`、`privacy`、`offline`、`device_recovery`、`auth`、`sealed`、`visual`、`journey`、`panel`、`groups_state`、`group_delay`、`groups_crash`、`attachments_storage` 共 16/16 通过，332.65 秒。整合 `f3934c7` 后 3 项界面回归全部通过。
+- 首次公网界面检查已登录，但未打开安全设置页就读取了按需刷新状态，断言失败。检查程序改为进入设置页，并按测试目录隔离设置后通过。离屏模式出现字体目录提示，解压副本使用原生 Windows 平台时通过。
+- 整合 `8d7e141` 后首轮 6/7 通过。`PanelTest::group` 在第 268 行未取得引用。诊断单例通过，记录显示发出回车时菜单仍在展开，原失败的唯一触发条件未确定。测试改为等待菜单完全展开和目标获得键盘焦点，再逐字比较引用文本。未延长超时。定稿后先运行 `cipherchat.panel`，1/1 通过，耗时 29.01 秒，内部 10 个检查通过。再运行 `startup`、`network`、`desktop`、`history`、`visual`、`journey`，6/6 通过，耗时 92.90 秒。[Qt 菜单展开状态](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html#opened-prop)
+- 隔离签发测试拒绝了本地演示用的 2048 位请求。用 3072 位请求重新签发后，CA 保持不变，新地址通过、旧地址被拒、重复初始化被拒。改动安装脚本副本后，更新校验拒绝继续。
+- 管理端口仍受当前网络限制。云端观察到测试期间到聊天端口的 6 次请求，22 端口为 0。门户内的 SSH 回环握手成功，密钥认证开启，密码登录关闭。首次管理指纹经管理平面核验。经授权临时使用已受限的聊天端口完成部署，移交前关闭该管理入口。重启后再次确认没有临时 SSH 监听。后续在本地通过 22 端口直接查询状态仍被断开。已实测 Linux 端同版本升级和 Windows 的 `Check`，未通过当前网络跑通 `manage.ps1 Update` 的完整 22 端口上传流程。
+
+未进行百人压测、长稳测试、真实多地多设备操作、付费备份、备份还原或破坏性升级回滚实验。本次没有独立安全审计。合成账号仍在服务端，验收完成后已删除本次临时加密口令文件。日志和失败证据留在本机，报告不收录真实地址、口令、密钥、主机指纹、测试身份或用户数据。
+
+---
+
 # v0.1–v0.2 阶段验收 · 2026-12-07
 
 被测业务版本 `973b7c5`，自动化测试提交 `95e14a5`，复现脚本提交 `a498fbf`。本节为本轮结果，分隔线以下为以前的记录。[运行输出摘录](evidence/acceptance.txt) · [安全审查](SECURITY_REVIEW.md) · [课程对照与人工操作](MILESTONE_ACCEPTANCE.md)

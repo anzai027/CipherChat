@@ -1,5 +1,11 @@
 # CipherChat 架构
 
+## Azure 部署分支
+
+Windows 客户端把私聊和群聊正文交给原 Signal 会话加密，通过 TLS 1.3（传输层安全协议）连接虚拟机。Azure 将公网地址映射到网卡的私有 IPv4。网络安全组和 Ubuntu 防火墙共同限定来源。`chat_server` 在单个私有地址的 18443 端口同时处理账号、密文路由和加密附件，数据库没有网络监听端口。
+
+`CIPHERCHAT_SERVER_ONLY=ON` 只构建 Linux 服务端。群消息上下文的编码校验从 Windows 设备实现移到 `src/crypto/context.cpp`，格式不变。服务端仅使用所需的公开验证等接口，不链接 Windows 设备密钥库。Linux 使用常规文件检查、文件同步、不覆盖的同目录重命名和目录同步来发布附件，Windows 沿用原生写盘操作。客户端、服务和数据目录的边界见[部署说明](docs/AZURE.md)。
+
 ## v0.0 目录规划
 
 | 路径 | 职责 | v0.0 |

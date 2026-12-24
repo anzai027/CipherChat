@@ -1,5 +1,17 @@
 # CipherChat 依赖与验证
 
+## Azure 服务端构建
+
+在本地 Ubuntu 24.04 x86-64 环境使用 GCC 13.3、CMake 3.28.3、Ninja 1.11.1、protoc 3.21.12、Rust 1.98.1 和已锁定的 libsignal 提交。Windows 客户端保持 Qt 6.12.1 和 libsodium 1.0.22。Linux 运行库来自 Ubuntu 的签名仓库，接收该发行版的安全修复。实测版本如下。
+
+| Linux 运行库 | 用途与来源 |
+| --- | --- |
+| Qt 6.4.2+dfsg-21.1build5 | Core、Network、Sql、SQLite 驱动，动态链接。Qt 基础模块可按 LGPLv3 等条款使用，核对发行包的 copyright。[Ubuntu Qt](https://packages.ubuntu.com/noble/qt6-base-dev) · [QSslServer 自 Qt 6.4 提供](https://doc.qt.io/qt-6/qsslserver.html) |
+| libsodium 1.0.18-1ubuntu0.24.04.1 | 账号校验等现有接口，ISC 许可。[官方源码](https://github.com/jedisct1/libsodium) |
+| OpenSSL 3.0.13-0ubuntu3.18 | Qt 的 TLS 后端和服务器密钥工具，Apache-2.0。[OpenSSL](https://openssl-library.org/) |
+
+签发使用 Windows PowerShell 7.5 及以上版本中的 [.NET 签名请求接口](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.certificaterequest.loadsigningrequestpem?view=net-9.0)与当前用户数据保护。工具链来源、安装命令和已验证版本见[运维说明](docs/AZURE.md)和[测试记录](docs/TEST_REPORT.md)。下文保留各历史阶段的环境。
+
 ## 版本和兼容性
 
 | 依赖 | 兼容依据及接入状态 |

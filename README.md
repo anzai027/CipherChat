@@ -1,8 +1,10 @@
 # CipherChat 1.0.0 · 课程交付候选
 
-Windows x64 本地加密即时通信。支持账号、好友、私聊、20 人群、离线密文、图片和文件、加密历史及应用锁。未通过独立第三方安全审计。禁止使用真实敏感资料演示。
+Windows x64 加密即时通信。支持账号、好友、私聊、20 人群、离线密文、图片和文件、加密历史及应用锁。未通过独立第三方安全审计。禁止使用真实敏感资料演示。
 
-- 教师演示请先读[单机演示](docs/DEMO_GUIDE.md)，解压便携包运行 demo.cmd，使用 127.0.0.1 和 18443。
+- 部署分支支持已有的 Ubuntu 24.04 Azure 虚拟机。私有客户端双击 `cipherchat.exe` 直连 Azure，`local.cmd` 启动本机演示。公开源码没有预置地址或信任根。[客户端说明](docs/azure-client.md) · [部署、更新和运维](docs/AZURE.md) · [验收记录](docs/TEST_REPORT.md)
+
+- 原课程便携包的教师演示请先读[单机演示](docs/DEMO_GUIDE.md)，解压运行 demo.cmd，使用 127.0.0.1 和 18443。
 - [用户手册](docs/USER_GUIDE.md) · [源码构建](docs/BUILD_GUIDE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [安全限制](SECURITY.md)
 - 源码包另含[课程素材](docs/course-project/README.md)与[历史测试](docs/TEST_REPORT.md)。
 
