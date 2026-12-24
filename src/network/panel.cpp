@@ -145,10 +145,14 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
                 return;
             }
             if (stage=="authenticated") {
-                if (authenticatedFiles.size()>=256) authenticatedFiles.erase(authenticatedFiles.begin());
+                const bool again=authenticatedFiles.contains(fileMessage);
+                if (!again && authenticatedFiles.size()>=256) authenticatedFiles.erase(authenticatedFiles.begin());
                 authenticatedFiles.insert(fileMessage);
                 fileStatus.clear();
-                if (!suspended) emit feedback("已保存到本机");
+                if (!suspended) {
+                    if (again) emit feedback("已另存一份");
+                    else emit feedback("已保存到本机",fileMessage);
+                }
             } else if (stage=="envelope_attempted") {
                 fileStatus.clear();
             } else if (error=="blob_cancelled") {

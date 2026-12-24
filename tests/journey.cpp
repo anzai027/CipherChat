@@ -393,11 +393,19 @@ private slots:
         end();
         begin(a,"receive");
         QVERIFY(QDir().mkpath(dir.filePath("received")));
+        shot("receive-ready");
         save(a.message(2),picture);
         if (QTest::currentTestFailed()) return;
         QTRY_VERIFY(a.message(2).value("fileVerified").toBool());
         QTRY_VERIFY(locate("openImage"));
         shot("received");
+        auto local=[this](const QVariantMap &row) {
+            auto *file=locate("messageBubble",nullptr,row.value("id").toString());
+            auto *meta=file ? locate("fileMeta",file) : nullptr;
+            return meta && meta->property("text").toString().contains("已保存到本机");
+        };
+        QVERIFY(local(a.message(2)));
+        QVERIFY2(!locate("feedback"),"Saved image should only show a local status in the visible bubble");
         end();
         begin(a,"preview");
         click("openImage");
@@ -426,10 +434,14 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(b.message(4).value("file").toBool(),15000);
         end();
         begin(b,"file");
+        shot("files-ready");
         save(b.message(4),urls.last().toLocalFile());
         if (QTest::currentTestFailed()) return;
         QTRY_VERIFY(b.message(4).value("fileVerified").toBool());
         shot("files");
+        QVERIFY(local(b.message(4)));
+        QVERIFY(!local(b.message(3)));
+        QVERIFY2(!locate("feedback"),"A file confirmation must not cover the text or the time");
         end();
         begin(a,"group");
         click("newGroup");

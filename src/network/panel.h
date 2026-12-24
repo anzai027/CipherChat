@@ -136,7 +136,7 @@ public:
     }
     Q_INVOKABLE void retryFile();
 signals:
-    void feedback(QString text);
+    void feedback(QString text,QString file={});
     void banner(QString text);
     void codeReady(QString account,QString digits,QString image);
     void compared(QString account,QString digits,bool matched);

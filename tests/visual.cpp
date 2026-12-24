@@ -424,6 +424,7 @@ private slots:
     }
     void init() {
         QTest::failOnWarning(QRegularExpression("^DelegateModel::cancel: index out range"));
+        QTest::failOnWarning(QRegularExpression("Binding loop detected"));
     }
     void art() {
         const auto path=temp.filePath("isolated");
@@ -1032,12 +1033,58 @@ private slots:
         shot("file-risk");
         click(locate("acknowledge"));
         p.fileMessage=p.peer+"/msg8";
+        p.authenticatedFiles.remove(p.fileMessage);
         QMetaObject::invokeMethod(p.worker,[&p]{ emit p.wire->fileComplete("authenticated",{}); });
         QTRY_COMPARE(feedback.count(),1);
         QVERIFY(p.fileStatus.isEmpty());
         QTRY_VERIFY(locate("feedback"));
         record("10-saved",560);
         shot("saved");
+        auto rect=[](const QQuickItem *item) {
+            return item ? item->mapRectToScene(item->boundingRect()) : QRectF{};
+        };
+        auto *tip=locate("feedback");
+        QTRY_VERIFY(tip && tip->property("docked").toBool());
+        QTRY_VERIFY(rect(locate("chatHeader")).contains(rect(tip)));
+        QVERIFY(!rect(tip).intersects(rect(locate("moreChat"))));
+        QVERIFY(!rect(tip).intersects(rect(locate("openDetails"))));
+        emit p.feedback("这条消息太长了，未能发出。请分几条发送，或将内容保存为文件后发送。");
+        QTRY_VERIFY(!tip->property("docked").toBool() && tip->isVisible());
+        QTRY_VERIFY(!rect(tip).intersects(rect(stream)) && !rect(tip).intersects(rect(locate("inputBar"))));
+        QTRY_VERIFY(fits() && stream->property("atYEnd").toBool());
+        record("10a-long",400);
+        shot("long-notice");
+        tip->setProperty("text","");
+        conversation(false,true);
+        QTRY_VERIFY(bubble("msg8") && stream->property("atYEnd").toBool());
+        auto *meta=locate("fileMeta",bubble("msg8"));
+        QVERIFY(meta && meta->property("text").toString().contains("已保存到本机"));
+        p.fileMessage=p.peer+"/msg8";
+        QMetaObject::invokeMethod(p.worker,[&p]{ emit p.wire->fileComplete("authenticated",{}); });
+        QTRY_COMPARE(feedback.count(),3);
+        QTRY_VERIFY(tip->isVisible() && tip->property("docked").toBool());
+        QCOMPARE(tip->property("text").toString(),QStringLiteral("已另存一份"));
+        QTRY_VERIFY(rect(locate("chatHeader")).contains(rect(tip)));
+        shot("saved-again");
+        tip->setProperty("text","");
+        p.authenticatedFiles.remove(p.peer+"/msg8");
+        p.refresh();
+        QTRY_VERIFY(!item(8).value("fileVerified").toBool());
+        view->showMinimized();
+        QTRY_COMPARE(view->visibility(),QWindow::Minimized);
+        QTRY_VERIFY(!view->isActive());
+        p.fileMessage=p.peer+"/msg8";
+        QMetaObject::invokeMethod(p.worker,[&p]{ emit p.wire->fileComplete("authenticated",{}); });
+        QTRY_COMPARE(feedback.count(),4);
+        QCOMPARE(tip->property("text").toString(),QStringLiteral("已保存到本机"));
+        QVERIFY(item(8).value("fileVerified").toBool());
+        expose();
+        view->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(view));
+        QTRY_VERIFY(fits() && stream->property("atYEnd").toBool());
+        QTRY_VERIFY(!tip->isVisible());
+        shot("back-active");
+        tip->setProperty("text","");
         p.state="connecting";
         p.notice="reconnecting";
         emit p.changed();

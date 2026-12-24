@@ -159,9 +159,10 @@ ApplicationWindow {
     readonly property var preferences:prefs
     property alias securityOpen:configuration.audit
     Binding { target:chat.secure ? chat : null; property:"notification"; value:prefs.alerts }
-    function inform(message,notification=false) {
+    function inform(message,notification=false,file="") {
         if (win.openSession && chat.state==="online" && message) {
             toast.notification=notification
+            toast.file=file
             toast.text=message
             toastTimer.restart()
         }
@@ -169,21 +170,31 @@ ApplicationWindow {
     Connections {
         target:chat; ignoreUnknownSignals:true
         function onBanner(text) { if (prefs.alerts!==3) win.inform(text,true) }
-        function onFeedback(text) { win.inform(text) }
+        function onFeedback(text,file) {
+            if (!file || !stream.showsFile(file)) win.inform(text,false,file)
+        }
     }
     Timer { id:toastTimer; interval:3200; onTriggered:toast.text="" }
     Label {
         id:toast; objectName:"feedback"
         property bool notification:false
-        visible:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible && !lightbox.visible
+        property string file
+        readonly property bool active:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible && !lightbox.visible
+        readonly property bool chatting:active && win.page==="chat" && !!chat.peer
+        readonly property bool docked:chatting && !notification && implicitWidth<=Math.min(260,pages.width-320)
+        visible:active
+        parent:docked ? noticeDock : chatting ? noticeBand : win.contentItem
         z:105
-        x:Math.round(pages.x+(pages.width-width)/2)
-        y:Math.max(12,parent.height-height-(inputBar.visible ? inputBar.height+26 : 44))
-        padding:10; leftPadding:16; rightPadding:16
+        x:chatting ? Math.round((parent.width-width)/2) : Math.round(pages.x+(pages.width-width)/2)
+        y:chatting ? Math.round((parent.height-height)/2) : Math.max(12,parent.height-height-44)
+        padding:8; leftPadding:13; rightPadding:13; font.pixelSize:t.caption
         width:Math.min(implicitWidth,pages.width-32); wrapMode:Text.Wrap; maximumLineCount:3; elide:Text.ElideRight
-        color:t.panel; textFormat:Text.PlainText
-        background:Rectangle { radius:12; color:t.ink }
-        onTextChanged:if (toast.text) appear.restart()
+        color:docked ? t.ink : t.panel; textFormat:Text.PlainText
+        background:Rectangle { radius:12; color:toast.docked ? t.wash : t.ink }
+        onTextChanged: {
+            if (toast.text) appear.restart()
+            else file=""
+        }
         NumberAnimation { id:appear; target:toast; property:"opacity"; from:0.4; to:1; duration:t.hover; easing.type:t.curve }
     }
     header:Rectangle {
@@ -565,7 +576,7 @@ ApplicationWindow {
     }
     onActiveChanged: {
         chat.reading = page === "chat" && win.active
-        if (win.active && toast.notification) toast.text=""
+        if (win.active && (toast.notification || (toast.file && stream.showsFile(toast.file)))) toast.text=""
     }
     component Caption: Label { color: t.muted; font.pixelSize:t.small; textFormat: Text.PlainText }
     component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.weight:t.bold; textFormat:Text.PlainText }
@@ -1908,6 +1919,10 @@ ApplicationWindow {
                         }
                         onClicked:win.showInfo()
                     }
+                    Item {
+                        id:noticeDock
+                        visible:toast.docked; implicitWidth:toast.implicitWidth; implicitHeight:t.bar-4
+                    }
                     Icon {
                         objectName:"downToLatest"
                         enabled:!stream.detached && !stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
@@ -2059,6 +2074,16 @@ ApplicationWindow {
                         topMargin:count && contentHeight>0 ? Math.max(0,Math.floor(height-contentHeight)) : 0
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
                         readonly property bool detached:chat.accounts && chat.detached
+                        function showsFile(key) {
+                            if (!visible || !win.active) return false
+                            for (const row of contentItem.children) {
+                                if (!row.visible || !row.entry || !row.entry.file ||
+                                    key!==row.entry.account+"/"+row.entry.id) continue
+                                const bottom=row.y+row.height-contentY
+                                return bottom>=42 && bottom<=height+1
+                            }
+                            return false
+                        }
                         function latest(){
                             anchor.cancel()
                             follow=true
@@ -2234,6 +2259,11 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
+                Item {
+                    id:noticeBand
+                    visible:toast.chatting && !toast.docked
+                    Layout.fillWidth:true; implicitHeight:toast.implicitHeight+8
                 }
                 Rectangle {
                     id:transfer; objectName:"transfer"

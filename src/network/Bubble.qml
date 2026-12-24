@@ -22,6 +22,7 @@ Rectangle {
     readonly property real extent:width-padding*2
     readonly property real space:Math.ceil(stamp.implicitWidth)+11
     FontMetrics { id:measure; font:words.font }
+    FontMetrics { id:metadata; font:info.font }
     readonly property real natural:{
         if (file || words.text.length>256) return limit
         let width=0
@@ -33,7 +34,7 @@ Rectangle {
     readonly property real preferred:Math.max(42,natural+(inlineTime ? space : 0),
         header ? Math.min(260,measure.advanceWidth(note.sender || "")+6) : 0,quote ? 246 : 0)
     width:Math.min(limit,file ? (photo ? 272 : Math.min(328,Math.max(216,
-        Math.ceil(Math.max(measure.advanceWidth(words.text),info.implicitWidth))+indent+2*padding+6))) : preferred+2*padding)
+        Math.ceil(Math.max(measure.advanceWidth(words.text),metadata.advanceWidth(info.text)))+indent+2*padding+6))) : preferred+2*padding)
     height:inside.implicitHeight+15
     color:mine ? t.sent : t.received
     radius:t.bubble
@@ -138,14 +139,14 @@ Rectangle {
                 font.weight:bubble.file ? bubble.t.bold : Font.Normal
             }
             Label {
-                id:info
+                id:info; objectName:"fileMeta"
                 visible:bubble.file
                 x:bubble.indent
                 y:words.height+3
                 width:words.width
                 wrapMode:Text.Wrap
                 font.pixelSize:bubble.t.small
-                color:bubble.t.muted
+                color:bubble.note.fileVerified ? bubble.t.accent : bubble.t.muted
                 textFormat:Text.PlainText
                 text:bubble.file ? bubble.t.sizeLabel(bubble.note.bytes)+" · "+
                     ({"application/pdf":"PDF 文件","image/png":"PNG 图片","image/jpeg":"JPEG 图片",
