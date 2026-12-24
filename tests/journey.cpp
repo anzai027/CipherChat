@@ -171,8 +171,17 @@ class Journey : public QObject {
         QVERIFY(view->property("certificate").toString().isEmpty());
         click("join");
         open("connection");
-        type("address","localhost");
-        type("port",QString::number(port));
+        if (username=="lin") {
+            type("address","localhost:"+QString::number(port));
+            QCOMPARE(find("port")->property("text").toInt(),int(port));
+            enter();
+            QTRY_COMPARE(find("address")->property("text").toString(),QStringLiteral("localhost"));
+            QCOMPARE(find("port")->property("text").toInt(),int(port));
+            QTRY_VERIFY(locate("path")->hasActiveFocus());
+        } else {
+            type("address","localhost");
+            type("port",QString::number(port));
+        }
         type("path",dir.filePath("cert/ca.pem"));
         click("apply");
         closed("connection");
@@ -272,6 +281,7 @@ class Journey : public QObject {
 
 private slots:
     void walk() {
+        QTest::failOnWarning(QRegularExpression(R"(^qrc:/.*\.qml:)"));
         QVERIFY(dir.isValid());
         QCoreApplication::setOrganizationName("CipherChatJourney");
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -305,6 +315,8 @@ private slots:
         end();
         begin(a,"login");
         QTRY_COMPARE(find("username")->property("text").toString(),"summer");
+        shot("again-login");
+        QTRY_VERIFY(locate("password") && locate("password")->hasActiveFocus());
         type("password",password);
         enter();
         QTRY_COMPARE(a.state(),"online");

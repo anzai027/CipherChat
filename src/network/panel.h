@@ -63,6 +63,7 @@ public:
     Art *artwork() { return &images; }
     bool secure() const { return true; }
     bool bundled() const;
+    Q_INVOKABLE QVariantMap address(QString text) const;
     Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
     bool accounts() const { return accountMode; }
     QString keyword() const { return completed || looking || searchFailed ? term : QString{}; }

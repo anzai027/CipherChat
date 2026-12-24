@@ -425,6 +425,7 @@ private slots:
     void init() {
         QTest::failOnWarning(QRegularExpression("^DelegateModel::cancel: index out range"));
         QTest::failOnWarning(QRegularExpression("Binding loop detected"));
+        QTest::failOnWarning(QRegularExpression(R"(^qrc:/.*\.qml:)"));
     }
     void art() {
         const auto path=temp.filePath("isolated");
@@ -1348,6 +1349,8 @@ private slots:
             }
             QVERIFY(badges>=4.5);
             QVERIFY(ratio(color("solidText"),color("solid"))>=4.5);
+            QVERIFY(ratio(color("muted"),color("wash"))>=4.5);
+            qInfo()<<"inactive contrast"<<dark<<ratio(color("muted"),color("wash"));
             QVERIFY(ratio(color("railInk"),color("rail"))>=4.5);
             QImage tint(1,1,QImage::Format_RGB32);
             tint.fill(color("sent"));
@@ -1584,6 +1587,7 @@ private slots:
         p.notice="invalid_credentials";
         emit p.changed();
         shot("error");
+        QVERIFY(!find("join")->property("enabled").toBool());
         click(locate("toggleAccount"));
         QTRY_VERIFY(view->property("signup").toBool());
         shot("register-away");
@@ -1632,7 +1636,51 @@ private slots:
         QVERIFY(!locate("builtin") && !locate("custom") && locate("path"));
         QVERIFY(!find("apply")->property("enabled").toBool());
         shot("connection");
+        auto *host=find("address");
+        auto *port=find("port");
+        auto *apply=find("apply");
+        auto *setup=find("connectionPreferences");
+        QVERIFY(host && port && apply && setup);
+        const auto saved=setup->property("address");
+        port->setProperty("text","0");
+        QTRY_VERIFY(locate("addressIssue") && !apply->property("enabled").toBool());
+        shot("port-error");
+        port->setProperty("text","8443");
+        auto *ca=find("path");
+        QVERIFY(ca);
+        ca->setProperty("text","public.pem");
+        for (const auto &invalid:{"localhost:0","localhost:65536","localhost:","[::1]:999999","localhost:no",
+                                 "https://localhost","user@localhost","local host","localhost/ignored","[localhost]:8443"}) {
+            host->setProperty("text",invalid);
+            QVERIFY2(!apply->property("enabled").toBool(),invalid);
+            QVERIFY(locate("addressIssue"));
+        }
+        for (const auto &test:{"localhost","localhost:8443","[::1]:8443","::1","[::1]"}) {
+            host->setProperty("text",test);
+            QVERIFY2(apply->property("enabled").toBool(),test);
+            QVERIFY(!locate("addressIssue"));
+        }
+        auto enterAddress=[&](const QString &value) {
+            QTest::keyClick(view,Qt::Key_A,Qt::ControlModifier);
+            QInputMethodEvent edit;
+            edit.setCommitString(value);
+            QCoreApplication::sendEvent(host,&edit);
+            QCOMPARE(host->property("text").toString(),value);
+        };
+        enterAddress("localhost:1200");
+        QCOMPARE(port->property("text").toString(),QStringLiteral("1200"));
+        enterAddress("localhost");
+        QCOMPARE(port->property("text").toString(),QStringLiteral("8443"));
+        enterAddress("[::1]:2024");
+        QCOMPARE(port->property("text").toString(),QStringLiteral("2024"));
+        QTest::keyClick(view,Qt::Key_Return);
+        QTRY_COMPARE(host->property("text").toString(),QStringLiteral("::1"));
+        QCOMPARE(port->property("text").toString(),QStringLiteral("2024"));
+        QVERIFY(locate("path")->hasActiveFocus());
+        ca->setProperty("text","");
+        QVERIFY(!apply->property("enabled").toBool());
         escape(find("connection"));
+        QCOMPARE(setup->property("address"),saved);
         QTRY_VERIFY(find("password")->property("activeFocus").toBool());
         view->setProperty("night",false);
         seed();

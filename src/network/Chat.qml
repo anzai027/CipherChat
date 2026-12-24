@@ -92,9 +92,34 @@ ApplicationWindow {
                     Layout.fillWidth:true; spacing:6
                     Caption { text:"服务器地址" }
                     Field {
-                        id:host; objectName:"address"; Layout.fillWidth:true; maximumLength:253
-                        enabled:chat.state==="offline"; placeholderText:"管理员提供的地址"
-                        Accessible.name:"服务器地址"; onAccepted:port.forceActiveFocus()
+                        id:host; objectName:"address"; Layout.fillWidth:true; maximumLength:1024
+                        enabled:chat.state==="offline"; placeholderText:"可粘贴含端口的地址"
+                        Accessible.name:"服务器地址"; Accessible.description:addressIssue.text
+                        readonly property var parts:chat.accounts ? chat.address(text) : ({host:text.trim(),port:0})
+                        property var prior:null
+                        onPartsChanged:{
+                            if (!activeFocus) return
+                            if (parts.port) {
+                                if (host.prior===null) host.prior=port.text
+                                port.text=String(parts.port)
+                            } else if (host.prior!==null) {
+                                port.text=host.prior
+                                host.prior=null
+                            }
+                        }
+                        onActiveFocusChanged:{
+                            if (activeFocus) return
+                            host.prior=null
+                            if (parts.port) {
+                                port.text=String(parts.port)
+                                text=parts.host
+                            }
+                        }
+                        onAccepted:{
+                            if (!parts.host) return
+                            if (parts.port && ca.visible) ca.forceActiveFocus()
+                            else port.forceActiveFocus()
+                        }
                     }
                 }
                 ColumnLayout {
@@ -103,9 +128,17 @@ ApplicationWindow {
                     Field {
                         id:port; objectName:"port"; Layout.preferredWidth:88
                         Accessible.name:"端口"; validator:IntValidator { bottom:1; top:65535 }
-                        onAccepted:if(ca.visible) ca.forceActiveFocus()
+                        readonly property bool valid:acceptableInput && /^[0-9]{1,5}$/.test(text)
+                        onActiveFocusChanged:if (activeFocus) selectAll()
+                        onAccepted:if(ca.visible && valid) ca.forceActiveFocus()
                     }
                 }
+            }
+            Caption {
+                id:addressIssue; objectName:"addressIssue"
+                visible:!!text; color:t.danger; Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:host.text.trim() && !host.parts.host ? "请核对地址和端口，不要填写网页链接。" :
+                    !host.parts.port && !port.valid ? "端口应为 1 到 65535 之间的整数。" : ""
             }
             Caption { text:"信任证书"; Layout.topMargin:4 }
             Source { id:built; objectName:"builtin"; visible:!chat.accounts || win.bundled; text:"使用内置证书"; checked:true }
@@ -125,10 +158,13 @@ ApplicationWindow {
                 Action { objectName:"defaults"; visible:!!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
                 Item { Layout.fillWidth:true }
                 Action { text:"取消"; quiet:true; onClicked:connection.reject() }
-                Action { objectName:"apply"; primary:true; text:"保存"; enabled:host.enabled && !!host.text.trim() && port.acceptableInput && (!custom.checked || !!ca.text.trim())
+                Action {
+                    objectName:"apply"; primary:true; text:"保存"
+                    enabled:host.enabled && !!host.parts.host && (port.valid || !!host.parts.port) && (!custom.checked || !!ca.text.trim())
                     onClicked:{
+                        if (!enabled) return
                         password.clear(); recovery.clear()
-                        prefsNet.address=host.text.trim(); prefsNet.number=Number(port.text)
+                        prefsNet.address=host.parts.host; prefsNet.number=host.parts.port || Number(port.text)
                         prefsNet.mode=custom.checked?"custom":"builtin"; prefsNet.path=ca.text.trim()
                         prefsNet.sync(); connection.accept()
                     }
@@ -1752,6 +1788,8 @@ ApplicationWindow {
                     else if (user.text) password.forceActiveFocus()
                     else user.forceActiveFocus()
                 }
+                readonly property bool ready:visible && chat.state==="offline"
+                onReadyChanged:if (ready) Qt.callLater(focusField)
                 Component.onCompleted:Qt.callLater(focusField)
                 readonly property bool welcome:chat.accounts && !win.certificate && !connected
                 readonly property bool reconnecting:chat.state==="connecting" && chat.notice==="reconnecting"
@@ -1860,7 +1898,8 @@ ApplicationWindow {
                             text:chat.state==="connecting" ? "取消连接" :
                                  access.welcome ? "设置连接" :
                                  win.recovering ? "下一步" : win.signup ? "注册并登录" : "登录"
-                            enabled:!win.recovering || !host.enabled || access.welcome || handoff.ready
+                            enabled:!host.enabled || access.welcome || !chat.accounts || (win.recovering ? handoff.ready :
+                                !!user.text.trim() && !!password.text && (!win.signup || !!nick.text.trim()))
                             onClicked: {
                                 if (chat.state !== "offline") { chat.logout(); return }
                                 if (!win.certificate) { win.advanced(); return }

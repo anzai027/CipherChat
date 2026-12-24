@@ -2,6 +2,7 @@
 #include "notice.h"
 #include "privacy.h"
 #include "attachment.h"
+#include <QHostAddress>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QSet>
@@ -10,6 +11,28 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <utility>
+
+// 只拆开管理员提供的地址和端口，不推断协议或证书。
+QVariantMap Panel::address(QString text) const {
+    text=text.trimmed();
+    static const QRegularExpression unsafe(R"([\p{Z}\p{C}/\\@?#])");
+    if (text.isEmpty() || text.size()>261 || text.contains(unsafe)) return {};
+    static const QRegularExpression pair(R"(\A(?:\[([^\[\]]+)\]|([^:\[\]]+))(?::([0-9]{1,5}))?\z)");
+    const auto parts=pair.match(text);
+    const int port=parts.captured(3).toInt();
+    if (!parts.captured(3).isEmpty() && (port<1 || port>65535)) return {};
+    auto host=parts.captured(2);
+    if (host.isEmpty()) {
+        host=parts.hasMatch() ? parts.captured(1) : text;
+        QHostAddress ip;
+        if (!ip.setAddress(host) || ip.protocol()!=QAbstractSocket::IPv6Protocol) return {};
+    } else {
+        static const QRegularExpression valid(R"(\A[\p{L}\p{M}\p{N}._-]+\z)");
+        if (!valid.match(host).hasMatch()) return {};
+    }
+    if (host.size()>253) return {};
+    return {{"host",host},{"port",port}};
+}
 
 QVariantMap Panel::suggestion(const QString &name) const {
     Attachment::Description file{QUuid::createUuid(),QUuid::createUuid(),0,name,"application/octet-stream"};
