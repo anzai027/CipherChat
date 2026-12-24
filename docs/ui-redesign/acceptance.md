@@ -4,15 +4,15 @@
 
 ## 结果如何看
 
-本页记录分支 `refactor/desktop-premium-ui` 的实测。基线为 `f550d1f`，界面代码截止 `f47c33f`，打包和录像工具为 `81725bf`。前三个完整候选之间仅调整测试计时与记录。第三个候选验收后又优化了设置、开关和键盘操作。最终包含报告的完整提交号、干净目录构建、完整回归和压缩包校验值由本机交付目录记录，避免把后一次构建的结果预写进源码。无合并、标签或远程发布。
+本页记录分支 `refactor/desktop-premium-ui` 的实测。基线为 `f550d1f`，界面代码截止 `af7dda7`，打包和录像工具为 `81725bf`。前三个完整候选之间仅调整测试计时与记录。第三次回归后调整了设置和键盘操作。第四次回归暴露出连续下载的点击位置会移动，之后又做了两轮。最终包含报告的完整提交号、干净目录构建、完整回归和压缩包校验值由本机交付目录记录，避免把后一次构建的结果预写进源码。无合并、标签或远程发布。
 
 固定资料用于复看版式，真实流程用本机服务器、两端客户端和临时账号。两者都加载项目实际的 Qt Quick 界面。测试资料不在正式客户端入口。所有截图均为运行中的窗口，插画、头像和聊天数据为合成测试资料。固定脚本用到实际产品控件和数据模型，能直接设置某些显示状态，不代表每个故障都由真实网络触发。实际收发和拒绝行为另有双端及业务测试。
 
 - 对照页的 11 组前后和 12 组深浅场景支持并排、滑动、点图放大和左右键。默认壁纸“随笔”见群聊和私聊，另两种与纯色可单独比较。
-- 迭代页可选第 1 到 39 轮。主图是当轮前后，下面还可点开复现图、失败稿、局部或中间帧。源文件和失败原因见各轮记录。个别在发送时刻和设备状态上随机的画面不用于逐像素比较。
-- 源码内的图片使用无损 WebP 压缩。大尺寸矩阵、额外片段和运行日志留在本机构建目录。目录名如 qa-e1、walk-39 均相对 `build/ui/`。使用浏览器打开 HTML 文件，无须登录或网络服务。
+- 迭代页可选第 1 到 41 轮。主图是当轮前后，下面还可点开复现图、失败稿、局部或中间帧。源文件和失败原因见各轮记录。个别在发送时刻和设备状态上随机的画面不用于逐像素比较。
+- 源码内的图片使用无损 WebP 压缩。大尺寸矩阵、额外片段和运行日志留在本机构建目录。目录名如 qa-g1、walk-41 均相对 `build/ui/`。使用浏览器打开 HTML 文件，无须登录或网络服务。
 
-浏览器预览用只在本机提供静态资源的临时服务。直接访问文件协议受内置浏览器限制，沙箱内启动的首次本机预览也超时。移到 Windows 本机回环地址检查后关闭服务。截图和录像路径均为相对路径。第 38 轮用命令行校验了 487 张 WebP、3 段主录像和资源引用。网页里实际拖动分界线、按方向键从 50% 调到 51%、拖至 76%，从深色大图切回浅色并按 Esc 关闭。搜索“群消息详情”得到 2 张图，跳到第 38 轮显示 12 张证据且下一轮不可点。三段视频都开始播放，核对了 ¼ 倍速度、当前时间及解码状态。800×600 预览时五个区块都未横向溢出。未在该浏览器直接双击本地文件复现。第 39 轮增加 13 张无损截图，更新外观页面与录像，源码共 500 张 WebP。
+浏览器预览用只在本机提供静态资源的临时服务。直接访问文件协议受内置浏览器限制，沙箱内启动的首次本机预览也超时。移到 Windows 本机回环地址检查后关闭服务。截图和录像路径均为相对路径。第 38 轮用命令行校验了 487 张 WebP、3 段主录像和资源引用。网页里实际拖动分界线、按方向键从 50% 调到 51%、拖至 76%，从深色大图切回浅色并按 Esc 关闭。搜索“群消息详情”得到 2 张图，跳到第 38 轮显示 12 张证据且下一轮不可点。三段视频都开始播放，核对了 ¼ 倍速度、当前时间及解码状态。800×600 预览时五个区块都未横向溢出。未在该浏览器直接双击本地文件复现。第 39 轮增加 13 张无损截图，更新外观页面与录像，源码当时有 500 张 WebP。第 40、41 轮各增加 15 张，共 530 张。还替换两张附件及状态画面和一段录像。
 
 ## 第 38 轮后的两次复查
 
@@ -56,13 +56,42 @@
 
 |第二组|操作与渲染条件|用例|耗时|截图|
 |---|---|---:|---:|---:|
-|dpi-39|窗口尺寸、缩放、两种主题和两类会话，显卡绘制|各 7/7|见下表|120|
+|dpi-39|窗口尺寸、缩放、两种主题和两类会话，显卡绘制|各 7/7|12.457、12.973、13.779、15.043、15.788 秒|120|
 |qa-f1|系统 150% 显卡绘制，页面、提示、消息与详情|6/6，另测启动、桌面、面板 3/3|40.368、53.30 秒|101|
 |qa-f2|系统 150% 显卡绘制，键盘、鼠标、菜单、历史、头像、文件与中断|12/12|27.126 秒|55|
 
 第二组共 276 张。逐组查看实际画面和像素结果。放大了 125% 文件菜单、175% 窄窗夜间群聊、100% 的 1920×1080 私聊和 150% 的 800×600 外观。核对了开关由浅转深时的 0、48、106、185 毫秒，比较鼠标经过文字和键盘选背景的画面。回看消息进入、发出、送达与已读的连续帧。点外观文字能操作，方向键可换图，窄窗可见焦点圈。时间与回执没有碰到正文，切页、断线和锁定未留下上一个菜单。两组未再发现值得改版的明显问题。
 
 两次内部评价均为 98/100，分项沿用第 38 轮的顺序与分数。新增键盘操作和按栏目创建让设置更容易用，其他项按实际所见保持。组合录制时曾有一次 42.309 毫秒的帧间隔，单独滚动 12 次共 2375 个间隔中最长 22.868 毫秒。首次打开、进程总内存与不同显卡的差异仍需观察，读屏和真人输入法尚待人工检查。详见[性能记录](performance.md)。
+
+## 第 41 轮后的两次复查
+
+在 `af7dda7` 的 Release 上重新跑两组。先核对各组与第 39 轮同名窗口的文件摘要。没有变化的沿用之前的逐图观察，有变化或新加入的按页面并排复看。视频帧另算。表中视觉项目的通过数包括 Qt 测试的启动与收尾，CTest 按可执行测试计数。
+
+|第一组|内容|通过|耗时|画面|
+|---|---|---:|---:|---:|
+|walk-41|临时账号双端注册到重登，启动、桌面、双端和面板，软件绘制 100%|4/4|79.96 秒|66|
+|qa-g1|聊天、壁纸、登录、设置、联系人、通知和风险提醒，软件绘制 100%|5/5|34.206 秒|86|
+|qa-g2|菜单、预览、历史、发送与切换，软件绘制 100%|5/5|22.181 秒|28|
+|qa-g3|状态详情、文字、键鼠、锁定与退出，软件绘制 100%|10/10|18.619 秒|32|
+|qa-g4|下载、跨聊天、外观、图片、合成头像和滚动，显卡绘制 100%|11/11|39.616 秒|48|
+|qa-g4/live|启动、桌面与面板，真实连接、离线、过期、应用锁及核验，软件绘制 150%|3/3|44.60 秒|33|
+
+合计 293 张，69 张与上次完全相同，复看其余 224 张。放大检查了私聊的发送时间、群聊成员分类、附件未确认下载、重登后的未读和身份变化提示。过期邀请旁的划线时钟没有挡字。查看下载启动的 0、27、54、108 毫秒，完成的 0、60、110、169 毫秒，以及切到另一个聊天的 0、44、124、200 毫秒。34 次位置采样无位移。下载完成后仍可直接点下一份文件，收件人不随当前聊天改变。另看了菜单、设置、发出、已读、详情和深色上传的连续帧，没有看到消息区被挤动或闪白。
+
+双端用例 41.08 秒，44 条输入和页面记录与 walk-39 一致。快速切换 24 次共 756 毫秒，空白 0 次。连续输入 12 条用时 475 毫秒，从开始输入到全部收到共 786 毫秒，记录到 12 次更新。
+
+|第二组|内容|通过|耗时|画面|
+|---|---|---:|---:|---:|
+|dpi-41|五档缩放、五种尺寸、两种主题、群聊和私聊，另看窄窗菜单与资料|每档 7/7，像素核对 120/120|见下表|120|
+|qa-h1|显卡 150%，聊天、主要页面、错误、通知和消息详情|6/6，另测启动、桌面、面板 3/3|39.601、62.95 秒|101|
+|qa-h2|显卡 150%，下载、换聊天、外观、键鼠、预览、长文件名、菜单、历史、群头像、隐私与锁定|14/14|34.670 秒|71|
+
+合计 292 张，逐组查看。放大核对 800×600 在 125% 下的文件菜单和 175% 下的深色群聊。检查 150% 的长文件名、外观键盘焦点、跨聊天上传、窄窗通知与群消息详情。菜单留在窗口内，长文件名换行后能看见后缀，时间与状态不压住文字。窄窗标题栏在通知出现时优先保留停止传输、搜索和更多，悬停可查看完整进度。保存按钮 33 次采样无位移。群消息详情使用发出时的收件人，人数可以与现在的成员数不同。
+
+另开 qa-h-motion 专门记录连续帧，6/6，39.112 秒，重复的场景不计入上表。检查开始下载、完成保存、切换与返回、外观开关、键盘换壁纸、看图、发出、送达和已读，共 10 组各 4 帧。放大观察发出后的 0、66、133、222 毫秒，送达后的 0、50、98、177 毫秒，已读后的 0、51、111、201 毫秒。先出现灰色单勾，再增加第二勾，最后变蓝。动作触发时间来自固定测试，不代表网络速度。下载另取 32 次位置，未见按钮移动。
+
+两组都没有发现需要继续调整的明显问题。内部评价均为 98/100。按原顺序为 15、15、10、10、10、9、10、5、5、9。布局和排版看窄窗、引用及中英文长文件名，头像、壁纸、控件和主题看深浅色原图，一致性和缩放看设置、资料、菜单与各档边界。动画保留一分，组合录制仍有一次 38.0581 毫秒间隔。可访问性和性能保留一分，独立滚动 2347 个间隔最长 24.1299 毫秒，读屏、真实多屏和其他机器的表现还需人工验收。分数只供本次迭代参考。[查看全部采样](performance.md)。
 
 ### 窗口像素复核
 
@@ -75,17 +104,17 @@ Windows 11 Pro for Workstations，主屏 2560×1600，系统 150%，Radeon 860M�
 |1280×720|1280×720|1600×900|1920×1080|2240×1260|2560×1440|
 |1440×900|1440×900|1800×1125|2160×1350|2520×1575|2880×1800|
 |1920×1080|1920×1080|2400×1350|2880×1620|3360×1890|3840×2160|
-|每进程耗时，秒|12.457|12.973|13.779|15.043|15.788|
+|每进程耗时，秒|12.252|13.070|13.909|20.126|15.336|
 
-通过 Qt 的进程级缩放因子相对于系统 150% 调整，逐一断言窗口尺寸、实际像素比与图片尺寸。窗口大于主屏时用 Qt 的 grabWindow 抓取整个客户区。没有改系统全局缩放，也没有模拟五台物理显示器。原表 `dpi-39.csv`。
+通过 Qt 的进程级缩放因子相对于系统 150% 调整，逐一断言窗口尺寸、实际像素比与图片尺寸。窗口大于主屏时用 Qt 的 grabWindow 抓取整个客户区。没有改系统全局缩放，也没有模拟五台物理显示器。最新原表 `dpi-41.csv`。
 
 ### 交互实录
 
-直接记录窗口的变化帧和单调时钟。重放时保留帧间隔，片段首尾直接相接。每段采样需抓取画面，会增加界面负担，不能拿录像的帧数当显卡帧率。画面没有重绘、补帧或音轨。第 38 轮检查了 9 段成片的 92 帧及已读变化的 4 处放大画面。第 39 轮重录设置段，另加一段外观操作。分别查看 17 和 13 张抽帧，并对照窗口采样。聊天片段中有意保留最初静止状态。上翻历史时保留阅读位置，退出或锁定时立即遮住敏感内容。
+直接记录窗口的变化帧和单调时钟。重放时保留帧间隔，片段首尾直接相接。每段采样需抓取画面，会增加界面负担，不能拿录像的帧数当显卡帧率。画面没有重绘、补帧或音轨。第 38 轮检查了 9 段成片的 92 帧及已读变化的 4 处放大画面。第 39 轮重录设置段，另加一段外观操作。分别查看 17 和 13 张抽帧，并对照窗口采样。第 41 轮重录聊天并增加下载和跨聊天两段。解码后分别看了 25、15、18 张抽帧。聊天片段中有意保留最初静止状态。上翻历史时保留阅读位置，退出或锁定时立即遮住敏感内容。
 
 |实录|采样时长，毫秒|成片时长，毫秒|输出帧数|
 |---|---:|---:|---:|
-|[聊天、看图与收发](videos/chat.mp4)|12325|12333|740|
+|[聊天、看图与收发](videos/chat.mp4)|12324|12317|739|
 |[消息详情](videos/details.mp4)|3595|3600|216|
 |[好友、建群与设置](videos/settings.mp4)|8278|8283|497|
 |本地 · 回复与草稿|1303|1300|78|
@@ -95,6 +124,8 @@ Windows 11 Pro for Workstations，主屏 2560×1600，系统 150%，Radeon 860M�
 |本地 · 回到最新|867|867|52|
 |本地 · 150% 组合头像和主题|1098|1100|66|
 |本地 · 外观开关与方向键|1292|1300|78|
+|本地 · 连续保存两份文件|1901|1900|114|
+|本地 · 跨聊天传输与重试|2234|2233|134|
 
 初次以每秒 30 帧导出时，一段 1098 毫秒的素材被末帧延长到 1.5 秒。现按采样时长取最近的 60 分之一秒，用 ffprobe 核对帧数和时长，绝对误差最多半个输出帧。相同画面按实际停留时间重复。可在网页上用半速或四分之一速度看细节。真实 Windows 文件对话框可能露出本机目录，只验证了文件名和关闭行为，无该窗口录像。
 
@@ -111,7 +142,7 @@ Windows 11 Pro for Workstations，主屏 2560×1600，系统 150%，Radeon 860M�
 
 ### 同路径前后对照
 
-使用第 9 轮开始时逐次记录的 walk-03，与最新双账号 walk-39 对照。原始分支没有操作计数器。对照只列数量变化的步骤。每格依次是 **点击 / 弹层 / 菜单 / 换页**。合并输入地址一项的原版仍需分开填写。
+使用第 9 轮开始时逐次记录的 walk-03，与最新双账号 walk-41 对照。原始分支没有操作计数器。对照只列数量变化的步骤。每格依次是 **点击 / 弹层 / 菜单 / 换页**。合并输入地址一项的原版仍需分开填写。
 
 |任务|第 9 轮优化前|候选版|说明|
 |---|---|---|---|
@@ -168,14 +199,16 @@ Windows 11 Pro for Workstations，主屏 2560×1600，系统 150%，Radeon 860M�
 |重新发送过期群消息|3|1|1|0|0|0|含一次右击，确认当前收件人范围|
 |再次登录后打开未读群|0|0|0|1|0|0|输入密码后回车，Ctrl+K 搜索群名并回车|
 
-“私聊中查文件”同时检查两个关键词。群内搜索额外按一次会话搜索快捷键，确保焦点不离开当前弹层。按键和输入次数可以从本地记录 `build/ui/walk-39/steps.json` 逐行复核。该记录只列控件名、按键名称和输入次数，不含密码、正文和连接值。
+“私聊中查文件”同时检查两个关键词。群内搜索额外按一次会话搜索快捷键，确保焦点不离开当前弹层。按键和输入次数可以从本地记录 `build/ui/walk-41/steps.json` 逐行复核。该记录只列控件名、按键名称和输入次数，不含密码、正文和连接值。
 
 ## 业务与异常
 
+- 在 walk-41 的 24 次切换中，合计 756 毫秒，空白 0 次。连续输入 12 条用时 475 毫秒，786 毫秒时对端全部收到，界面更新 12 次。
 - 在 walk-39 的 24 次切换中，合计 745 毫秒，空白 0 次。12 条消息输入耗时 799 毫秒，送达用时 924 毫秒，12 次更新。退出再登录时保留未读数，打开群之前发送方为灰双勾，真正打开后未读数归零、发送方变蓝双勾。过期群消息用临时服务清理、重新上线后确认重发，新旧记录分开。
 - dry-final 在系统 150% 下用软件绘制实测 7/7，144.23 秒。启动 1.49、桌面 7.50、视觉 48.17、退出与隐私 7.65、附件与群头像 3.45、双端 28.28、面板 47.67 秒。双端切换 24 次合计 644 毫秒，空白 0 次。12 条消息输入用时 847 毫秒，送达 948 毫秒。时间反映本机窗口和回环连接，不能据此估计公网延迟。
 - dry-39 在相同的桌面条件下串行 7/7，132.96 秒。启动 0.56、桌面 6.39、视觉 45.54、退出与隐私 9.42、附件与群头像 5.33、双端 26.34、面板 39.36 秒。24 次切换用时 659 毫秒，空白 0 次。12 条消息输入 874 毫秒，送达 1029 毫秒。明确设置 V051_EVIDENCE 导出并看过私聊过期图，侧栏和气泡均为划线时钟。里面提到排队的那句话是测试账号输入的正文。
-- dry-final 和 dry-39 另启用系统对话框检查。在测试进程自己的 Windows 另存为窗口中找到“课程封面.png”再关闭。真实内容保存另由临时路径验证，与原文件逐字节比较。journey 的交互测试禁用原生文件窗口，驱动 Qt 对话框直接确认测试目的地。真实系统对话框的目录浏览与保存最后一步仍需人工复核。
+- dry-40 与 dry-41 在本机默认 150% 下分别通过 7/7，125.75、141.91 秒。后者启动 0.52、桌面 6.17、视觉 46.18、退出和隐私 7.91、附件与设置 8.41、双端 35.37、面板 37.30 秒。24 次切换 667 毫秒，无空白。12 条输入 858 毫秒，全部收到 986 毫秒。没有跳过、失败或窗口警告。另以 100%、200% 关闭截图验证旧点击问题，详见[两轮实图](iterations.md)。
+- dry-final、dry-39、dry-40 和 dry-41 另启用系统对话框检查。在测试进程自己的 Windows 另存为窗口中找到“课程封面.png”再关闭。真实内容保存另由临时路径验证，与原文件逐字节比较。journey 的交互测试禁用原生文件窗口，驱动 Qt 对话框直接确认测试目的地。真实系统对话框的目录浏览与保存最后一步仍需人工复核。
 - 消息状态只按已有事实显示。可在[私聊详情](screenshots/final/private-info.webp)和[群聊详情](screenshots/final/group-info.webp)对照。没有可信的送达、已读时刻，保留未知。群详情样例特意组合五个收件人的不同结果，群标题为固定场景的当前四名成员。实际消息按发送时的收件人显示。附件的勾与文件的下载、验证和保存相互独立。用户只能在本机设置自选照片。没有增加单条远程删除、移除会话、语音或视频入口。
 - 关键限制保留。证书不可信不连接，首次设备确认与设备变化不能略过。群权限由原服务端检查。群重发在确认后仍会检查收件人范围。附件与消息验证失败有明确警告。锁定和退出时关闭预览、菜单和文件窗口。没有更换端到端加密算法、传输证书校验、数据库格式或历史加密方式。验证针对功能与回归，未经独立安全审计。
 
@@ -199,6 +232,12 @@ Windows 11 Pro for Workstations，主屏 2560×1600，系统 150%，Radeon 860M�
 提交 `054968ca440a9f2720efa400ce6d751781657fab` 使用干净源码 build/q3 和空构建目录 build/bp3。在 165.409 秒内完成 195/195 步。执行 `ctest --test-dir build/bp3 -j 1 --output-on-failure --no-tests=error --output-log build/third-tests.log`，2026-12-25 本地时间 04:18:55 至 04:51:40，30/30 通过，1965.33 秒。设备恢复 30.11 秒，启动采样计时器耗时 3268 毫秒，从提交到收到申请 2270 毫秒。故意触发数据库回滚的三个警告均保留。群状态、延迟接收和群重启分别用时 19.01、19.10、13.34 秒。包含常规 20 人群检查 1372.29 秒，没有另外做百人或长时间专项。六个窗口测试日志均无 Qt 警告。双端切换 24 次共 661 毫秒，0 次空白，12 条消息全部收到用时 920 毫秒。
 
 实际解压后又发现设置项操作和首屏对象过多的问题，才有第 39 轮。该次 30/30 适用于第三个候选。最后的回归另起目录，输出随离线扩展报告交付。
+
+### 第四次干净目录全量回归
+
+提交 `6a8034eaf725bbb48f196b72f75c43258c535ec0` 使用 build/q4b 和新目录 build/bp4b，163.961 秒完成 195/195 步。执行 `ctest --test-dir build/bp4b -j 1 --output-on-failure --no-tests=error --output-log build/fourth-tests.log`。2026-12-25 本地时间 06:04:19 至 06:37:15，29/30，1975.71 秒，退出码 8。设备恢复通过，20 人群测试 1423.76 秒，群状态、延迟接收、重启均通过。之前的中间提交 `5409bb5` 也曾编译 195/195 步，184.48 秒，发现网页摘要沿用上轮统计，更新文案后才进行第四次回归。
+
+唯一失败是第 21 项双端操作，13.41 秒。保存下方文件后，原本指向上方文件的鼠标已经落在按钮外。独立检查复现了 44 个逻辑像素的位移。固定场景里不再让正常传输进度挤动消息列表，保留失败记录、原点击判定和时限。第五个候选在新的目录单独验证，结果见随包报告。
 
 ### 第 38 轮本机报告的附加检查
 
@@ -227,53 +266,59 @@ cmake --build build/premium -j 6
 $env:CIPHERCHAT_FILM='1'
 $env:CIPHERCHAT_REPLY='1'
 $env:CIPHERCHAT_CLEAR='1'
-./scripts/visual.ps1 -Stage qa-e1 -Cases scenes,catalogue,alerts
-./scripts/visual.ps1 -Stage qa-e2 -Cases navigation,menus,paging
-./scripts/visual.ps1 -Stage qa-e3 -Cases cycles,layout,receipts,contrast,privacy,lockExit,interrupts
+./scripts/visual.ps1 -Stage qa-g1 -Cases scenes,catalogue,alerts
+./scripts/visual.ps1 -Stage qa-g2 -Cases navigation,menus,paging
+./scripts/visual.ps1 -Stage qa-g3 -Cases cycles,layout,receipts,contrast,privacy,lockExit,interrupts
 $env:CIPHERCHAT_MOSAIC='1'
-$env:V060_EVIDENCE=(New-Item build/ui/qa-e4/live -ItemType Directory -Force).FullName
+$env:V060_EVIDENCE=(New-Item build/ui/qa-g4/live -ItemType Directory -Force).FullName
 $env:V05_EVIDENCE=$env:V060_EVIDENCE
 $env:E2EE_EVIDENCE=$env:V060_EVIDENCE
 $env:V061_EVIDENCE=$env:V060_EVIDENCE
-./scripts/visual.ps1 -Stage qa-e4 -Cases options,previews,alignment,art,attachments,mosaics,profile -Gpu -Smoke
+$env:V051_EVIDENCE=$env:V060_EVIDENCE
+./scripts/visual.ps1 -Stage qa-g4 -Cases downloads,elsewhere,options,previews,alignment,art,attachments,mosaics,profile -Gpu -Smoke
 ./scripts/visual.ps1 -Stage round-39e -Cases options,privacy,catalogue -Gpu -Smoke
 ./scripts/visual.ps1 -Stage round-38-150 -Cases mosaics -Gpu -Scale 150
 ~~~
 
-保留的 8 段较早录像来自第 38 轮 qa-c1、qa-c2、qa-c3 和 round-38-150。下列命令对相同场景用新界面重拍。只有导出录像时才需 FFmpeg 和 ffprobe。本机为 8.1.2。可在每条命令后查看退出值和输出时长。
+第 38 轮的 7 段录像来自 qa-c1、qa-c2、qa-c3 和 round-38-150。第 39 轮的设置及外观录像来自 qa-e1 和 round-39e。其余采用最新的 qa-g2 和 qa-g4。下列命令对相同场景用新界面重拍。只有导出录像时才需 FFmpeg 和 ffprobe。本机为 8.1.2。可在每条命令后查看退出值和输出时长。
 
 ~~~powershell
-& .\scripts\film.ps1 -Stage 'qa-e1' -Name 'compose' -Order @('00a-dismiss', '00b-reply', '00c-compose')
-& .\scripts\film.ps1 -Stage 'qa-e2' -Name 'chat' -Order @('01-start', '01a-save', '02-message', '03-photo', '03a-zoom', '03b-zoom', '04-close', '05-list', '06-members', '07-slide', '08-drag', '09-confirm', '10-switch', '11-contact', '12-theme', '13-arrival', '14-send', '15-received', '16-read', '17-upload')
-& .\scripts\film.ps1 -Stage 'qa-e3' -Name 'details' -Order @('01-hover', '02-bubble', '03-details', '04-evening', '05-group')
-& .\scripts\film.ps1 -Stage 'qa-e1' -Name 'settings' -Order @('00-recover', '00a-search', '00d-keymenu', '01-profile', '02-manage', '02a-create', '02b-select', '02c-resend', '03-friends', '04-settings', '05-light', '06-privacy', '07-lock', '08-interval', '09-diagnostics')
-& .\scripts\film.ps1 -Stage 'qa-e1' -Name 'alerts' -Order @('09-warning', '10-saved', '10a-long', '10b-banner', '10c-return', '11-rejoin')
-& .\scripts\film.ps1 -Stage 'qa-e3' -Name 'exit' -Order @('01-lost', '02-contacts', '03-another', '04-alerts', '05-secret')
-& .\scripts\film.ps1 -Stage 'qa-e2' -Name 'history' -Order @('01-older', '02-latest')
-& .\scripts\film.ps1 -Stage 'qa-e3' -Name 'extra' -Order @('03-switch', '07-clear')
+& .\scripts\film.ps1 -Stage 'qa-g1' -Name 'compose' -Order @('00a-dismiss', '00b-reply', '00c-compose')
+& .\scripts\film.ps1 -Stage 'qa-g2' -Name 'chat' -Order @('01-start', '01a-save', '02-message', '03-photo', '03a-zoom', '03b-zoom', '04-close', '05-list', '06-members', '07-slide', '08-drag', '09-confirm', '10-switch', '11-contact', '12-theme', '13-arrival', '14-send', '15-received', '16-read', '17-upload')
+& .\scripts\film.ps1 -Stage 'qa-g3' -Name 'details' -Order @('01-hover', '02-bubble', '03-details', '04-evening', '05-group')
+& .\scripts\film.ps1 -Stage 'qa-g1' -Name 'settings' -Order @('00-recover', '00a-search', '00d-keymenu', '01-profile', '02-manage', '02a-create', '02b-select', '02c-resend', '03-friends', '04-settings', '05-light', '06-privacy', '07-lock', '08-interval', '09-diagnostics')
+& .\scripts\film.ps1 -Stage 'qa-g1' -Name 'alerts' -Order @('09-warning', '10-saved', '10a-long', '10b-banner', '10c-return', '11-rejoin')
+& .\scripts\film.ps1 -Stage 'qa-g3' -Name 'exit' -Order @('01-lost', '02-contacts', '03-another', '04-alerts', '05-secret')
+& .\scripts\film.ps1 -Stage 'qa-g2' -Name 'history' -Order @('01-older', '02-latest')
+& .\scripts\film.ps1 -Stage 'qa-g3' -Name 'extra' -Order @('03-switch', '07-clear')
 .\scripts\film.ps1 -Stage round-39e -Name appearance -Order 01-hover,02-toggle,03-pick
 ./scripts/film.ps1 -Stage round-38-150 -Name verified -Order 01-pair,02-crowd
+./scripts/film.ps1 -Stage qa-g4 -Name download -Order 00-files,01-download,02-finish,02a-finished
+./scripts/film.ps1 -Stage qa-g4 -Name elsewhere -Order 03-group,04-elsewhere,04a-retry,04b-back
 ~~~
 
 新开一个开发终端执行以下几组命令，分别按视觉场景、本机显示、两端体验确认。首次实测的执行顺序见上表。等效复现时可按下面顺序执行，每次完成再启动下一组，勿并行争抢焦点。
 
 ~~~powershell
 $env:Path="$PWD\build\sdk\bin;$env:Path"
-./scripts/visual-matrix.ps1 -Stage dpi-39
-./scripts/visual.ps1 -Stage qa-f1 -Cases scenes,catalogue,alerts,receipts -Gpu -Scale 150 -Smoke
-./scripts/visual.ps1 -Stage qa-f2 -Cases options,navigation,menus,paging,mosaics,attachments,interrupts,privacy,lockExit -Gpu -Scale 150
-$env:CIPHERCHAT_PROFILE=(New-Item build/ui/dry-39/isolated -ItemType Directory -Force).FullName
-$env:V051_EVIDENCE=(New-Item build/ui/dry-39/expiration -ItemType Directory -Force).FullName
+./scripts/visual-matrix.ps1 -Stage dpi-41
+./scripts/visual.ps1 -Stage qa-h1 -Cases scenes,catalogue,alerts,receipts -Gpu -Scale 150 -Smoke
+./scripts/visual.ps1 -Stage qa-h2 -Cases downloads,elsewhere,options,navigation,menus,paging,mosaics,attachments,interrupts,privacy,lockExit -Gpu -Scale 150
+$env:CIPHERCHAT_PROFILE=(New-Item build/ui/dry-41/isolated -ItemType Directory -Force).FullName
+$env:V051_EVIDENCE=(New-Item build/ui/dry-41/expiration -ItemType Directory -Force).FullName
 $env:CIPHERCHAT_NATIVE='1'
 $env:CIPHERCHAT_MOSAIC='1'
-ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-39/tests.log
+ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-41/tests.log
 $env:V051_EVIDENCE=$null
 $env:CIPHERCHAT_NATIVE=$null
 $env:CIPHERCHAT_MOSAIC=$null
-$env:CIPHERCHAT_WALK=(New-Item build/ui/walk-39 -ItemType Directory -Force).FullName
+$env:CIPHERCHAT_FILM='1'
+./scripts/visual.ps1 -Stage qa-h-motion -Cases downloads,elsewhere,options,navigation -Gpu -Scale 150
+$env:CIPHERCHAT_FILM=$null
+$env:CIPHERCHAT_WALK=(New-Item build/ui/walk-41 -ItemType Directory -Force).FullName
 $env:CIPHERCHAT_PROFILE=Join-Path $env:CIPHERCHAT_WALK 'isolated'
 $env:QT_SCALE_FACTOR='0.6666666666667'
 ctest --test-dir build/premium -j 1 -R '^cipherchat\.(journey|startup|desktop|panel)$' --no-tests=error --output-log "$env:CIPHERCHAT_WALK/tests.log"
 ~~~
 
-项目完整回归用独立干净目录重新配置，构建全体目标后执行 `ctest --test-dir build/bp4b -j 1 --output-on-failure --no-tests=error`。不沿用上述脚本的录制变量。报告可用 `python scripts/ui-report.py --check` 检查轮数、各项评分、图片、录像与资料链接。运行时不依赖 Python。
+项目完整回归用独立干净目录重新配置，构建全体目标后执行 `ctest --test-dir build/bp5 -j 1 --output-on-failure --no-tests=error`。不沿用上述脚本的录制变量。报告可用 `python scripts/ui-report.py --check` 检查轮数、各项评分、图片、录像与资料链接。运行时不依赖 Python。

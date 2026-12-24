@@ -835,3 +835,12 @@ ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_
 - 解压后实测登录页开销和设置操作。第 39 轮 `f47c33fdb22cf2ec8911cedb86f47ac9ad0056cb` 按栏目建立设置页，外观开关、壁纸增加整行和键盘入口。原有隐私关闭用例继续确认关闭只发生一次。执行 `cmake --build build/premium -j 6` 及[分场景脚本](ui-redesign/acceptance.md)。试改期间有两次焦点测试失败，一次慢放发现亮边。修复后定向检查 6/6，启动、桌面、面板 3/3。五档缩放各 3/3。单独软件绘制检查 5/5。
 - 此后两次实机复查覆盖 275 和 276 张窗口截图。使用 Windows 平台的 Qt 图形界面，系统 150% 缩放。包括 120 个窗口与缩放场景，逐一匹配捕获尺寸。另有双端、启动、桌面、面板 4/4，83.72 秒，44 条操作计数与前一轮一致。组合录制有一个帧间隔为 42.309 毫秒。单独做两组各 6 次滚动，2375 个间隔均未超过 33.34 毫秒。
 - 串行执行 `ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-39/tests.log`，7/7，132.96 秒。两端切换 24 次无空白，12 条消息全部收到。测试脚本使用合成资料，保留故障和输入法模拟的边界。含文档的候选随后另做干净构建与完整回归，结果随本机报告交付。
+
+### 2026-12-25 · 第四次完整回归与连续保存修复
+
+- 在独立干净目录 build/q4b 以提交 `6a8034eaf725bbb48f196b72f75c43258c535ec0` 构建 build/bp4b，Release 195/195，163.961 秒。执行 `ctest --test-dir build/bp4b -j 1 --output-on-failure --no-tests=error --output-log build/fourth-tests.log`，29/30，1975.71 秒。设备恢复、群状态、延迟接收与重启均通过。第 21 项双端运行到连续保存文件时，原点击位置落到按钮之外，13.41 秒失败。
+- 在 build/premium 复现消息区高度缩小再恢复的 44 像素落差。第 40 轮 `cae91a27983442177daa585fa6af7f272d868f91` 修复进度提示挤动内容的问题。150% 软件绘制由 86 次采样最大 44 变为 84 次采样最大 0，另测显卡五档 162 次位移均为 0。关闭截图的本机双端在 100%、200% 各通过一次，用例 32.25、27.65 秒。系统 150% 串行测试 dry-40 通过 7/7，125.75 秒。保留原断言和超时，增加位置变化日志和自动检查。
+- 第 41 轮 `af7dda79e3219819bd4a62b9d30934f7b684dc9a` 区分当前和其他聊天的传输，准备新文件时清除上一份的百分比。原面板测试增加上传、保存和重登验证。过期样例用等长合成邀约，原状态、时刻与重发断言保留。执行 `cmake --build build/premium -j 6` 后使用 [视觉脚本](ui-redesign/acceptance.md) 合测 elsewhere 与 downloads。软件绘制和五档显卡缩放分别 4/4，最长 16.024 秒。位置采样合计 243 次，最大位移 0。
+- Windows 11 主屏 150%，dry-41 设置 CIPHERCHAT_NATIVE、CIPHERCHAT_MOSAIC 和独立的 V051_EVIDENCE，串行执行 `ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-41/tests.log`，7/7，141.91 秒。视觉、退出与隐私、附件与设置、双端、面板分别 16、7、7、3、10 项，无跳过和界面警告。24 次切换无空白，连续输入 12 条到全部收到 986 毫秒。
+- 完成两组视觉与业务复查。第一组 293 张，真实双端等 4/4，79.96 秒。第二组 292 张，含 120 个完整窗口及缩放场景。两组的测试项目、时长和观察结果见[验收记录](ui-redesign/acceptance.md)。另取 150% 的 10 组连续帧，6/6，39.112 秒。放大核对了发送、送达和已读。附件的正常进度没有造成下一行的按钮位移。
+- 关闭录像后在 100% 与 150% 运行两组各六次的历史滚动，均为 8/8。共 2347 个间隔，最长 24.1299 毫秒。组合录制另有一次 38.0581 毫秒。详见[性能对照](ui-redesign/performance.md)。将含文档的候选在干净目录重新编译和执行全套回归，单次报告和提交号随本机交付目录保存。

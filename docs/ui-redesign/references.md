@@ -59,3 +59,7 @@
 对照本机 Qt 6.12.1 的 Basic/SwitchDelegate.qml、QtQuick/plugins.qmltypes 和 QQmlProperty 声明，并查阅 [Loader 的生存期和焦点](https://doc.qt.io/qt-6/qml-qtquick-loader.html)、[SwitchDelegate 的开关交互](https://doc.qt.io/qt-6/qml-qtquick-controls-switchdelegate.html)、[Item 的焦点策略](https://doc.qt.io/qt-6/qml-qtquick-item.html#focusPolicy-prop)和 [QQmlProperty 的读取接口](https://doc.qt.io/qt-6/qqmlproperty.html)。使用现有 Qt 组件，绘制和布局由项目实现。根据 [W3C 单选组的键盘操作建议](https://www.w3.org/WAI/ARIA/apg/patterns/radio/)设计壁纸选择，只参考操作习惯。未复制示例代码。沿用现有 Qt 授权条件。
 
 本机内存采样参照微软的 [GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) 和 [PROCESS_MEMORY_COUNTERS_EX2 字段定义](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2)。只在 Windows 测试目录中比较工作集与专用提交量。未引入新的运行依赖。
+
+## 连续保存附件
+
+对照 [Qt Quick 布局尺寸规则](https://doc.qt.io/qt-6/qtquicklayouts-overview.html)、[每帧动画后的通知](https://doc.qt.io/qt-6/qquickwindow.html#afterAnimating)、[项目到窗口的坐标映射](https://doc.qt.io/qt-6/qquickitem.html#mapToScene)和 [Qt Test 鼠标移动事件](https://doc.qt.io/qt-6/qtest.html#mouseMove-1)，记录按钮在窗口中的位置和列表高度。停止传输的圆和方形路径在项目内绘制。未复制外部代码，没有增加图标包或运行库依赖。
