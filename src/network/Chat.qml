@@ -592,8 +592,16 @@ ApplicationWindow {
             results.positionViewAtIndex(results.currentIndex,ListView.Contain)
         }
         Keys.onPressed:event=>{
-            if (inputMethodComposing || event.modifiers!==Qt.NoModifier || !results) return
+            if (inputMethodComposing || !results) return
+            if (choosing && (event.key===Qt.Key_Menu || (event.key===Qt.Key_F10 && event.modifiers===Qt.ShiftModifier))) {
+                results.forceLayout()
+                if (results.currentItem) results.currentItem.showMenu()
+                event.accepted=true
+                return
+            }
+            if (event.modifiers!==Qt.NoModifier) return
             if (event.key===Qt.Key_Escape && text) dismiss()
+            else if (event.key===Qt.Key_Escape && win.page==="chat" && body.visible) body.forceActiveFocus()
             else if (choosing && (event.key===Qt.Key_Down || event.key===Qt.Key_Up)) move(event.key===Qt.Key_Down ? 1 : -1)
             else return
             event.accepted=true
@@ -1609,7 +1617,8 @@ ApplicationWindow {
                         ListView.onPooled:{ pooled=true; options.close() }
                         ListView.onReused:pooled=false
                         readonly property bool manageable:chat.accounts && (!entry.group || !!entry.joined)
-                        Keys.onMenuPressed: options.near(tile)
+                        function showMenu() { if (!pooled) options.near(tile) }
+                        Keys.onMenuPressed:showMenu()
                         Keys.onPressed:event=>{if(event.key===Qt.Key_F10 && event.modifiers & Qt.ShiftModifier){options.near(tile);event.accepted=true}}
                         ContextMenu.menu:PopupList {
                             id:options
@@ -1623,7 +1632,7 @@ ApplicationWindow {
                         }
                         required property var entry
                         readonly property bool selected:chat.accounts ? !!entry.selected : chat.peer===entry.name
-                        readonly property bool candidate:searchBox.choosing && ListView.isCurrentItem
+                        readonly property bool candidate:options.visible || (searchBox.choosing && ListView.isCurrentItem)
                         readonly property bool reveal:hovered || visualFocus || more.activeFocus
                         readonly property int diameter:win.compact ? 40 : t.face
                         width:ListView.view.width
@@ -2153,6 +2162,7 @@ ApplicationWindow {
                                 bubble.animate=false
                                 arrival.stop(); opacity=1; lift.y=0
                                 bubble.editor.deselect()
+                                actions.focusReply=false
                                 if (actions.visible) actions.close()
                             }
                             Column {
@@ -2194,13 +2204,23 @@ ApplicationWindow {
                                 y:labels.height+line.gap
                                 x:entry.mine ? parent.width-width : line.member ? 42 : 0
                                 limit:Math.min(576,parent.width*0.78,parent.width-(line.member ? 82 : 40))
-                                quote:chat.accounts && entry.reply ? chat.reference(entry.reply) : ""
+                                quote:chat.accounts && entry.reply ? chat.reference(entry.reply,win.inGroup) : ""
                                 onPreview:lightbox.showImage(entry)
                                 border.color:line.visualFocus ? t.accent : "transparent"
                                 ContextMenu.menu: PopupList {
                                     id:actions; objectName:"messageMenu"
-                                    Choice { symbol:"reply"; text:"回复"; visible:chat.accounts && !!entry.id && (!win.inGroup || !!chat.group.joined)
-                                        onTriggered:{chat.quoteMessage(entry.id,entry.body);body.forceActiveFocus()} }
+                                    property bool focusReply:false
+                                    onClosed:{
+                                        if (focusReply && line.visible && win.openSession && body.visible && chat.quote)
+                                            body.forceActiveFocus()
+                                        focusReply=false
+                                    }
+                                    Choice { objectName:"chooseReply"; symbol:"reply"; text:"回复"; visible:chat.accounts && !!entry.id && (!win.inGroup || !!chat.group.joined)
+                                        onTriggered:{
+                                            actions.focusReply=actions.visible
+                                            chat.quoteMessage(entry.id,entry.body)
+                                            body.forceActiveFocus()
+                                        } }
                                     Choice { symbol:"copy"; objectName:"copyMessage"; text:bubble.editor.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
                                         onTriggered:{if(!bubble.editor.selectedText)bubble.editor.selectAll();bubble.editor.copy();bubble.editor.deselect()} }
                                     Choice { symbol:"folder"; text:"另存为"; objectName:"saveAttachment"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
@@ -2268,23 +2288,35 @@ ApplicationWindow {
                     Layout.fillWidth:true; Layout.margins:Math.max(win.inset,(pages.width-1040)/2); Layout.topMargin:4; Layout.bottomMargin:16
                     id:inputBar
                     objectName:"inputBar"
-                    implicitHeight:compose.height+14+replying.height
+                    property real space:replying.visible ? 42 : 0
+                    Behavior on space {
+                        enabled:win.openSession && !switcher.running && !t.reduced
+                        NumberAnimation { duration:t.select; easing.type:t.curve }
+                    }
+                    implicitHeight:compose.height+14+Math.round(space)
                     color:t.panel; radius:16
                     border.color:body.activeFocus ? Qt.alpha(t.accent,0.8) : t.line
                     Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } }
                     RowLayout {
                         id:replying; visible:chat.accounts && !!chat.quote
-                        x:14; y:4; width:parent.width-22; height:visible ? 42 : 0; spacing:10
+                        x:14; y:4; width:parent.width-22; height:Math.round(inputBar.space); spacing:10
+                        clip:true; opacity:inputBar.space/42
                         Rectangle { implicitWidth:3; implicitHeight:24; radius:2; color:t.accent }
                         Glyph { symbol:"reply"; tint:t.accent; implicitWidth:17; implicitHeight:17 }
+                        Caption {
+                            objectName:"replyLabel"; color:t.accent; font.pixelSize:t.caption; font.weight:t.bold
+                            Layout.maximumWidth:Math.max(72,Math.floor(replying.width*0.28)); elide:Text.ElideRight
+                            text:!replying.visible ? "" : chat.recipientName==="我" ? "回复自己" :
+                                chat.recipientName ? "回复 "+chat.recipientName : "回复消息"
+                        }
                         Caption {
                             Layout.fillWidth:true; elide:Text.ElideRight; maximumLineCount:1; font.pixelSize:t.caption
                             text:replying.visible ? chat.quote.replace(/[\r\n]+/g," ") : ""
                         }
-                        Icon { symbol:"x"; text:"取消回复"; size:17; onClicked:{ chat.quoteMessage("",""); body.forceActiveFocus() } }
+                        Icon { symbol:"x"; text:"取消回复  Esc"; size:17; onClicked:{ chat.quoteMessage("",""); body.forceActiveFocus() } }
                     }
                     RowLayout {
-                        id:compose; width:parent.width-16; x:8; y:7+replying.height; spacing:5
+                        id:compose; width:parent.width-16; x:8; y:7+Math.round(inputBar.space); spacing:5
                         Icon {
                             symbol:"paperclip"; visible:chat.accounts && chat.attachments
                             text:needsCheck ? "发送文件前核对身份" : "附件"; objectName:"attachmentPicker"
@@ -2314,6 +2346,11 @@ ApplicationWindow {
                             selectionColor:t.accent; selectedTextColor:t.solidText; placeholderTextColor:t.muted
                             background:null; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
                             Keys.onPressed: event => {
+                                if (event.key===Qt.Key_Escape && !inputMethodComposing && replying.visible) {
+                                    chat.quoteMessage("","")
+                                    event.accepted=true
+                                    return
+                                }
                                 if (event.key!==Qt.Key_Return && event.key!==Qt.Key_Enter) return
                                 if (inputMethodComposing) { event.accepted=true; return }
                                 if (!(event.modifiers & Qt.ShiftModifier)) {
@@ -2396,7 +2433,7 @@ ApplicationWindow {
                                 id:friend
                                 required property var modelData
                                 objectName:"friendRow"
-                                readonly property bool candidate:friends.choosing && ListView.isCurrentItem
+                                readonly property bool candidate:contactMenu.visible || (friends.choosing && ListView.isCurrentItem)
                                 width:ListView.view.width; height:62; leftPadding:16; rightPadding:14
                                 Accessible.name:modelData.name
                                 hoverEnabled:true
@@ -2420,9 +2457,11 @@ ApplicationWindow {
                                     win.showInfo()
                                 }
                                 onClicked:talk()
-                                Keys.onMenuPressed:contactMenu.near(friend)
+                                function showMenu() { contactMenu.near(friend) }
+                                Keys.onMenuPressed:showMenu()
+                                Keys.onPressed:event=>{if(event.key===Qt.Key_F10 && event.modifiers===Qt.ShiftModifier){showMenu();event.accepted=true}}
                                 ContextMenu.menu:PopupList {
-                                    id:contactMenu
+                                    id:contactMenu; objectName:"contactMenu"
                                     Choice { symbol:"message-circle"; text:"发消息"; onTriggered:friend.talk() }
                                     Choice { symbol:"user-round"; text:"查看资料"; onTriggered:friend.show() }
                                 }

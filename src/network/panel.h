@@ -25,6 +25,7 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
     Q_PROPERTY(QVariantList matches MEMBER matches NOTIFY changed)
     Q_PROPERTY(QString quote MEMBER quote NOTIFY changed)
+    Q_PROPERTY(QString recipientName READ recipientName NOTIFY changed)
     Q_PROPERTY(bool older READ older NOTIFY changed)
     Q_PROPERTY(bool detached READ detached NOTIFY changed)
     Q_PROPERTY(bool moreMatches READ moreMatches NOTIFY changed)
@@ -102,7 +103,8 @@ public:
     Q_INVOKABLE void configure(QString key,bool pinned,bool muted);
     Q_INVOKABLE void settings(bool pinned,bool muted);
     Q_INVOKABLE void quoteMessage(QString id,QString text);
-    Q_INVOKABLE QString reference(QString id) const;
+    QString recipientName() const { return senderName(original(quoted)); }
+    Q_INVOKABLE QString reference(QString id,bool named=false) const;
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE void selectGroup(QString room);
@@ -208,6 +210,8 @@ private:
     QVariantMap profile, match, statistics, security;
     int notification=2;
     void notify(const QString &room,const QString &from,const QString &text);
+    QVariantMap original(const QString &id) const;
+    QString senderName(const QVariantMap &message) const;
     void resetMatches();
     bool searched=false,completed=false,looking=false,searchFailed=false;
     QVariantList requests, blocks, matches;

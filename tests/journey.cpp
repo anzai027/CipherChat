@@ -738,6 +738,59 @@ private slots:
         escape("historyDialog");
         QCOMPARE(a.panel.messages()->rowCount(),1);
         end();
+        begin(a,"group-reply");
+        QTRY_VERIFY(locate("composer")->hasActiveFocus());
+        const auto original=a.message(0).value("id").toString();
+        QTRY_VERIFY(locate("messageBubble",nullptr,original));
+        auto *received=locate("messageBubble",nullptr,original);
+        const auto location=received->mapToScene(received->boundingRect().center()).toPoint();
+        QContextMenuEvent options(QContextMenuEvent::Mouse,location,view->mapToGlobal(location));
+        QCoreApplication::sendEvent(view,&options);
+        auto *actions=received->findChild<QObject *>("messageMenu");
+        QVERIFY(actions);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        step.clicks<<"right-click";
+        step.menus<<"messageMenu";
+        click("chooseReply");
+        QTRY_VERIFY(locate("replyLabel") && locate("composer")->hasActiveFocus());
+        QCOMPARE(locate("replyLabel")->property("text").toString(),"回复 林小满");
+        type("composer","好，我在出口等你。");
+        QTRY_VERIFY(!actions->property("visible").toBool());
+        shot("reply-entry");
+        auto focus=[&] {
+            auto *current=view->activeFocusItem();
+            qInfo()<<"reply focus"<<(current ? current->objectName() : QString{})
+                    <<(current ? current->metaObject()->className() : "none")
+                    <<"menu"<<actions->property("visible").toBool()<<"canSend"<<locate("sendMessage")->isEnabled();
+        };
+        focus();
+        QVERIFY(view->isActive());
+        QVERIFY(locate("composer")->hasActiveFocus());
+        QSignalSpy sentReply(&a.panel,&Panel::groupSent);
+        enter();
+        if (!folder.isEmpty()) QVERIFY(view->grabWindow().save(folder+"/after-key.png"));
+        QTRY_COMPARE(sentReply.size(),1);
+        QVERIFY(sentReply.first().at(2).toBool());
+        QTRY_COMPARE(a.panel.messages()->rowCount(),2);
+        QTRY_COMPARE(b.panel.messages()->rowCount(),2);
+        QCOMPARE(b.message(1).value("reply").toString(),original);
+        QCOMPARE(b.message(1).value("body").toString(),"好，我在出口等你。");
+        QCOMPARE(a.panel.reference(original,true),QStringLiteral("林小满：明早六点在北门碰面。"));
+        QCOMPARE(b.panel.reference(original,true),QStringLiteral("我：明早六点在北门碰面。"));
+        QTRY_VERIFY(a.message(1).value("mark")=="double" || a.message(1).value("mark")=="read");
+        QTRY_VERIFY(!locate("replyLabel") && locate("composer")->property("text").toString().isEmpty());
+        shot("reply-sent");
+        end();
+        begin(b,"keyboard");
+        QCOMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
+        shot("reply-received");
+        shortcut(Qt::Key_K);
+        QTRY_VERIFY(locate("filter")->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_Escape);
+        step.keys<<"Esc";
+        QTRY_VERIFY(locate("composer")->hasActiveFocus());
+        QCOMPARE(locate("composer")->property("text").toString(),"留在群聊的草稿");
+        end();
     }
 private:
     QQuickItem *groupRow(QQuickItem *parent,bool group=true) const {

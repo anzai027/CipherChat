@@ -546,10 +546,31 @@ void Panel::quoteMessage(QString id,QString text) {
     if (!accountMode) return;
     quoted=id; quote=text.left(70); emit changed();
 }
-QString Panel::reference(QString id) const {
-    for (const auto &row : displayed())
-        if (row.value("account")==peer && row.value("id")==id) return row.value("body").toString().left(70);
-    return QStringLiteral("较早的消息");
+QVariantMap Panel::original(const QString &id) const {
+    if (id.isEmpty()) return {};
+    QVariantMap found;
+    for (const auto &row : displayed()) {
+        if (row.value("account")!=peer || row.value("id")!=id) continue;
+        // 多人同号时无法确认引用的发言人。
+        if (!found.isEmpty()) return {};
+        found=row;
+    }
+    return found;
+}
+
+QString Panel::senderName(const QVariantMap &message) const {
+    if (message.isEmpty()) return {};
+    if (message.value("mine").toBool()) return QStringLiteral("我");
+    if (!roomSelected) return names.value(peer);
+    return message.value("sender").toString();
+}
+
+QString Panel::reference(QString id,bool named) const {
+    const auto row=original(id);
+    if (row.isEmpty()) return QStringLiteral("较早的消息");
+    const auto text=row.value("body").toString().left(70);
+    const auto name=named ? senderName(row) : QString{};
+    return name.isEmpty() ? text : name+QStringLiteral("：")+text;
 }
 QList<QVariantMap> &Panel::records(const QString &id) {
     if (!roomSelected && pages.open && std::none_of(history.cbegin(),history.cend(),[&](const auto &row){
