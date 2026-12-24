@@ -236,12 +236,18 @@ class VisualTest : public QObject {
         QTRY_COMPARE(view->contentItem()->size(),QSizeF(view->size()));
         QImage image;
         int stable=0;
+        int grabs=0;
+        QElapsedTimer elapsed;
+        elapsed.start();
         const auto settled=QTest::qWaitFor([&]{
             const auto frame=view->grabWindow();
+            ++grabs;
             stable=!frame.isNull() && frame==image ? stable+1 : 0;
             image=frame;
             return stable>=3;
         },3000);
+        if (!settled)
+            qInfo()<<"Unstable"<<name<<grabs<<"grabs in"<<elapsed.elapsed()<<"ms"<<view->isActive()<<view->isExposed()<<image.size();
         QVERIFY2(settled,qPrintable(name));
         if (auto *paper=locate("backdrop");paper && !paper->property("source").toUrl().isEmpty())
             QCOMPARE(paper->property("status").toInt(),1);
@@ -901,6 +907,60 @@ private slots:
         view->setProperty("night",false);
         size(1280,720);
     }
+    void interrupts() {
+        configured();
+        seed();
+        size(800,600);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        auto &p=*panel;
+        const auto secret=QUuid::createUuid().toString();
+        QVERIFY(guard->configure({},secret,5,false));
+        for (const auto &reason:QStringList{"offline","contacts","peer","lock"}) {
+            p.state="online";
+            p.notice.clear();
+            view->setProperty("page","chat");
+            conversation(false,true);
+            QTRY_VERIFY(stream->isVisible() && fits() && bubble("msg9") && stream->property("atYEnd").toBool());
+            auto *last=bubble("msg9");
+            QPointer<QObject> menu=last->findChild<QObject *>("messageMenu");
+            QVERIFY(menu);
+            context(last->mapToScene(last->boundingRect().center()).toPoint());
+            QTRY_VERIFY(contained(menu));
+            QPointer<QQuickItem> reply=locate("chooseReply");
+            QVERIFY(reply && reply->isEnabled());
+            if (reason=="offline") {
+                shot("active-menu");
+                p.state="offline";
+                emit p.changed();
+                QVERIFY(!menu || !menu->property("visible").toBool());
+                record("01-lost",420);
+                shot("offline-menu");
+            } else if (reason=="contacts") {
+                view->setProperty("page","contacts");
+                record("02-contacts",420);
+                shot("contacts-menu");
+            } else if (reason=="peer") {
+                conversation(true);
+                record("03-another",420);
+                shot("another-menu");
+            } else {
+                guard->lock();
+                QVERIFY(guard->locked());
+            }
+            QVERIFY(!reply || !reply->isVisible() || !reply->isEnabled());
+            QTRY_VERIFY(!menu || !menu->property("visible").toBool());
+            QVERIFY(!locate("chooseReply"));
+            QVERIFY(!locate("copyMessage"));
+            QVERIFY(p.quote.isEmpty());
+        }
+        QVERIFY(guard->unlock(secret));
+        QVERIFY(guard->configure(secret,{},0,true));
+        view->setProperty("page","chat");
+        seed();
+        conversation(false);
+    }
+
     void receipts() {
         auto &p=*panel;
         seed();

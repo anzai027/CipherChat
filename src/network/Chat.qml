@@ -326,8 +326,19 @@ ApplicationWindow {
     palette.window:t.panel
     palette.highlightedText:t.solidText
     component Icon: Tool { theme:t }
+    property Menu activeMenu:null
+    function cancelMenu() {
+        const list=activeMenu
+        if (!list) return
+        list.enabled=false
+        list.dismiss()
+    }
+    onOpenSessionChanged:if (!openSession) cancelMenu()
     component PopupList: Menu {
         id:menu
+        onAboutToShow:win.activeMenu=menu
+        onVisibleChanged:if (!visible) enabled=true
+        onAboutToHide:if (win.activeMenu===menu) win.activeMenu=null
         function near(item) { popup(item,Math.max(item.width-width, -item.mapToItem(null,0,0).x+8),item.height+3) }
         width:218; padding:6; margins:8; spacing:0
         modal:true; dim:false; focus:true
@@ -338,7 +349,8 @@ ApplicationWindow {
             NumberAnimation { property:"opacity"; from:0; to:1; duration:t.menu; easing.type:t.curve }
             NumberAnimation { property:"scale"; from:0.957; to:1; duration:t.menu; easing.type:t.curve }
         }
-        exit:Transition {
+        exit:menu.enabled ? fadeOut : null
+        property Transition fadeOut:Transition {
             NumberAnimation { property:"opacity"; to:0; duration:t.press; easing.type:t.curve }
         }
         background:Rectangle {
@@ -573,6 +585,7 @@ ApplicationWindow {
     onRecoveringChanged:if(chat.accounts) chat.resetForm()
     onSignupChanged:if(chat.accounts) chat.resetForm()
     onPageChanged: {
+        cancelMenu()
         toast.text=""
         if (page==="servers") {
             configuration.browse("devices")
@@ -697,6 +710,7 @@ ApplicationWindow {
         openCreated=false
         if (body.inputMethodComposing) Qt.inputMethod.reset()
         if (previousPeer) {
+            cancelMenu()
             drafts.delete(previousPeer)
             if (body.text && body.length<=8192 && win.openSession && chat.state==="online") {
                 if (drafts.size>=64) drafts.delete(drafts.keys().next().value)
@@ -747,6 +761,7 @@ ApplicationWindow {
             }
             if (chat.state!=="online" || !win.openSession || (chat.secure && !chat.messageInfo.mark)) deliveryDialog.close()
             if (chat.state!=="online") {
+                win.cancelMenu()
                 toast.text=""; lightbox.hide()
                 win.openCreated=false; groupForm.saved=null
                 details.close(); memberDialog.close(); safety.close(); historyDialog.close()
