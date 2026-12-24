@@ -276,4 +276,4 @@ $env:QT_SCALE_FACTOR='0.6666666666667'
 ctest --test-dir build/premium -j 1 -R '^cipherchat\.(journey|startup|desktop|panel)$' --no-tests=error --output-log "$env:CIPHERCHAT_WALK/tests.log"
 ~~~
 
-项目完整回归用独立干净目录重新配置，构建全体目标后执行 `ctest --test-dir build/bp4 -j 1 --output-on-failure --no-tests=error`。不沿用上述脚本的录制变量。报告可用 `python scripts/ui-report.py --check` 检查轮数、各项评分、图片、录像与资料链接。运行时不依赖 Python。
+项目完整回归用独立干净目录重新配置，构建全体目标后执行 `ctest --test-dir build/bp4b -j 1 --output-on-failure --no-tests=error`。不沿用上述脚本的录制变量。报告可用 `python scripts/ui-report.py --check` 检查轮数、各项评分、图片、录像与资料链接。运行时不依赖 Python。
