@@ -17,7 +17,7 @@ Rectangle {
     signal save()
     readonly property bool mine:!!note.mine
     readonly property bool file:!!note.file
-    readonly property bool photo:file && !!note.fileVerified && !!note.fileSource
+    readonly property bool photo:file && !!note.fileSource && (!!note.fileVerified || (mine && !!note.fileLocal))
     readonly property bool header:group && !mine && !!note.byline
     readonly property int padding:12
     readonly property int indent:file && !photo ? 46 : 0

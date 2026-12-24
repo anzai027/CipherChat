@@ -1,6 +1,7 @@
 #include "privacy.h"
 #include "guard.h"
 #include <QImage>
+#include <QBuffer>
 #include <QtTest>
 
 class PrivacyTest : public QObject {
@@ -55,6 +56,29 @@ private slots:
         QVERIFY(!source.exists());
         QVERIFY(output.open(QIODevice::ReadOnly));
         QCOMPARE(output.readAll(),"synthetic");
+    }
+    void orientation() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage art(160,80,QImage::Format_RGB32);
+        art.fill(Qt::green);
+        for (int y=0;y<80;++y)
+            for (int x=0;x<80;++x) art.setPixelColor(x,y,Qt::blue);
+        QBuffer data;
+        QVERIFY(data.open(QIODevice::WriteOnly));
+        QVERIFY(art.save(&data,"JPEG"));
+        // 模拟手机在照片里标记顺时针旋转九十度。
+        auto jpeg=data.data();
+        jpeg.insert(2,QByteArray::fromHex("ffe1002245786966000049492a0008000000010012010300010000000600000000000000"));
+        QFile file(dir.filePath("photo.jpg"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(jpeg),jpeg.size());
+        file.close();
+        const auto png=Privacy::preview(file.fileName(),"image/jpeg","photo.jpg");
+        const auto result=QImage::fromData(png,"PNG");
+        QCOMPARE(result.size(),QSize(78,156));
+        QVERIFY(result.pixelColor(30,30).blue()>220);
+        QVERIFY(result.pixelColor(30,120).green()>220);
     }
     void images() {
         QTemporaryDir dir;

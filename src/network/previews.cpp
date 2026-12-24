@@ -12,7 +12,7 @@ struct Previews::Store {
     struct Picture {
         Link link;
         QImage pixels;
-        quint64 serial;
+        quint64 serial=0;
     };
     QMutex mutex;
     quint64 last=0;
@@ -46,7 +46,7 @@ void Previews::mount(QQmlEngine &engine) {
 }
 
 bool Previews::insert(const QString &key,const QByteArray &png) {
-    // 只接收本机校验并保存后生成的小图。
+    // 只接收本机生成的小图。
     if (key.isEmpty() || png.isEmpty() || png.size()>128*1024) return false;
     QBuffer buffer;
     buffer.setData(png);

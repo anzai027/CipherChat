@@ -43,4 +43,5 @@
 ## 已保存图片的预览
 
 - 按 [Qt Quick 图片提供器](https://doc.qt.io/qt-6/qquickimageprovider.html)和 [QML 引擎的所有权约定](https://doc.qt.io/qt-6/qqmlengine.html#addImageProvider)，仅给当前窗口的引擎注册本地小图。小图使用数字索引，不包含路径或聊天标识。界面图片关闭引擎缓存，打开、缩放、关闭均使用同一张已解码小图。
-- 依据 [QImageReader 的尺寸与格式检查](https://doc.qt.io/qt-6/qimagereader.html)和 [QHash 的删除接口](https://doc.qt.io/qt-6/qhash.html)，限制图片体积、尺寸和保留数量。只接收原有附件流程校验并导出后的缩略图，不从远端加载用户资料。无新增依赖。
+- 依据 [QImageReader 的尺寸与格式检查](https://doc.qt.io/qt-6/qimagereader.html)和 [QHash 的删除接口](https://doc.qt.io/qt-6/qhash.html)，限制图片体积、尺寸和保留数量。接收方只使用原有附件流程校验并导出后的缩略图，不从远端加载用户资料。无新增依赖。
+- 发件端会用 [QFileDevice](https://doc.qt.io/qt-6/qfiledevice.html) 检查文件大小和修改时间，并用 [QIODevice::seek](https://doc.qt.io/qt-6/qiodevice.html#seek) 在同一个已打开的文件上取本地缩略图。图片的 EXIF（相机保存的方向等信息）按 [QImageReader::setAutoTransform](https://doc.qt.io/qt-6/qimagereader.html#setAutoTransform) 和 [QImageIOHandler 的方向标记](https://doc.qt.io/qt-6/qimageiohandler.html#Transformation-enum) 处理。预览只在本机产生，不单独上传路径或缩略图。图片作为文件传输时保留原始内容及其元数据。

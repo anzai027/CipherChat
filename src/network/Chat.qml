@@ -556,7 +556,7 @@ ApplicationWindow {
         property string dataUrl
         property string sizeLabel
         function showImage(note) {
-            if (!win.openSession || !note.fileVerified || !note.fileSource) return
+            if (!win.online || !note.fileSource || !(note.fileVerified || (note.mine && note.fileLocal))) return
             title=note.body
             toast.text=""
             zoom=1

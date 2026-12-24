@@ -318,6 +318,11 @@ private slots:
         };
         QTRY_VERIFY(last(bob).value("file").toBool());
         QCOMPARE(last(bob).value("body").toString(),QStringLiteral("课程封面.png"));
+        QVERIFY(last(bob).value("fileSource").toString().isEmpty());
+        QTRY_VERIFY(last(alice).value("fileLocal").toBool());
+        QVERIFY(!last(alice).value("fileVerified").toBool());
+        QVERIFY(last(alice).value("fileSource").toString().startsWith("image://saved/"));
+        shot(a,"group-photo-sent","V060_EVIDENCE");
 #ifdef Q_OS_WIN
         if (qEnvironmentVariableIsSet("CIPHERCHAT_NATIVE")) {
             auto *dialog=b->findChild<QObject*>("exportDialog");
@@ -422,6 +427,9 @@ private slots:
         QVERIFY(top().value("preview").toString().startsWith("[图片]"));
         alice.setReading(true);
         QTRY_COMPARE(last(bob).value("mark").toString(),"read");
+        QVERIFY(last(bob).value("fileLocal").toBool());
+        QVERIFY(!last(bob).value("fileVerified").toBool());
+        QVERIFY(last(alice).value("fileSource").toString().isEmpty());
         alice.selectGroup(room);
         alice.settings(true,true);
         QTRY_COMPARE(top().value("room").toString(),room);

@@ -157,6 +157,11 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             searched=false; match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,&Panel::report);
+        connect(wire,&Messenger::outgoingImage,this,[this](QString peer,QString id,const QByteArray &image){
+            if (suspended || state!="online" || peer.isEmpty() || id.isEmpty()) return;
+            // 本机选的图片和已下载的文件分开记录。
+            filePreviews.insert(peer+"/sent/"+id,image);
+        });
         connect(wire,&Messenger::fileQueued,this,[this](QString peer,QString id,QString name,QString media,qint64 bytes){
             append(peer,{{"mine",true},{"sender",nick},{"body",name},{"file",true},{"media",media},
                          {"bytes",bytes},{"fileEnvelope",true},{"id",id},{"pending",true},{"mark","sending"},{"status","等待确认"}});
@@ -1270,9 +1275,11 @@ void Panel::refresh(bool live) {
         if (row.value(u"mine"_s).toBool()) row[u"status"_s]=QStringLiteral("附件描述 · ")+row.value(u"status"_s).toString();
         const auto key=peer+"/"+row.value(u"id"_s).toString();
         const bool verified=authenticatedFiles.contains(key);
-        const auto photo=verified ? filePreviews.value(key) : Previews::Link{};
+        const auto photo=verified ? filePreviews.value(key) : row.value(u"mine"_s).toBool() ?
+            filePreviews.value(peer+u"/sent/"_s+row.value(u"id"_s).toString()) : Previews::Link{};
         row[u"fileVerified"_s]=verified;
-        row[u"filePreview"_s]=photo.data;
+        row[u"fileLocal"_s]=!verified && !photo.source.isEmpty();
+        row[u"filePreview"_s]=verified ? photo.data : QString{};
         row[u"fileSource"_s]=photo.source;
     }
     QList<QVariantMap> items;

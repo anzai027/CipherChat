@@ -7,12 +7,15 @@
 #include <QBuffer>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QImageIOHandler>
+#include <QDateTime>
 #include <QMimeDatabase>
 #include <QTemporaryDir>
 #include "privacy.h"
 #include <QScopeGuard>
 #include <QThreadPool>
 #include <atomic>
+#include <utility>
 #include <windows.h>
 
 namespace {
@@ -75,12 +78,12 @@ bool Privacy::deliver(const QString &source,const QString &target,const std::ato
     return false;
 }
 
-QByteArray Privacy::preview(const QString &path,const QString &media,const QString &name) {
+namespace {
+QByteArray thumbnail(QFile &file,const QString &media,const QString &name) {
     const bool png=media=="image/png";
     const auto suffix=QFileInfo(name).suffix().toLower();
     if (png ? suffix!="png" : (media!="image/jpeg" || (suffix!="jpg" && suffix!="jpeg"))) return {};
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size()<12 || file.size()>8*1024*1024) return {};
+    if (file.size()<12 || file.size()>8*1024*1024 || !file.seek(0)) return {};
     const auto head=file.peek(8);
     if (!file.seek(file.size()-(png ? 12 : 2))) return {};
     const auto tail=file.read(12);
@@ -92,12 +95,22 @@ QByteArray Privacy::preview(const QString &path,const QString &media,const QStri
     reader.setAutoDetectImageFormat(false);
     const auto size=reader.size();
     if (size.isEmpty() || size.width()>4096 || size.height()>4096 || qint64(size.width())*size.height()>4194304) return {};
-    reader.setScaledSize(size.scaled(248,156,Qt::KeepAspectRatio));
+    reader.setAutoTransform(true);
+    const bool turn=reader.transformation().testFlag(QImageIOHandler::TransformationRotate90);
+    const auto box=turn ? QSize(156,248) : QSize(248,156);
+    reader.setScaledSize(size.scaled(box,Qt::KeepAspectRatio));
     const auto image=reader.read();
     if (image.isNull() || image.width()>248 || image.height()>156) return {};
     QBuffer buffer;
     if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer,"PNG") || buffer.size()>128*1024) return {};
     return buffer.data();
+}
+}
+
+QByteArray Privacy::preview(const QString &path,const QString &media,const QString &name) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return thumbnail(file,media,name);
 }
 
 void Messenger::cleanupFiles() {
@@ -124,6 +137,7 @@ struct Messenger::Files {
         Attachment::Description description;
         Attachment::Key key;
         QString room,number,target;
+        QByteArray preview;
         std::optional<BlobGroup> group;
         std::atomic_bool cancelled=false;
     };
@@ -143,13 +157,15 @@ struct Messenger::Files {
             const auto body=Attachment::envelope(job->description,job->key);
             if (body.isEmpty()) return complete("blob_invalid");
             if (job->group) {
-                if (wire.sendGroup(job->room,body,{},&job->group->context).isEmpty())
-                    return complete("group_unavailable");
+                const auto id=wire.sendGroup(job->room,body,{},&job->group->context);
+                if (id.isEmpty()) return complete("group_unavailable");
+                if (!job->preview.isEmpty()) emit wire.outgoingImage(job->room,id,job->preview);
             } else {
                 if (wire.trust(job->room)!="verified" || wire.number(job->room)!=job->number)
                     return complete("blob_identity_changed");
                 const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
                 const auto &file=job->description;
+                if (!job->preview.isEmpty()) emit wire.outgoingImage(job->room,id,job->preview);
                 emit wire.fileQueued(job->room,id,file.name,file.media,file.size);
                 wire.send(job->room,body,id);
             }
@@ -197,9 +213,18 @@ struct Messenger::Files {
         pool.start([this,item,source]{
             QFile input(source);
             const auto file=item->folder.filePath("sealed");
-            const auto result=input.open(QIODevice::ReadOnly) ?
+            const bool opened=input.open(QIODevice::ReadOnly);
+            const auto stamp=opened ? input.fileTime(QFileDevice::FileModificationTime) : QDateTime{};
+            const auto result=opened ?
                 Attachment::Codec::seal(input,file,item->description,item->key,
                     [&](qint64,qint64){ return !item->cancelled; }) : Attachment::Error::Read;
+            // 仅从发件人已经选定并读完的同一个文件取图。
+            if (result==Attachment::Error::Ok && !item->cancelled && stamp.isValid()) {
+                const auto &photo=item->description;
+                auto png=thumbnail(input,photo.media,photo.name);
+                if (!png.isEmpty() && input.size()==photo.size && input.fileTime(QFileDevice::FileModificationTime)==stamp)
+                    item->preview=std::move(png);
+            }
             QMetaObject::invokeMethod(&wire,[this,item,result]{
                 if (job!=item) return;
                 if (item->cancelled) return complete("blob_cancelled");

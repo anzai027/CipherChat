@@ -416,6 +416,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(a.message(2).value("file").toBool(),15000);
         QCOMPARE(a.message(2).value("body").toString(),"湖畔.png");
         QVERIFY(!a.message(2).value("fileVerified").toBool());
+        QVERIFY(a.message(2).value("fileSource").toString().isEmpty());
+        QTRY_COMPARE(b.message(2).value("body").toString(),"湖畔.png");
+        shot("photo-sent");
+        QVERIFY(!b.message(2).value("fileVerified").toBool());
+        QVERIFY(b.message(2).value("fileLocal").toBool());
+        QVERIFY(b.message(2).value("fileSource").toString().startsWith("image://saved/"));
+        QVERIFY(locate("openImage"));
         end();
         begin(a,"receive");
         QVERIFY(QDir().mkpath(dir.filePath("received")));

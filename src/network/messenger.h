@@ -67,6 +67,7 @@ signals:
     void fileQueued(QString peer,QString id,QString name,QString media,qint64 bytes);
     void fileProgress(QString stage,qint64 bytes,qint64 total);
     void filePreview(QByteArray image);
+    void outgoingImage(QString peer,QString id,QByteArray image);
     void fileComplete(QString stage,QString error);
     void groupSaved(QString room);
     void groupsChanged(QJsonArray rooms);
