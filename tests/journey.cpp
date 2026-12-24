@@ -220,21 +220,35 @@ class Journey : public QObject {
         QVERIFY(drop.isAccepted());
         ++step.drags;
     }
-    void save(const QVariantMap &message,const QString &file) {
+    void save(const QVariantMap &message,const QString &file,bool direct=false) {
         const auto id=message.value("id").toString();
         QTRY_VERIFY(locate("messageBubble",nullptr,id));
         auto *bubble=locate("messageBubble",nullptr,id);
-        const auto point=bubble->mapToScene(bubble->boundingRect().center()).toPoint();
-        QContextMenuEvent menu(QContextMenuEvent::Mouse,point,view->mapToGlobal(point));
-        QCoreApplication::sendEvent(view,&menu);
-        auto *actions=bubble->findChild<QObject *>("messageMenu");
-        QVERIFY(actions);
-        QTRY_VERIFY(actions->property("opened").toBool());
-        QTRY_VERIFY(locate("saveAttachment"));
-        step.clicks<<"right-click";
-        step.menus<<"messageMenu";
-        shot("save-as");
-        click("saveAttachment");
+        if (direct) {
+            auto *button=locate("saveFileIcon",bubble);
+            QVERIFY(button && button->isEnabled());
+            QCOMPARE(button->property("symbol").toString(),QStringLiteral("download"));
+            const auto point=button->mapToScene(button->boundingRect().center()).toPoint();
+            QVERIFY(view->contentItem()->contains(point));
+            QTest::mouseMove(view,point);
+            QTRY_VERIFY(button->property("hovered").toBool());
+            shot(message.value("media").toString().startsWith("image/") ? "hover-save" : "hover-file");
+            QTest::mouseClick(view,Qt::LeftButton,{},point);
+            step.clicks<<"saveFileIcon";
+            QVERIFY(!locate("saveAttachment"));
+        } else {
+            const auto point=bubble->mapToScene(bubble->boundingRect().center()).toPoint();
+            QContextMenuEvent menu(QContextMenuEvent::Mouse,point,view->mapToGlobal(point));
+            QCoreApplication::sendEvent(view,&menu);
+            auto *actions=bubble->findChild<QObject *>("messageMenu");
+            QVERIFY(actions);
+            QTRY_VERIFY(actions->property("opened").toBool());
+            QTRY_VERIFY(locate("saveAttachment"));
+            step.clicks<<"right-click";
+            step.menus<<"messageMenu";
+            shot("save-as");
+            click("saveAttachment");
+        }
         auto *dialog=find("exportDialog");
         QVERIFY(dialog);
         QTRY_COMPARE(dialog->property("message").toString(),id);
@@ -394,7 +408,7 @@ private slots:
         begin(a,"receive");
         QVERIFY(QDir().mkpath(dir.filePath("received")));
         shot("receive-ready");
-        save(a.message(2),picture);
+        save(a.message(2),picture,true);
         if (QTest::currentTestFailed()) return;
         QTRY_VERIFY(a.message(2).value("fileVerified").toBool());
         QTRY_VERIFY(locate("openImage"));
@@ -442,6 +456,14 @@ private slots:
         QVERIFY(local(b.message(4)));
         QVERIFY(!local(b.message(3)));
         QVERIFY2(!locate("feedback"),"A file confirmation must not cover the text or the time");
+        end();
+        begin(b,"save-icon");
+        save(b.message(3),urls.first().toLocalFile(),true);
+        if (QTest::currentTestFailed()) return;
+        QTRY_VERIFY(local(b.message(3)));
+        QVERIFY(local(b.message(4)));
+        QVERIFY(!locate("feedback"));
+        shot("saved-both");
         end();
         begin(a,"group");
         click("newGroup");

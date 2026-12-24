@@ -717,6 +717,16 @@ private slots:
         shot("media");
         record("01-start",520);
         auto *last=bubble("msg9");
+        auto *download=locate("saveFileIcon",last);
+        QVERIFY(download && download->isEnabled());
+        QTest::mouseMove(view,download->mapToScene(download->boundingRect().center()).toPoint());
+        QTRY_VERIFY(download->property("hovered").toBool());
+        record("01a-save",350);
+        QCOMPARE(download->property("symbol").toString(),QStringLiteral("download"));
+        shot("file-action");
+        QTest::mouseMove(view,QPoint(view->width()-1,view->height()-1));
+        QTRY_VERIFY(!download->property("hovered").toBool());
+        QTRY_COMPARE(download->property("symbol").toString(),QStringLiteral("file"));
         auto *menu=last->findChild<QObject *>("messageMenu");
         QVERIFY(menu);
         context(last->mapToScene(QPointF(10,10)).toPoint());
@@ -865,6 +875,8 @@ private slots:
         emit p.changed();
         QTRY_VERIFY(locate("progress"));
         QTRY_COMPARE(locate("progress")->property("amount").toReal(),0.12);
+        QTRY_VERIFY(locate("saveFileIcon") && !locate("saveFileIcon")->isEnabled());
+        QVERIFY(!find("exportDialog")->property("visible").toBool());
         shot("transfer-start");
         p.fraction=0.76;
         p.fileStatus="正在上传 76%";
@@ -877,8 +889,10 @@ private slots:
         p.fileStatus="传输中断，恢复连接后可以重试。";
         emit p.changed();
         shot("interrupted");
+        QVERIFY(!locate("saveFileIcon")->isEnabled());
         p.fileRetry=false;
         p.dismissFile();
+        QTRY_VERIFY(locate("saveFileIcon")->isEnabled());
         view->setProperty("night",false);
         size(1280,720);
     }

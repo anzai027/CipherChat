@@ -11,8 +11,10 @@ Rectangle {
     property alias editor:words
     property string quote
     property bool animate:false
+    property bool canSave:false
     Component.onCompleted:animate=true
     signal preview()
+    signal save()
     readonly property bool mine:!!note.mine
     readonly property bool file:!!note.file
     readonly property bool photo:file && !!note.fileVerified && !!note.filePreview
@@ -109,15 +111,24 @@ Rectangle {
                 active:bubble.indent>0
                 width:37; height:37
                 anchors.verticalCenter:parent.verticalCenter
-                sourceComponent:Rectangle {
-                    radius:10
-                    color:Qt.alpha(bubble.t.accent,0.13)
-                    Glyph {
-                        anchors.centerIn:parent
-                        width:21; height:21
-                        symbol:String(bubble.note.media).startsWith("image/") ? "photo" : "file"
-                        tint:bubble.t.accent
+                sourceComponent:Tool {
+                    id:exporter
+                    objectName:"saveFileIcon"; theme:bubble.t; size:21
+                    readonly property bool incoming:!bubble.mine && !bubble.note.fileVerified
+                    enabled:bubble.canSave
+                    text:incoming ? "保存到本机" : "另存为"
+                    Accessible.description:bubble.note.body || ""
+                    symbol:enabled && (incoming || hovered || visualFocus) ? "download" :
+                        String(bubble.note.media).startsWith("image/") ? "photo" : "file"
+                    tint:enabled && (hovered || visualFocus) ? bubble.t.solidText : bubble.t.accent
+                    background:Rectangle {
+                        radius:12
+                        border.color:exporter.visualFocus ? bubble.t.ink : "transparent"
+                        color:exporter.enabled && (exporter.hovered || exporter.visualFocus) ?
+                            bubble.t.solid : Qt.alpha(bubble.t.accent,0.13)
+                        Behavior on color { enabled:!bubble.t.switching; ColorAnimation { duration:bubble.t.hover; easing.type:bubble.t.curve } }
                     }
+                    onClicked:bubble.save()
                 }
             }
             TextEdit {

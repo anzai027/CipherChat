@@ -179,7 +179,11 @@ ApplicationWindow {
         id:toast; objectName:"feedback"
         property bool notification:false
         property string file
-        readonly property bool active:!!text && win.openSession && chat.state==="online" && !memberDialog.visible && !details.visible && !lightbox.visible
+        readonly property bool shown:!!file && stream.showsFile(file)
+        readonly property bool active:!!text && !shown && win.openSession && chat.state==="online" &&
+            !memberDialog.visible && !details.visible && !lightbox.visible
+        onShownChanged:if (shown) Qt.callLater(dismiss)
+        function dismiss() { if (shown) text="" }
         readonly property bool chatting:active && win.page==="chat" && !!chat.peer
         readonly property bool docked:chatting && !notification && implicitWidth<=Math.min(260,pages.width-320)
         visible:active
@@ -576,7 +580,7 @@ ApplicationWindow {
     }
     onActiveChanged: {
         chat.reading = page === "chat" && win.active
-        if (win.active && (toast.notification || (toast.file && stream.showsFile(toast.file)))) toast.text=""
+        if (win.active && toast.notification) toast.text=""
     }
     component Caption: Label { color: t.muted; font.pixelSize:t.small; textFormat: Text.PlainText }
     component Heading: Label { color: t.ink; font.pixelSize:t.heading; font.weight:t.bold; textFormat:Text.PlainText }
@@ -2075,10 +2079,11 @@ ApplicationWindow {
                         NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
                         readonly property bool detached:chat.accounts && chat.detached
                         function showsFile(key) {
-                            if (!visible || !win.active) return false
+                            if (!visible || win.visibility===Window.Minimized) return false
                             for (const row of contentItem.children) {
                                 if (!row.visible || !row.entry || !row.entry.file ||
                                     key!==row.entry.account+"/"+row.entry.id) continue
+                                if (follow && row.index===count-1) return true
                                 const bottom=row.y+row.height-contentY
                                 return bottom>=42 && bottom<=height+1
                             }
@@ -2230,6 +2235,8 @@ ApplicationWindow {
                                 x:entry.mine ? parent.width-width : line.member ? 42 : 0
                                 limit:Math.min(576,parent.width*0.78,parent.width-(line.member ? 82 : 40))
                                 quote:chat.accounts && entry.reply ? chat.reference(entry.reply,win.inGroup) : ""
+                                canSave:line.enabled && file && chat.accounts && chat.attachments && !chat.fileBusy && !chat.fileRetry && win.openSession
+                                onSave:if (canSave) attachmentExport.suggest(entry)
                                 onPreview:lightbox.showImage(entry)
                                 border.color:line.visualFocus ? t.accent : "transparent"
                                 ContextMenu.menu: PopupList {
@@ -2248,7 +2255,7 @@ ApplicationWindow {
                                         } }
                                     Choice { symbol:"copy"; objectName:"copyMessage"; text:bubble.editor.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
                                         onTriggered:{if(!bubble.editor.selectedText)bubble.editor.selectAll();bubble.editor.copy();bubble.editor.deselect()} }
-                                    Choice { symbol:"folder"; text:"另存为"; objectName:"saveAttachment"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
+                                    Choice { symbol:"folder"; text:"另存为"; objectName:"saveAttachment"; visible:bubble.canSave
                                         onTriggered:attachmentExport.suggest(entry) }
                                     Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试"; onTriggered:chat.retry(entry.id) }
                                     Choice { symbol:"send"; visible:chat.accounts && !!entry.resend; text:win.inGroup?"作为新消息发出":"重新发送"
