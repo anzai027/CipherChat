@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>CipherChat · Windows 桌面实测</title>
+  <link rel="icon" href="brand.png">
+  <link rel="stylesheet" href="report.css">
+  <script defer src="rounds.js"></script>
+  <script defer src="gallery.js"></script>
+  <script defer src="extended.js"></script>
+  <script defer src="report.js"></script>
+</head>
+<body>
+  <a class="skip" href="#compare">跳到截图对比</a>
+  <header><div class="rail wrap">
+    <a href="#top" class="brand" aria-label="CipherChat 首页"><img src="brand.png" width="35" height="35" alt="">CipherChat</a>
+    <nav aria-label="报告目录">
+      <a href="#compare">前后对照</a><a href="#motion">动效</a><a href="#screens">界面</a><a href="#history">迭代</a><a href="#results">验收</a>
+    </nav>
+    <span class="edition">Windows · x64</span>
+  </div></header>
+  <main id="top" class="wrap">
+    <noscript>开启本地脚本可使用并排对比和原图浏览，也可打开 <a href="iterations.md">逐轮图文记录</a>。</noscript>
+    <section id="compare" class="first">
+      <div class="intro">
+        <div>
+          <p class="eyebrow">DESKTOP &nbsp; / &nbsp; WINDOWS 11</p>
+          <h1>把视线留给聊天</h1>
+          <p class="lede">同一批联系人、同一段周末出行对话。直接对照两版客户端的运行画面。</p>
+        </div>
+        <div class="stats" id="headline"></div>
+      </div>
+      <div class="tools">
+        <div id="modes" class="segment" role="group" aria-label="对照内容"></div>
+        <label class="select"><span>场景</span><select id="subject" aria-label="选择对照场景"></select></label>
+        <div class="segment right" id="layouts" role="group" aria-label="对照方式"></div>
+      </div>
+      <div id="pair" class="paired" aria-live="polite"></div>
+      <div class="under"><p id="note"></p><span id="hint"></span></div>
+    </section>
+    <section id="motion">
+      <div class="section"><div><p class="eyebrow">01 &nbsp; / &nbsp; MOTION</p><h2>从点击到反馈</h2></div>
+      <p>按实际采样间隔播放的连续窗口帧。不同操作之间直接切换，可暂停或慢放。</p></div>
+      <div class="cinema">
+        <div class="film"><video id="video" playsinline controls preload="metadata" muted aria-label="客户端操作实录"></video></div>
+        <div class="playlist">
+          <div id="clips" role="group" aria-label="选择实录"></div>
+          <p id="summary" aria-live="polite"></p>
+          <div class="under"><div class="segment" id="rates" role="group" aria-label="播放速度"></div>
+          <a id="movie" target="_blank" rel="noopener">打开原片 ↗</a></div>
+        </div>
+      </div>
+    </section>
+    <section id="screens">
+      <div class="section"><div><p class="eyebrow">02 &nbsp; / &nbsp; GALLERY</p><h2>沿着使用流程看界面</h2></div>
+      <p>图片来自 Windows 上运行的正式界面。固定场景和本机双端实测分组展示，人物、正文和图片均为测试资料。</p></div>
+      <div class="tools">
+        <label class="select"><span>查看</span><select id="category" aria-label="界面分类"></select></label>
+        <input type="search" id="query" placeholder="搜索界面、操作、主题" aria-label="在全部界面中搜索">
+        <span class="right minor" id="count" role="status"></span>
+      </div>
+      <div id="grid" class="grid"></div>
+      <button type="button" class="next" id="more" hidden>显示更多</button>
+      <div id="scale" hidden>
+        <h3>窗口尺寸与显示缩放</h3>
+        <p>窗口尺寸用逻辑像素表示。放大后可查看捕获像素。超过屏幕的窗口使用 Qt 抓取完整客户区。</p>
+        <div id="dpi" class="segment" role="group" aria-label="显示缩放"></div>
+        <div id="matrix" class="grid"></div>
+      </div>
+    </section>
+    <section id="history">
+      <div class="section"><div><p class="eyebrow">03 &nbsp; / &nbsp; ITERATIONS</p><h2>每一轮改了什么</h2></div>
+      <p>比较当时的改前、改后和试验稿。展开下方记录，查看具体改动、未通过的检查、修正依据和下一步。</p></div>
+      <div class="tools">
+        <button type="button" id="previous" aria-label="上一轮">←</button>
+        <select id="round" aria-label="选择迭代轮次"></select>
+        <button type="button" id="following" aria-label="下一轮">→</button>
+        <span class="minor right" id="position"></span>
+      </div>
+      <div id="revision" class="paired" aria-live="polite"></div>
+      <div class="extra" id="extra"></div>
+      <details id="notes" open><summary>问题、修改和复查记录</summary><div id="journal"></div></details>
+      <details><summary>分项自评与扣分依据</summary><div id="rating"></div></details>
+    </section>
+    <section id="results">
+      <div class="section"><div><p class="eyebrow">04 &nbsp; / &nbsp; VALIDATION</p><h2>实际验收记录</h2></div>
+      <p>自评分用于找到下一处要修改的细节。以下记录区分了实际操作、固定状态和待人工复核的项目。</p></div>
+      <div id="findings"></div>
+      <div id="checks"></div>
+      <details open><summary>两端操作次数</summary>
+        <p id="method"></p><div class="scroll" id="table"></div>
+      </details>
+      <details><summary>人工复核与限制</summary><ul id="limits"></ul></details>
+      <div id="links"></div>
+    </section>
+  </main>
+  <footer class="wrap"><span id="stamp"></span><a href="#top">回到顶部 ↑</a></footer>
+  <dialog id="viewer" aria-labelledby="caption">
+    <div class="tools">
+      <strong id="caption"></strong><span class="minor" id="pixels"></span>
+      <button type="button" class="right" id="prev" aria-label="上一张">←</button>
+      <button type="button" id="next" aria-label="下一张">→</button>
+      <button type="button" id="zoom">原尺寸</button>
+      <a id="source" target="_blank" rel="noopener">原图 ↗</a>
+      <button type="button" id="close" aria-label="关闭大图">×</button>
+    </div>
+    <div id="stage"><img alt="" id="picture"></div>
+  </dialog>
+</body>
+</html>

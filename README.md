@@ -2,7 +2,9 @@
 
 Windows x64 本地加密即时通信。支持账号、好友、私聊、20 人群、离线密文、图片和文件、加密历史及应用锁。未通过独立第三方安全审计。禁止使用真实敏感资料演示。
 
-- 教师演示请先读[单机演示](docs/DEMO_GUIDE.md)，解压便携包运行 demo.cmd，使用 127.0.0.1 和 18443。
+- 本分支的 [Windows 实机对比](docs/ui-redesign/index.html)可离线查看。下载源码时保留同目录的脚本、截图和录像。[设计规范](docs/ui-redesign/design-system.md) · [逐轮记录](docs/ui-redesign/iterations.md) · [验收与限制](docs/ui-redesign/acceptance.md)
+- Windows 客户端单独包请完整解压，运行 `cipherchat.exe`。首次使用向管理员索取服务器地址与可信的公开证书。该包没有本机服务器或预设信任。
+- 教师演示请先读[单机演示](docs/DEMO_GUIDE.md)，解压带服务器的课程包后运行 demo.cmd，使用 127.0.0.1 和 18443。
 - [用户手册](docs/USER_GUIDE.md) · [源码构建](docs/BUILD_GUIDE.md) · [第三方声明](THIRD_PARTY_NOTICES.md) · [安全限制](SECURITY.md)
 - 源码包另含[课程素材](docs/course-project/README.md)与[历史测试](docs/TEST_REPORT.md)。
 

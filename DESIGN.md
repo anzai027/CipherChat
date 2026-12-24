@@ -1,5 +1,16 @@
 # CipherChat 桌面设计
 
+## Windows 桌面体验 · 当前分支
+
+[实机前后对照](docs/ui-redesign/index.html) · [颜色、尺寸、图标和动画](docs/ui-redesign/design-system.md) · [产品流程](docs/ui-redesign/product-audit.md) · [调研](docs/ui-redesign/research.md) · [引用与许可](docs/ui-redesign/references.md) · [分轮验收](docs/ui-redesign/iterations.md)
+
+- 正式标志 B 和深绿色窄栏标明当前页面。窗口小于 960 个逻辑像素时压缩栏宽。头像、名称和最后一句优先，草稿从原回执旁分离。群头像优先自定义图片，默认组合最多四个成员的缩略图。
+- 普通聊天不需要跟踪连接和解密过程。消息气泡提供时间和图标，右键自己发出的消息才打开详情。区分送达、已读和保存到本机。无法确认具体时间时直接说明。
+- 资料页放核验入口，设置按常规、隐私与安全、设备与连接、安全中心分组。技术字段需要主动展开。有实际风险时保留警告和必要的明确确认。
+- [Panel](src/network/panel.cpp) 提供联系人、消息与真实状态。显示逻辑由 [Chat](src/network/Chat.qml)、[Bubble](src/network/Bubble.qml) 和 [MessageStatus](src/network/MessageStatus.qml) 负责。图片、图库和动画均在本地处理。
+
+以下是各阶段当时的设计。旧版的固定参数、网络演示和群头像方案仅用于历史核对。
+
 ## 参考与取舍
 
 Kaidan 的横屏展示将联系人和当前聊天并排，窄屏仍保留进入会话的入口。CipherChat 在 850 个逻辑像素以下缩窄名单，保留联系人与正文的对应关系。[Kaidan 官方界面](https://apps.kde.org/kaidan/)

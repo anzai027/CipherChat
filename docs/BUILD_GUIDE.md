@@ -12,7 +12,13 @@ scripts\release.cmd
 scripts\portable.cmd
 ~~~
 
-第一条用于缺少工具链时安装。第二条配置全新 build\course 并串行执行 26 项测试，已有目录会停下，请另解压一份源码。第三条调用 [Qt Windows 部署工具](https://doc.qt.io/qt-6/windows-deployment.html)，输出 build\CipherChat-1.0.0.zip，目标目录已存在时拒绝覆盖。使用可替换 Qt 动态库，未附 VC 运行库。选择便携版，未安装 Inno Setup 或 NSIS。无签名，无注册表卸载器。构建机复用已下载的依赖源码和 SDK，未验证全新电脑联网安装。
+第一条用于缺少工具链时安装。第二条配置全新 build\course 并串行执行 30 项测试，已有目录会停下，请另解压一份源码。第三条调用 [Qt Windows 部署工具](https://doc.qt.io/qt-6/windows-deployment.html)，输出 build\CipherChat-1.0.0.zip，目标目录已存在时拒绝覆盖。使用可替换 Qt 动态库，未附 VC 运行库。选择便携版，未安装 Inno Setup 或 NSIS。无签名，无注册表卸载器。构建机复用已下载的依赖源码和 SDK，未验证全新电脑联网安装。
+
+## 仅打包 Windows 客户端
+
+在已完成 Release 构建和回归的同一份源码里，用 PowerShell 7 执行 `./scripts/desktop-package.ps1 -Build build/course`。默认生成 build/desktop-premium/CipherChat-Windows-x64.zip。可用 `-Name` 指定新的英文目录名。目标已存在时拒绝覆盖。打包脚本只接受启用 Signal 且不带内置证书的全新 Release 构建，使用现有 Qt 开发套件和 Python 标准库。用户电脑仍需安装微软 64 位 Visual C++ 运行库。
+
+桌面实测用例和窗口尺寸矩阵见[桌面验收](ui-redesign/acceptance.md)。文件名和截图编号按实际运行结果记录。大体积原图放在本机 build 下。
 
 ## 私有部署的可选 CA
 

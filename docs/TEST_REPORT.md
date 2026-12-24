@@ -797,3 +797,21 @@ ctest -R "cipherchat[.](panel|desktop|network|startup)$" --test-dir build/refine
 本机 build/Bnet2.log 记录 startup、network、desktop、panel 4/4 通过，共 53.37 秒。panel 含初始化和清理共 10 项通过。PanelTest::connections 在临时目录生成两套 CA，驱动首次未配置弹窗、自定义连接注册、销毁并重建 Panel 和 QML 引擎、恢复连接参数及用户名、密码为空、恢复默认、证书文件缺失、错误根、过期叶证书拒绝以及可信资源登录。重建使用同一测试进程，未验证系统重启。测试用 rcc 临时注册演示公钥资源，退出时注销。另在 build/ca-preview 用合成 CA 配置并执行 cmake --build build/ca-preview --target cipherchat_deployment，资源编译成功，路径为 :/trust/ca.pem。未打包或部署 Azure 客户端。未重复全量负载测试。
 
 [实际窗口截图](ui-review/connection/)
+
+## 桌面界面与日常操作 · refactor/desktop-premium-ui
+
+Windows 11、Qt 6.12.1、MSVC x64、Ninja Release。基于 f550d1f，界面与测试到 f918a8c，打包工具到 81725bf。见 [离线实图](ui-redesign/index.html)、[验收方法与操作数](ui-redesign/acceptance.md)、[失败与逐轮对照](ui-redesign/iterations.md)和[滚动测量](ui-redesign/performance.md)。本节记录工作目录中的预验收。最终含文档提交的完整回归、可执行文件与压缩包校验结果由本机交付目录单独记录。
+
+~~~powershell
+cmake --build build/premium -j 6 --target visual_test cipherchat cipherchat_test panel_test desktop_test journey_test
+./scripts/visual-matrix.ps1 -Stage dpi-final
+$env:CIPHERCHAT_NATIVE='1'
+$env:CIPHERCHAT_MOSAIC='1'
+ctest --test-dir build/premium -j 1 -R '^cipherchat\.(startup|desktop|visual|ui_exit|ui_files|journey|panel)$' --no-tests=error --output-log build/ui/dry-final/tests.log
+~~~
+
+- dry-final 串行 7/7 通过，144.23 秒。含实际 Windows 另存为窗口的建议文件名验证。双端通讯走临时证书与本地临时服务器。两个合成账号完成好友申请、设备核对、私聊与群聊、文件保存和群过期重发。24 次快速切换没有空白，12 条全部送达。
+- 另测 walk-38，4/4 通过，84.48 秒。第 38 轮修复双人群遮字后，先复查 270 张画面和动作帧，再看 120 张尺寸与主题组合和 150 张系统缩放下的显卡画面。每档 24 张的捕获像素均等于逻辑尺寸乘以缩放倍数。qa-d1 显卡 6/6，另有启动、桌面、面板 3/3，qa-d2 显卡 11/11。帧间隔和进程工作集见性能记录。
+- 阶段内出现过输入法回车、测试保存路径、过期重发目标变化、界面残留、异步图片和窗口超时等问题。已修复可复现的问题，未对所有历史超时归因。未放宽时限。保留原记录，不用后一次成功覆盖前一次失败。
+- 预演包 preview-recheck.zip 共 31,552,174 字节。解压后 1,555 个文件，移除开发套件路径，正常与减少动画的启动冒烟均退出 0。该记录用于验证脚本，交付包另行从干净目录生成。
+- 固定场景与真实双端分开看，测试依赖本机临时资料。真实中文输入法、辅助技术、跨显示器和新电脑环境仍需人工复核。未安排额外百人和长期测试。
