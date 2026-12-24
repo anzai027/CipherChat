@@ -356,6 +356,7 @@ private slots:
         bob.saveFile(last(bob).value("id").toString(),QUrl::fromLocalFile(saved));
         QTRY_VERIFY_WITH_TIMEOUT(last(bob).value("fileVerified").toBool(),15000);
         QVERIFY(last(bob).value("filePreview").toString().startsWith("data:image/png;base64,"));
+        QVERIFY(last(bob).value("fileSource").toString().startsWith("image://saved/"));
         QFile actual(saved), original(source);
         QVERIFY(actual.open(QIODevice::ReadOnly));
         QVERIFY(original.open(QIODevice::ReadOnly));

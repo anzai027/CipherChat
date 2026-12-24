@@ -3,6 +3,7 @@
 #include <QDate>
 #include "desktop.h"
 #include "art.h"
+#include "previews.h"
 #include "messenger.h"
 
 class Panel final : public QObject {
@@ -190,7 +191,7 @@ private:
     QList<QUrl> queue;
     void advance();
     QSet<QString> authenticatedFiles;
-    QMap<QString,QString> filePreviews;
+    Previews filePreviews;
     QList<QVariantMap> history;
     QMap<QString,QString> names;
     QMap<QString,QVariantMap> details;

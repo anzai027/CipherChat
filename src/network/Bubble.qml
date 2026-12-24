@@ -17,7 +17,7 @@ Rectangle {
     signal save()
     readonly property bool mine:!!note.mine
     readonly property bool file:!!note.file
-    readonly property bool photo:file && !!note.fileVerified && !!note.filePreview
+    readonly property bool photo:file && !!note.fileVerified && !!note.fileSource
     readonly property bool header:group && !mine && !!note.byline
     readonly property int padding:12
     readonly property int indent:file && !photo ? 46 : 0
@@ -95,7 +95,7 @@ Rectangle {
                 opacity:down ? 0.82 : hovered ? 0.92 : 1
                 Behavior on opacity { NumberAnimation { duration:bubble.t.hover; easing.type:bubble.t.curve } }
                 contentItem:Image {
-                    source:bubble.photo ? bubble.note.filePreview : ""
+                    source:bubble.photo ? bubble.note.fileSource : ""
                     fillMode:Image.PreserveAspectFit
                     cache:false
                     smooth:true

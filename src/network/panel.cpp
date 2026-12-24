@@ -71,6 +71,7 @@ bool Panel::bundled() const {
 
 void Panel::bind(QQmlEngine &engine) {
     Art::mount(engine);
+    filePreviews.mount(engine);
     engine.rootContext()->setContextProperty("chat",this);
 }
 
@@ -198,8 +199,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
         });
         connect(wire,&Messenger::filePreview,this,[this](const QByteArray &image){
             if (fileMessage.isEmpty()) return;
-            if (filePreviews.size()>=24) filePreviews.erase(filePreviews.begin());
-            filePreviews.insert(fileMessage,QStringLiteral("data:image/png;base64,")+QString::fromLatin1(image.toBase64()));
+            filePreviews.insert(fileMessage,image);
         });
         connect(wire,&Messenger::roster,this,[this](QJsonArray list){
             online.clear(); details.clear();
@@ -888,7 +888,7 @@ void Panel::clear(const QString &id,bool group) {
             }
             const auto prefix=id+"/";
             authenticatedFiles.removeIf([&](const auto &key){return key.startsWith(prefix);});
-            filePreviews.removeIf([&](auto it){return it.key().startsWith(prefix);});
+            filePreviews.clear(prefix);
             refresh();
         });
     });
@@ -1244,8 +1244,11 @@ void Panel::refresh(bool live) {
     for (auto &row : rows) if (row.value(u"fileEnvelope"_s).toBool()) {
         if (row.value(u"mine"_s).toBool()) row[u"status"_s]=QStringLiteral("附件描述 · ")+row.value(u"status"_s).toString();
         const auto key=peer+"/"+row.value(u"id"_s).toString();
-        row[u"fileVerified"_s]=authenticatedFiles.contains(key);
-        row[u"filePreview"_s]=filePreviews.value(key);
+        const bool verified=authenticatedFiles.contains(key);
+        const auto photo=verified ? filePreviews.value(key) : Previews::Link{};
+        row[u"fileVerified"_s]=verified;
+        row[u"filePreview"_s]=photo.data;
+        row[u"fileSource"_s]=photo.source;
     }
     QList<QVariantMap> items;
     items.reserve(people.size()+rooms.size());

@@ -143,7 +143,7 @@ endif()
 if(NOT CIPHERCHAT_CRYPTO)
     message(FATAL_ERROR "The desktop and server require the Signal cryptography module")
 endif()
-add_library(cipherchat_panel STATIC panel.cpp panel.h notice.cpp notice.h guard.cpp guard.h art.cpp art.h wallpaper.cpp)
+add_library(cipherchat_panel STATIC panel.cpp panel.h notice.cpp notice.h guard.cpp guard.h art.cpp art.h wallpaper.cpp previews.cpp previews.h)
 target_link_libraries(cipherchat_panel PRIVATE cipherchat_sodium Wtsapi32)
 target_link_libraries(cipherchat_panel PUBLIC cipherchat_secure cipherchat_desktop PRIVATE cipherchat_attachments)
 set(CIPHERCHAT_CA "" CACHE FILEPATH "Approved public CA PEM for desktop clients")
@@ -214,7 +214,7 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     set_target_properties(visual_test PROPERTIES WIN32_EXECUTABLE FALSE)
     qt_add_resources(visual_test scenes PREFIX "/" FILES Lock.qml ${desktop_views})
     target_link_libraries(visual_test PRIVATE cipherchat_panel Qt6::Test)
-    add_test(NAME cipherchat.visual COMMAND visual_test art contrast scenes layout navigation menus receipts alerts paging
+    add_test(NAME cipherchat.visual COMMAND visual_test art previews contrast scenes layout navigation menus receipts alerts paging
         matrix:800x600 cycles alignment catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
     add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit
         -o "${CMAKE_BINARY_DIR}/ui_exit-results.txt,txt" -o -,txt)

@@ -78,12 +78,12 @@ class VisualTest : public QObject {
         return image;
     }
 
-    static QString picture() {
+    static QByteArray picture() {
         QByteArray bytes;
         QBuffer buffer(&bytes);
         buffer.open(QIODevice::WriteOnly);
         landscape().scaled(248,156,Qt::KeepAspectRatio,Qt::SmoothTransformation).save(&buffer,"PNG");
-        return "data:image/png;base64,"+QString::fromLatin1(bytes.toBase64());
+        return bytes;
     }
 
     void seed() {
@@ -180,7 +180,7 @@ class VisualTest : public QObject {
             image["media"]="image/png";
             const auto key=p.peer+"/"+image.value("id").toString();
             p.authenticatedFiles.insert(key);
-            p.filePreviews.insert(key,picture());
+            QVERIFY(p.filePreviews.insert(key,picture()));
             say(me,"环湖步道与集合地点.pdf","15:44");
             auto &file=rows.last();
             file["file"]=file["fileEnvelope"]=true;
@@ -1449,6 +1449,36 @@ private slots:
         p.refresh();
     }
 
+    void previews() {
+        Previews photos;
+        const auto data=picture();
+        for (int i=0;i<24;++i) {
+            const auto key="room/"+QString::number(i);
+            QVERIFY(photos.insert(key,data));
+            QVERIFY(photos.value(key).source.startsWith("image://saved/"));
+        }
+        const auto first=photos.value("room/0");
+        QVERIFY(!photos.insert("room/0","broken"));
+        QVERIFY(!photos.insert("room/0",QByteArray(128*1024+1,'0')));
+        QCOMPARE(photos.value("room/0").source,first.source);
+        QByteArray extra;
+        QBuffer buffer(&extra);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(landscape().save(&buffer,"PNG"));
+        QVERIFY(!photos.insert("room/0",extra));
+        QVERIFY(photos.insert("other/0",data));
+        QVERIFY(photos.value("room/0").source.isEmpty());
+        const auto current=photos.value("other/0").source;
+        QVERIFY(photos.insert("other/0",data));
+        QVERIFY(!photos.value("room/1").source.isEmpty());
+        QVERIFY(photos.value("other/0").source!=current);
+        photos.clear("room/");
+        QVERIFY(photos.value("room/1").data.isEmpty());
+        QVERIFY(!photos.value("other/0").source.isEmpty());
+        photos.clear();
+        QVERIFY(photos.value("other/0").source.isEmpty());
+    }
+
     void alignment() {
         seed();
         auto &p=*panel;
@@ -1458,7 +1488,7 @@ private slots:
         conversation(true,true);
         const auto all=p.groupRows;
         const auto key=room+"/msg8";
-        const auto preview=p.filePreviews.value(key);
+        const auto preview=picture();
         auto gap=[&]() {
             if (p.groupRows.isEmpty()) return -1.0;
             auto *entry=bubble(p.groupRows.last().value("id").toString());
@@ -1470,6 +1500,17 @@ private slots:
             const auto first=view->grabWindow();
             QVERIFY(!first.isNull());
             if (!folder.isEmpty() && !name.isEmpty()) QVERIFY(first.save(folder+"/"+name+"-first.png"));
+            if (name=="expanded") {
+                auto *photo=locate("openImage");
+                QVERIFY(photo);
+                auto *image=photo->property("contentItem").value<QQuickItem *>();
+                QVERIFY(image);
+                const auto center=image->mapToScene(image->boundingRect().center())*view->devicePixelRatio();
+                const auto color=first.pixelColor(center.toPoint());
+                qInfo()<<"preview first"<<image->property("status")<<color;
+                QCOMPARE(image->property("status").toInt(),1);
+                QVERIFY(color.red()<232);
+            }
             if (qAbs(gap())>1.0) {
                 qInfo()<<"bottom gap"<<name<<gap()<<stream->property("topMargin")<<stream->property("contentHeight");
                 ++displaced;
@@ -1493,7 +1534,7 @@ private slots:
                     bubble("msg8")->parentItem()->opacity()>=1.0);
         shot("incoming");
         p.authenticatedFiles.insert(key);
-        p.filePreviews.insert(key,preview);
+        QVERIFY(p.filePreviews.insert(key,preview));
         p.refresh();
         check("expanded");
         if (QTest::currentTestFailed()) return;

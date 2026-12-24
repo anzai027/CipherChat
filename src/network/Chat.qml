@@ -555,12 +555,12 @@ ApplicationWindow {
         property string dataUrl
         property string sizeLabel
         function showImage(note) {
-            if (!win.openSession || !note.fileVerified || !note.filePreview) return
+            if (!win.openSession || !note.fileVerified || !note.fileSource) return
             title=note.body
             toast.text=""
             zoom=1
             sizeLabel=t.sizeLabel(note.bytes)
-            dataUrl=note.filePreview
+            dataUrl=note.fileSource
             open()
         }
         function hide() { dataUrl=""; title=""; close() }

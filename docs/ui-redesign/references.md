@@ -39,3 +39,8 @@
 - 连接表单用 [QHostAddress::setAddress](https://doc.qt.io/qt-6/qhostaddress.html#setAddress) 识别第六版互联网地址（IPv6），用 [TextInput](https://doc.qt.io/qt-6/qml-qtquick-textinput.html) 的输入和回车事件切换焦点。纯本地拆分，证书选择、信任和连接仍用原有流程。
 - 参照 [Qt Quick Dialog 的 accept、done 和 close 的区别](https://doc.qt.io/qt-6/qml-qtquick-controls-dialog.html#done-method)，仅在明确接受后重新发送，Esc 关闭和点击空白不发送。
 - 依据 [Qt 6.12.1 的显示刷新服务](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/rhi/qdxgivsyncservice.cpp#L90-L98)、[Windows 窗口更新](https://github.com/qt/qtbase/blob/v6.12.1/src/plugins/platforms/windows/qwindowswindow.cpp#L3812-L3857)和[平台计时器](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/kernel/qplatformwindow.cpp#L730-L748)，对照测试刷新通知缺失。只在 Windows 的 Qt 6.12 系列、没有手工设置时，用 [qputenv](https://doc.qt.io/qt-6/qtenvironmentvariables.html#qputenv) 在应用启动之前选择计时请求。视觉夹具通过 [Qt Test 的 initMain](https://doc.qt.io/qt-6/qtest-overview.html) 走同一入口。该环境开关属实现细节，换 Qt 版本要重新验证。未链接 Qt 私有接口，未引入第三方代码。
+
+## 已保存图片的预览
+
+- 按 [Qt Quick 图片提供器](https://doc.qt.io/qt-6/qquickimageprovider.html)和 [QML 引擎的所有权约定](https://doc.qt.io/qt-6/qqmlengine.html#addImageProvider)，仅给当前窗口的引擎注册本地小图。小图使用数字索引，不包含路径或聊天标识。界面图片关闭引擎缓存，打开、缩放、关闭均使用同一张已解码小图。
+- 依据 [QImageReader 的尺寸与格式检查](https://doc.qt.io/qt-6/qimagereader.html)和 [QHash 的删除接口](https://doc.qt.io/qt-6/qhash.html)，限制图片体积、尺寸和保留数量。只接收原有附件流程校验并导出后的缩略图，不从远端加载用户资料。无新增依赖。
