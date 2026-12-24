@@ -330,20 +330,45 @@ QVariantList Panel::groupFriends() const {
     for (const auto &row : details) rows.append(row);
     return rows;
 }
-void Panel::configure(QString key,bool pinned,bool muted) {
-    if (!accountMode || suspended || state!="online") return;
+QVariantMap Panel::conversation(const QString &key) const {
+    if (!accountMode || suspended || state!="online") return {};
     for (int i=0;i<inbox.rowCount();++i) {
         const auto item=inbox.data(inbox.index(i),Qt::UserRole).toMap();
         if (item.value("key")!=key) continue;
         const bool group=item.value("group").toBool();
-        const auto id=item.value(group ? "room" : "account").toString();
-        if (id.isEmpty() || (group && !item.value("joined").toBool())) return;
-        QMetaObject::invokeMethod(worker,[this,id,pinned,muted,group]{
-            if (group) wire->groupSettings(id,pinned,muted);
-            else wire->historySettings(id,pinned,muted);
-        });
-        return;
+        if (group && !item.value("joined").toBool()) return {};
+        if (item.value(group ? "room" : "account").toString().isEmpty()) return {};
+        return item;
     }
+    return {};
+}
+void Panel::configure(QString key,bool pinned,bool muted) {
+    const auto item=conversation(key);
+    if (item.isEmpty()) return;
+    const bool group=item.value("group").toBool();
+    const auto id=item.value(group ? "room" : "account").toString();
+    QMetaObject::invokeMethod(worker,[this,id,pinned,muted,group]{
+        if (suspended.load()) return;
+        if (group) wire->groupSettings(id,pinned,muted);
+        else wire->historySettings(id,pinned,muted);
+    });
+}
+void Panel::markRead(QString key) {
+    const auto item=conversation(key);
+    if (item.value("unread").toInt()<=0) return;
+    const bool group=item.value("group").toBool();
+    const auto id=item.value(group ? "room" : "account").toString();
+    QMetaObject::invokeMethod(worker,[this,id,group]{
+        if (suspended.load()) return;
+        if (group) wire->groupSeen(id);
+        else wire->historySeen(id);
+    });
+}
+void Panel::clearConversation(QString key) {
+    const auto item=conversation(key);
+    if (item.isEmpty()) return;
+    const bool group=item.value("group").toBool();
+    clear(item.value(group ? "room" : "account").toString(),group);
 }
 void Panel::settings(bool pinned,bool muted) {
     if (accountMode && !peer.isEmpty()) QMetaObject::invokeMethod(worker,[this,id=peer,pinned,muted,group=roomSelected]{
@@ -541,13 +566,23 @@ void Panel::searchHistory(QString search,bool more) {
     });
 }
 void Panel::clearHistory() {
-    if (!accountMode || peer.isEmpty()) return;
-    QMetaObject::invokeMethod(worker,[this,id=peer,group=roomSelected]{
+    if (accountMode && !suspended && !peer.isEmpty()) clear(peer,roomSelected);
+}
+void Panel::clear(const QString &id,bool group) {
+    QMetaObject::invokeMethod(worker,[this,id,group]{
+        if (suspended.load()) return;
         const bool cleared=group ? wire->groupClear(id) : wire->historyClear(id);
         QMetaObject::invokeMethod(this,[this,id,cleared,group]{
             if (!cleared) { notice="历史记录无法删除"; emit changed(); return; }
             if (!group) history.removeIf([&](const auto &row){return row.value("account")==id && !row.value("pending").toBool();});
-            if (id==peer && roomSelected==group) { cursor=searchCursor=0; term.clear(); matches.clear(); }
+            if (id==peer && roomSelected==group) {
+                cursor=searchCursor=0;
+                term.clear(); matches.clear(); boundary.clear(); incoming=0;
+                quote.clear(); quoted.clear();
+            }
+            const auto prefix=id+"/";
+            authenticatedFiles.removeIf([&](const auto &key){return key.startsWith(prefix);});
+            filePreviews.removeIf([&](auto it){return it.key().startsWith(prefix);});
             refresh();
         });
     });

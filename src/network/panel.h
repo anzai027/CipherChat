@@ -81,6 +81,8 @@ public:
     Q_INVOKABLE void olderHistory();
     Q_INVOKABLE void searchHistory(QString search,bool more=false);
     Q_INVOKABLE void clearHistory();
+    Q_INVOKABLE void markRead(QString key);
+    Q_INVOKABLE void clearConversation(QString key);
     Q_INVOKABLE void configure(QString key,bool pinned,bool muted);
     Q_INVOKABLE void settings(bool pinned,bool muted);
     Q_INVOKABLE void quoteMessage(QString id,QString text);
@@ -106,6 +108,9 @@ public:
     Q_INVOKABLE void sendFile(const QUrl &source);
     Q_INVOKABLE void saveFile(QString id,const QUrl &target);
     Q_INVOKABLE void cancelFile();
+    Q_INVOKABLE void dismissFile() {
+        if (!fileBusy && !fileRetry) { fileStatus.clear(); emit changed(); }
+    }
     Q_INVOKABLE void retryFile();
 signals:
     void banner(QString text);
@@ -122,6 +127,8 @@ private:
     void accountAction(QString type,QJsonObject fields);
     void load(qint64 before);
     void loadGroup(qint64 before,bool live=false);
+    QVariantMap conversation(const QString &key) const;
+    void clear(const QString &id,bool group);
     void seen();
     bool room();
     Art images;

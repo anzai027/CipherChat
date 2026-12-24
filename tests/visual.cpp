@@ -218,6 +218,96 @@ class VisualTest : public QObject {
         return model->data(model->index(n),Qt::UserRole).toMap();
     }
 
+    QQuickItem *locate(const QString &name,QQuickItem *parent=nullptr) const {
+        if (!parent) parent=view->contentItem();
+        for (auto *item:parent->childItems()) {
+            if (!item->isVisible()) continue;
+            if (item->objectName()==name) return item;
+            if (auto *child=locate(name,item)) return child;
+        }
+        return nullptr;
+    }
+
+    void escape(QObject *popup) {
+        QVERIFY(popup);
+        QTest::keyClick(view,Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+    }
+
+    void click(QQuickItem *item) {
+        QVERIFY(item);
+        const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
+        QTest::mouseClick(view,Qt::LeftButton,{},point);
+    }
+
+    void context(QPoint point) {
+        QContextMenuEvent menu(QContextMenuEvent::Mouse,point,view->mapToGlobal(point));
+        QCoreApplication::sendEvent(view,&menu);
+    }
+
+    QQuickItem *bubble(QString id) const {
+        for (auto *b:bubbles())
+            if (b->property("note").toMap().value("id")==id) return b;
+        return nullptr;
+    }
+
+    void drag(QMimeData &data) {
+        const auto path=temp.filePath(QStringLiteral("沿湖步道.png"));
+        const auto path2=temp.filePath(QStringLiteral("集合地点.txt"));
+        QVERIFY(landscape().save(path));
+        QFile file(path2);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("trail");
+        file.close();
+        data.setUrls({QUrl::fromLocalFile(path),QUrl::fromLocalFile(path2)});
+        QDragEnterEvent enter(QPoint(40,60),Qt::CopyAction,&data,Qt::LeftButton,{});
+        QCoreApplication::sendEvent(view,&enter);
+        QVERIFY(enter.isAccepted());
+    }
+
+    void record(QString clip,int ms=720) {
+        if (folder.isEmpty() || !qEnvironmentVariableIsSet("CIPHERCHAT_FILM")) return;
+        const auto path=folder+"/frames/"+clip;
+        QVERIFY(QDir().mkpath(path));
+        QList<QPair<qint64,QImage>> frames;
+        QElapsedTimer clock;
+        clock.start();
+        const auto done=QTest::qWaitFor([&]{
+            const auto elapsed=clock.elapsed();
+            if (elapsed>=ms && !frames.isEmpty()) return true;
+            if (!frames.isEmpty() && elapsed-frames.last().first<20) return false;
+            const auto image=view->grabWindow();
+            if (!image.isNull() && (frames.isEmpty() || frames.last().second!=image))
+                frames.append({elapsed,image});
+            return false;
+        },ms+3000);
+        QVERIFY(done);
+        const auto elapsed=clock.elapsed();
+        for (const auto &frame:frames)
+            QVERIFY(frame.second.save(path+"/"+QString::number(frame.first)+".png","PNG",87));
+        QFile duration(path+"/elapsed.txt");
+        QVERIFY(duration.open(QIODevice::WriteOnly));
+        duration.write(QByteArray::number(elapsed));
+        qInfo()<<"clip"<<clip<<frames.size()<<"unique frames in"<<elapsed<<"ms";
+    }
+
+    bool contained(QObject *popup) const {
+        if (!popup || !popup->property("opened").toBool()) return false;
+        const auto *content=popup->property("contentItem").value<QQuickItem *>();
+        if (!content || !content->parentItem()) return false;
+        const auto *frame=content->parentItem();
+        const auto bounds=frame->mapRectToScene(frame->boundingRect());
+        return bounds.width()>0 && bounds.height()>0 &&
+               QRectF(-1,-1,view->width()+2,view->height()+2).contains(bounds);
+    }
+
+    void open(QString name) {
+        auto *popup=find(name);
+        QVERIFY2(popup,qPrintable(name));
+        QVERIFY(QMetaObject::invokeMethod(popup,"open"));
+        QTRY_VERIFY2(contained(popup),qPrintable(name));
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(temp.isValid());
@@ -273,6 +363,10 @@ private slots:
         QVERIFY(b.portrait("p/1").isEmpty());
     }
     void scenes() {
+        view->resize(1280,720);
+        view->setProperty("page","login");
+        panel->state="offline";
+        emit panel->changed();
         shot("login");
         view->setProperty("signup",true);
         shot("register");
@@ -428,6 +522,171 @@ private slots:
         view->resize(1280,720);
         conversation(true,true);
         QTRY_VERIFY(fits());
+    }
+    void navigation() {
+        seed();
+        view->resize(1024,680);
+        view->setProperty("night",false);
+        view->setProperty("page","chat");
+        conversation(true,true);
+        QTRY_VERIFY(stream->property("atYEnd").toBool() && bubble("msg9"));
+        shot("media");
+        record("01-start",520);
+        auto *last=bubble("msg9");
+        auto *menu=last->findChild<QObject *>("messageMenu");
+        QVERIFY(menu);
+        context(last->mapToScene(QPointF(10,10)).toPoint());
+        record("02-message");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(view,Qt::Key_Down);
+        shot("bubble-menu");
+        escape(menu);
+        QTRY_VERIFY(locate("openImage"));
+        click(locate("openImage"));
+        record("03-photo");
+        auto *preview=find("imageViewer");
+        QVERIFY(preview);
+        QTRY_VERIFY(preview->property("opened").toBool());
+        shot("preview");
+        QTest::keyClick(view,Qt::Key_Escape);
+        record("04-close",450);
+        QTRY_VERIFY(!preview->property("visible").toBool());
+        QTRY_VERIFY(preview->property("dataUrl").toString().isEmpty());
+        auto *tile=locate("conversationRow");
+        QVERIFY(tile);
+        auto *options=tile->findChild<QObject *>("conversationMenu");
+        QVERIFY(options);
+        context(tile->mapToScene(tile->boundingRect().center()).toPoint());
+        record("05-list");
+        QTRY_VERIFY(options->property("opened").toBool());
+        shot("list-menu");
+        QTest::mouseClick(view,Qt::LeftButton,{},QPoint(592,95));
+        QTRY_VERIFY(!options->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(view,"showInfo"));
+        record("06-members",850);
+        QTRY_VERIFY(find("members")->property("opened").toBool());
+        shot("group-drawer");
+        QVERIFY(find("members")->property("activeFocus").toBool());
+        QTest::keyClick(view,Qt::Key_Escape);
+        record("07-slide",430);
+        QTRY_VERIFY(!find("members")->property("visible").toBool());
+        QMimeData data;
+        drag(data);
+        record("08-drag",660);
+        shot("drag");
+        QDropEvent drop(QPointF(40,60),Qt::CopyAction,&data,Qt::LeftButton,{});
+        QCoreApplication::sendEvent(view,&drop);
+        record("09-confirm",740);
+        QVERIFY(drop.isAccepted());
+        QTRY_VERIFY(find("confirmFiles")->property("opened").toBool());
+        shot("confirm");
+        escape(find("confirmFiles"));
+        QVERIFY(!panel->fileBusy && panel->queue.isEmpty());
+        conversation(false);
+        record("10-switch",590);
+        QVERIFY(QMetaObject::invokeMethod(view,"showInfo"));
+        record("11-contact",820);
+        QTRY_VERIFY(find("contactDetails")->property("opened").toBool());
+        shot("person");
+        escape(find("contactDetails"));
+        view->setProperty("night",true);
+        record("12-theme",760);
+        shot("evening");
+        auto &p=*panel;
+        p.history.append(note(lin,"我们四点半见！","15:45",15));
+        p.refresh(true);
+        record("13-arrival",630);
+        p.history.append(note(me,"没问题，到时见！","15:46",16,"saved"));
+        p.history.last()["status"]="服务器已保存";
+        p.refresh(true);
+        record("14-send",530);
+        p.history.last()["mark"]="double";
+        p.history.last()["status"]="对方设备已解密";
+        p.refresh();
+        if (auto *sent=bubble("msg16")) {
+            auto *tick=sent->findChild<QQuickItem *>("secondTick");
+            QVERIFY(tick);
+            qInfo()<<"second initial"<<tick->isVisible()<<tick->opacity()<<"active"<<sent->property("animate");
+        }
+        record("15-received",460);
+        p.history.last()["mark"]="read";
+        p.history.last()["status"]="对方已读";
+        p.refresh();
+        record("16-read",800);
+        QTRY_VERIFY(stream->property("atYEnd").toBool());
+        shot("delivered");
+        view->setProperty("night",false);
+        view->resize(1280,720);
+    }
+    void menus() {
+        seed();
+        auto &p=*panel;
+        view->resize(800,600);
+        view->setProperty("night",true);
+        view->setProperty("page","chat");
+        conversation(true,true);
+        QTRY_VERIFY(fits() && stream->property("atYEnd").toBool());
+        auto *last=bubble("msg9");
+        QVERIFY(last);
+        auto *menu=last->findChild<QObject *>("messageMenu");
+        const auto corner=last->mapToScene(QPointF(last->width()-6,last->height()-10)).toPoint();
+        context(corner);
+        QTRY_VERIFY(contained(menu));
+        shot("edge");
+        escape(menu);
+        click(locate("moreChat"));
+        QTRY_VERIFY(contained(find("chatActions")));
+        shot("top-menu");
+        escape(find("chatActions"));
+        open("members");
+        click(locate("groupTools"));
+        QTRY_VERIFY(contained(find("groupActions")));
+        shot("group-menu");
+        escape(find("groupActions"));
+        escape(find("members"));
+        auto *first=locate("conversationRow");
+        QVERIFY(first);
+        QQuickItem *tile=nullptr;
+        for (auto *row:first->parentItem()->childItems())
+            if (row->property("entry").toMap().value("account")==lin) tile=row;
+        QVERIFY(tile);
+        context(tile->mapToScene(tile->boundingRect().center()).toPoint());
+        auto *list=tile->findChild<QObject *>("conversationMenu");
+        QTRY_VERIFY(contained(list));
+        QVERIFY(locate("markLocal"));
+        shot("unread-menu");
+        click(locate("clearLocal"));
+        auto *clear=find("clearChat");
+        QTRY_VERIFY(contained(clear));
+        QCOMPARE(clear->property("key").toString(),"p/"+lin);
+        QCOMPARE(p.peer,room);
+        shot("clear");
+        escape(clear);
+        QCOMPARE(p.peer,room);
+        QVERIFY(p.queue.isEmpty());
+        view->resize(1024,680);
+        p.fileBusy=true;
+        p.fraction=0.12;
+        p.fileStatus="正在上传 12%";
+        emit p.changed();
+        QTRY_VERIFY(locate("progress"));
+        QTRY_COMPARE(locate("progress")->property("amount").toReal(),0.12);
+        shot("transfer-start");
+        p.fraction=0.76;
+        p.fileStatus="正在上传 76%";
+        emit p.changed();
+        record("17-upload",540);
+        QTRY_COMPARE(locate("progress")->property("amount").toReal(),0.76);
+        shot("transfer");
+        p.fileBusy=false;
+        p.fileRetry=true;
+        p.fileStatus="传输中断 · 连接恢复后可重试原密文";
+        emit p.changed();
+        shot("interrupted");
+        p.fileRetry=false;
+        p.dismissFile();
+        view->setProperty("night",false);
+        view->resize(1280,720);
     }
 };
 QTEST_MAIN(VisualTest)

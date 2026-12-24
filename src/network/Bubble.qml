@@ -11,6 +11,8 @@ Rectangle {
     required property real limit
     property alias editor:words
     property string quote
+    property bool animate:false
+    Component.onCompleted:animate=true
     signal delivery()
     signal preview()
     readonly property bool mine:!!note.mine
@@ -179,6 +181,7 @@ Rectangle {
         MessageStatus {
             t:bubble.t
             visible:bubble.mine && bubble.accounts
+            animate:bubble.animate && !bubble.t.reduced
             mark:bubble.note.mark || "sending"
             explanation:bubble.note.status || "正在发送"
             onClicked:if (bubble.group) bubble.delivery(); else ToolTip.show(explanation,2500)

@@ -35,8 +35,14 @@ class PanelTest : public QObject {
     void shot(QQuickWindow *view,const QString &name,const char *variable="E2EE_EVIDENCE") {
         const auto dir=qEnvironmentVariable(variable);
         if (dir.isEmpty()) return;
-        QTest::qWait(200);
-        const auto image=view->grabWindow();
+        QImage image;
+        int stable=0;
+        QVERIFY(QTest::qWaitFor([&]{
+            const auto next=view->grabWindow();
+            stable=!next.isNull() && next==image ? stable+1 : 0;
+            image=next;
+            return stable>=3;
+        },3000));
         QVERIFY(!image.isNull() && image.save(dir+"/"+name+".png"));
     }
 private slots:
@@ -410,6 +416,30 @@ private slots:
         }
         QVERIFY(found);
         QCOMPARE(banners.size(),0);
+        // 右键操作另一条会话不改变当前阅读对象。
+        carol.select(id(bob));
+        carol.setReading(false);
+        alice.select(id(carol));
+        QTRY_COMPARE(alice.property("trust").toString(),"verified");
+        QVERIFY(alice.send(QStringLiteral("单独标记已读的测试消息")));
+        const auto other=[&] {
+            auto *model=carol.conversations();
+            for (int i=0;i<model->rowCount();++i) {
+                const auto item=model->data(model->index(i),Qt::UserRole).toMap();
+                if (item.value("key")=="p/"+id(alice)) return item;
+            }
+            return QVariantMap{};
+        };
+        QTRY_COMPARE(other().value("unread").toInt(),1);
+        QTRY_COMPARE(last(alice).value("mark").toString(),"double");
+        carol.markRead("p/"+id(alice));
+        QTRY_COMPARE(other().value("unread").toInt(),0);
+        QTRY_COMPARE(last(alice).value("mark").toString(),"read");
+        QCOMPARE(carol.property("peer").toString(),id(bob));
+        QVERIFY(!other().value("preview").toString().isEmpty());
+        carol.clearConversation("p/"+id(alice));
+        QTRY_VERIFY(other().value("preview").toString().isEmpty());
+        QCOMPARE(carol.property("peer").toString(),id(bob));
     }
     void connections() {
         QTemporaryDir temp;
