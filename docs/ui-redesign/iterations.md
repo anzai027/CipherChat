@@ -16,7 +16,7 @@
 
 ## 02 · 会话、头像与三套壁纸
 
-[改前](screenshots/round-01/group.webp) · [改后](screenshots/round-02/group.webp) · [夜间](screenshots/round-02/night.webp) · [自定义照片](screenshots/round-02/portrait.webp)
+[改前](screenshots/round-01/group.webp) · [改后](screenshots/round-02/group.webp) · [夜间](screenshots/round-02/night.webp) · [自定义照片](screenshots/round-02/portrait.webp) · [紧凑](screenshots/round-02/compact.webp) · [等高线](screenshots/round-02/paper2.webp) · [星图](screenshots/round-02/paper3.webp) · [纯色](screenshots/round-02/paper0.webp) · [夜间等高线](screenshots/round-02/dark2.webp) · [夜间星图](screenshots/round-02/dark3.webp) · [夜间纯色](screenshots/round-02/dark0.webp)
 
 - 名单里同样的方块很难凭颜色区分人。群头像只有两个字，末条消息的状态缺失。原来单色聊天区在长宽比大的窗口尤其空。
 - 修改 Avatar、GroupAvatar、Theme、Tool、Glyph、Chat、panel、history、CMakeLists.txt、tests/visual.cpp、tests/history.cpp，新增 art.h、art.cpp、wallpaper.cpp。按账号选色，按文字边界取简称。使用本机受保护的小图和圆形裁切，群头像按 1 至 4 个位置组合。名单固定时间、角标和状态列，显示数据库已有的末条发送状态。
@@ -253,3 +253,13 @@
 - 改 Chat.qml、tests/visual.cpp。26pre 在独立场景重现旧菜单可用。切到登录后 0、44、119、170 毫秒仍能看见“复制文件名”。26a 禁用菜单后仍有淡出，登录初帧和 53 毫秒帧都有残影，稳定和再次打开断言未通过。26b 在中断时直接去掉该次关闭动画，平时照常淡出。测试在最后一条确实进入视区时右击，额外检查离线信号返回时菜单已经不可见。
 - 26b 在断线、转到联系人、更换聊天对象、锁定四种情况验证旧操作不可用，3 项通过，3.67 秒，冒烟 3/3，40.83 秒。1.50 秒视频中，第一组 0、43、114、162 毫秒均无旧菜单，后两组分别看到联系人和新群聊。qa-desktop 硬件绘制 6 项通过，46.94 秒，复查断线 0、80、142、216 毫秒。qa-cpu2 软件绘制 6 项通过，27.17 秒。
 - 自评 15/15/10/10/10/10/10/5/5/8，合计 98。中断时不再混用两个页面的操作，但还需检查设置下拉框、锁口令和文件窗口是否有类似问题。
+
+## 27 · 断线后收起设置和文件窗口
+
+[中断后原状](screenshots/round-27/before.webp) · [现在](screenshots/round-27/after.webp) · [自动锁定](screenshots/round-27/open.webp) · [中断首帧](screenshots/round-27/first.webp) · [改后首帧](screenshots/round-27/gone.webp) · [通知设置](screenshots/round-27/notifications.webp) · [原通知首帧](screenshots/round-27/blocked.webp) · [新首帧](screenshots/round-27/clean.webp)
+
+- 27pre 在应用锁表单中断线，登录页上仍然能操作原表单。Esc 也没有交给该表单。通知选择器最后会收起，但第一帧仍能看到选项。walk-27pre 两个本机账号分别在“另存为”和选择附件时退出，36.92 秒失败，两个窗口都没关闭。测试主动关闭，均未接受文件。
+- 调整 Chat、Selector、tests/visual.cpp、tests/journey.cpp 和 src/network/CMakeLists.txt。中断先关闭会话相关操作，清空文件目标。保留登录页需要的连接和换机确认。设置下拉框保留展开、箭头和悬停动画，关闭时立即移除。新增 ui_exit 检查。确认关闭应用锁时断线，三个口令栏均清空，仍启用应用锁且保留原有 5 分钟设置。
+- 27a 软件绘制 5 项通过、1 项失败，通知选项仍留在首帧。walk-27a 33.02 秒通过，退出时两个文件窗口均关闭，旧的收件人和消息编号清除，没有写入或发送动作。27b 图形加速 2 通过、5 失败，弹窗未打开，下一项复用了旧锁状态。27soft 5 通过、1 失败，仍是通知首帧。增加独立清理、点击范围和帧数诊断。
+- 27c 软件绘制 6 项通过，6.29 秒，冒烟 3/3，105.56 秒。2.43 秒视频中通知的 0、42、129、199 毫秒与锁的 0、72、121、194 毫秒均无旧表单。27d 同一图形后端的基础绘制循环 6 项通过，28.95 秒，默认多线程循环 2 通过、4 失败，79.07 秒。窗口活动且已曝光，弹窗透明度停在零，后 3 项都无新帧。没有修改断言或延时。
+- 自评 15/15/10/10/10/6/10/5/5/7，合计 93。交互目标与隐私清理已通过两端和软件绘制检查，图形加速的弹窗停顿需要进一步定位。

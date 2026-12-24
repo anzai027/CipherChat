@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 ComboBox {
     id:box
     required property var t
+    onVisibleChanged:if (!visible && popup && popup.visible) popup.close()
     implicitWidth:178
     implicitHeight:38
     hoverEnabled:true
@@ -77,6 +78,7 @@ ComboBox {
             NumberAnimation { property:"opacity"; from:0; to:1; duration:box.t.menu; easing.type:box.t.curve }
             NumberAnimation { property:"scale"; from:0.96; to:1; duration:box.t.menu; easing.type:box.t.curve }
         }
-        exit:Transition { NumberAnimation { property:"opacity"; to:0; duration:box.t.press; easing.type:box.t.curve } }
+        // 离开当前页面时不保留旧选项。
+        exit:null
     }
 }

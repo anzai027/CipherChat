@@ -31,6 +31,7 @@ class VisualTest : public QObject {
     QQuickWindow *view = nullptr;
     QQuickItem *stream = nullptr;
     QString folder;
+    int shown=0;
     const QString room = "trail";
     const QString me = "cass";
     const QString lin = "lin";
@@ -322,6 +323,7 @@ class VisualTest : public QObject {
     void click(QQuickItem *item) {
         QVERIFY(item);
         const auto point=item->mapToScene(item->boundingRect().center()).toPoint();
+        QVERIFY2(view->contentItem()->contains(point),qPrintable(item->objectName()));
         QTest::mouseClick(view,Qt::LeftButton,{},point);
     }
 
@@ -426,10 +428,23 @@ private slots:
         stream=view->findChild<QQuickItem *>("conversationMessages");
         QVERIFY(stream);
         QTest::mouseMove(view,QPoint(1,1));
+        if (!folder.isEmpty())
+            connect(view,&QQuickWindow::frameSwapped,this,[this]{ ++shown; });
         qInfo()<<"platform"<<QGuiApplication::platformName()<<"renderer"<<view->rendererInterface()->graphicsApi()
                <<"scale"<<view->devicePixelRatio();
     }
+    void cleanup() {
+        if (!QTest::currentTestFailed()) return;
+        qInfo()<<"Display"<<view->isExposed()<<view->isActive()<<view->visibility()<<"painted"<<shown;
+        for (auto name:{"lockForm","changeDevice","alertSelectPopup","lockDurationPopup"}) {
+            auto *popup=find(name);
+            if (!popup || !popup->property("visible").toBool()) continue;
+            qInfo()<<name<<popup->property("opened")<<popup->property("opacity")
+                   <<popup->property("x")<<popup->property("y")<<popup->property("width")<<popup->property("height");
+        }
+    }
     void init() {
+        shown=0;
         QTest::failOnWarning(QRegularExpression("^DelegateModel::cancel: index out range"));
         QTest::failOnWarning(QRegularExpression("Binding loop detected"));
         QTest::failOnWarning(QRegularExpression(R"(^qrc:/.*\.qml:)"));
@@ -916,6 +931,10 @@ private slots:
         auto &p=*panel;
         const auto secret=QUuid::createUuid().toString();
         QVERIFY(guard->configure({},secret,5,false));
+        const auto restore=qScopeGuard([&]{
+            if (guard->locked()) guard->unlock(secret);
+            if (guard->enabled()) guard->configure(secret,{},0,true);
+        });
         for (const auto &reason:QStringList{"offline","contacts","peer","lock"}) {
             p.state="online";
             p.notice.clear();
@@ -959,6 +978,87 @@ private slots:
         view->setProperty("page","chat");
         seed();
         conversation(false);
+    }
+
+    void privacy_data() {
+        QTest::addColumn<QString>("menu");
+        QTest::newRow("alerts")<<QString("alertSelect");
+        QTest::newRow("lock")<<QString("lockDuration");
+    }
+
+    void privacy() {
+        QFETCH(QString,menu);
+        configured();
+        seed();
+        size(800,600);
+        view->setProperty("page","settings");
+        view->setProperty("night",false);
+        conversation(false);
+        QTRY_VERIFY(locate("privacyLink"));
+        click(locate("privacyLink"));
+        QTRY_VERIFY(locate("alertSelect"));
+        const bool lock=menu=="lockDuration";
+        auto *dialog=find("lockForm");
+        QVERIFY(dialog);
+        if (lock) {
+            click(locate("configureLock"));
+            QTRY_VERIFY(contained(dialog));
+        }
+        const QString label=lock ? "interval" : "notification";
+        QTRY_VERIFY(locate(menu));
+        click(locate(menu));
+        auto *popup=find(menu+"Popup");
+        QTRY_VERIFY(contained(popup));
+        shot(label+"-open");
+        panel->state="offline";
+        emit panel->changed();
+        const bool closed=!popup->property("visible").toBool() && !dialog->property("visible").toBool();
+        record(lock ? "05-secret" : "04-alerts",440);
+        shot(label+"-lost");
+        const bool active=popup->property("visible").toBool();
+        const bool editing=dialog->property("visible").toBool();
+        if (active) escape(popup);
+        if (editing) escape(dialog);
+        QVERIFY(!active);
+        QVERIFY(!editing);
+        QVERIFY(closed);
+        QVERIFY(find("newSecret")->property("text").toString().isEmpty());
+        QVERIFY(!guard->enabled());
+        QVERIFY(!locate("configureLock"));
+    }
+
+    void lockExit() {
+        configured();
+        seed();
+        size(800,600);
+        view->setProperty("page","settings");
+        conversation(false);
+        QTRY_VERIFY(locate("privacyLink"));
+        click(locate("privacyLink"));
+        QTRY_VERIFY(locate("configureLock"));
+        const auto pin=QUuid::createUuid().toString();
+        QVERIFY(guard->configure({},pin,5,false));
+        const auto restore=qScopeGuard([&]{
+            if (guard->enabled()) guard->configure(pin,{},0,true);
+        });
+        click(locate("configureLock"));
+        QTRY_VERIFY(contained(find("lockForm")));
+        find("oldSecret")->setProperty("text",pin);
+        click(locate("replaceSecret"));
+        QTRY_VERIFY(locate("newSecret"));
+        find("newSecret")->setProperty("text",pin);
+        find("repeatSecret")->setProperty("text",pin);
+        click(locate("disableLock"));
+        QTRY_VERIFY(contained(find("confirmUnlock")));
+        panel->state="offline";
+        emit panel->changed();
+        QVERIFY(!find("confirmUnlock")->property("visible").toBool());
+        QVERIFY(!find("lockForm")->property("visible").toBool());
+        for (auto field:{"oldSecret","newSecret","repeatSecret"})
+            QVERIFY(find(field)->property("text").toString().isEmpty());
+        QVERIFY(guard->enabled());
+        QCOMPARE(guard->interval(),5);
+        QVERIFY(guard->configure(pin,{},0,true));
     }
 
     void receipts() {

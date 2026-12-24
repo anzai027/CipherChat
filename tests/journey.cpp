@@ -912,6 +912,44 @@ private slots:
         QCOMPARE(b.message(2).value("mark").toString(),"expired");
         shot("after-expiry");
         end();
+
+        // 两端退出时都不应保留文件操作。
+        begin(a,"leave-save");
+        a.panel.select(b.id());
+        QTRY_VERIFY(a.message(2).value("file").toBool());
+        auto *output=find("exportDialog");
+        QVERIFY(output);
+        QSignalSpy writes(output,SIGNAL(accepted()));
+        QVERIFY(writes.isValid());
+        QVERIFY(QMetaObject::invokeMethod(output,"suggest",Q_ARG(QVariant,QVariant(a.message(2)))));
+        QTRY_VERIFY(output->property("visible").toBool());
+        step.panels<<"exportDialog";
+        a.panel.logout();
+        QTRY_COMPARE(a.state(),"offline");
+        const bool saving=output->property("visible").toBool();
+        if (saving) QVERIFY(QMetaObject::invokeMethod(output,"close"));
+        QCOMPARE(writes.count(),0);
+        end();
+
+        begin(b,"leave-picker");
+        click("attachmentPicker");
+        auto *input=find("chooseFile");
+        QVERIFY(input);
+        QTRY_VERIFY(input->property("visible").toBool());
+        step.panels<<"chooseFile";
+        QSignalSpy sends(input,SIGNAL(accepted()));
+        QVERIFY(sends.isValid());
+        b.panel.logout();
+        QTRY_COMPARE(b.state(),"offline");
+        const bool picking=input->property("visible").toBool();
+        if (picking) QVERIFY(QMetaObject::invokeMethod(input,"close"));
+        QCOMPARE(sends.count(),0);
+        end();
+        qInfo()<<"Pending at logout"<<saving<<picking;
+        QVERIFY(!saving && !picking);
+        QVERIFY(output->property("destination").toString().isEmpty());
+        QVERIFY(output->property("message").toString().isEmpty());
+        QVERIFY(input->property("target").toString().isEmpty());
     }
 private:
     QQuickItem *groupRow(QQuickItem *parent,bool group=true) const {

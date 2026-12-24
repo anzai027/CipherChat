@@ -216,7 +216,9 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     target_link_libraries(visual_test PRIVATE cipherchat_panel Qt6::Test)
     add_test(NAME cipherchat.visual COMMAND visual_test art contrast scenes layout navigation menus receipts alerts paging
         matrix:800x600 cycles catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
-    set_tests_properties(cipherchat.visual PROPERTIES TIMEOUT 90
+    add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit
+        -o "${CMAKE_BINARY_DIR}/ui_exit-results.txt,txt" -o -,txt)
+    set_tests_properties(cipherchat.visual cipherchat.ui_exit PROPERTIES TIMEOUT 90
         ENVIRONMENT "QT_QUICK_BACKEND=software"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${CMAKE_BINARY_DIR}/cargo/x86_64-pc-windows-msvc/release;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     qt_add_executable(journey_test ../../tests/journey.cpp)

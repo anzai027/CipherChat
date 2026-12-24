@@ -15,9 +15,10 @@ ApplicationWindow {
     title:"CipherChat"
     readonly property var gate:typeof guard==="undefined" ? null : guard
     readonly property bool openSession:!gate || !gate.locked
+    readonly property bool online:openSession && chat.state==="online"
     Connections {
         target:win.gate
-        function onSwitched() { win.openCreated=false; groupForm.saved=null; win.drafts.clear(); body.clear(); picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
+        function onSwitched() { win.openCreated=false; groupForm.saved=null; win.drafts.clear(); body.clear(); picker.close(); connection.close(); win.cancelFiles(); lightbox.hide() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: t.family
@@ -30,7 +31,7 @@ ApplicationWindow {
         property string key
         title:"选择仅在本机显示的头像"
         nameFilters:["图片 (*.png *.jpg *.jpeg)"]
-        onAccepted:if (win.openSession && chat.state==="online") win.savePortrait(key,selectedFile)
+        onAccepted:if (win.online && key) win.savePortrait(key,selectedFile)
     }
     property string photoError
     function savePortrait(key,url) {
@@ -81,7 +82,7 @@ ApplicationWindow {
     }
     Sheet {
         id:connection; objectName:"connection"; anchors.centerIn:parent; modal:true; width:440; padding:22
-        title:"连接设置"
+        title:"连接设置"; guest:true
         onOpened:{ host.forceActiveFocus(); host.selectAll() }
         onClosed:access.focusField()
         contentItem:ColumnLayout {
@@ -173,7 +174,7 @@ ApplicationWindow {
         }
     }
     Sheet {
-        id:handoff; objectName:"changeDevice"; modal:true; anchors.centerIn:parent; width:410
+        id:handoff; objectName:"changeDevice"; guest:true; modal:true; anchors.centerIn:parent; width:410
         title:"确认更换登录设备？"; confirm:true; destructive:true; acceptText:"更换设备"
         ready:win.openSession && win.recovering && host.enabled && !!win.certificate &&
               !!user.text.trim() && !!password.text && recovery.text.trim().length===32
@@ -258,6 +259,7 @@ ApplicationWindow {
     component Sheet: Dialog {
         id:sheet
         property bool side:false
+        property bool guest:false
         property bool confirm:false
         property bool destructive:false
         property bool ready:true
@@ -277,7 +279,8 @@ ApplicationWindow {
         enter:Transition {
             NumberAnimation { property:"opacity"; from:0; to:1; duration:sheet.side ? t.slide : t.popup; easing.type:t.curve }
         }
-        exit:Transition {
+        exit:guest || win.online ? dismissing : null
+        property Transition dismissing:Transition {
             NumberAnimation { property:"opacity"; to:0; duration:sheet.side ? t.appear : t.menu; easing.type:Easing.InCubic }
         }
         Overlay.modal:Rectangle {
@@ -504,11 +507,11 @@ ApplicationWindow {
         onAccepted:if (win.openSession && landing.target===chat.destination()) chat.submitFiles(landing.files,landing.target)
     }
     Native.FileDialog {
-        id: attachmentPicker
+        id:attachmentPicker; objectName:"chooseFile"
         property string target
         title: "选择要发送的文件"
         fileMode: Native.FileDialog.OpenFile
-        onAccepted: if (win.openSession) chat.submitFiles([selectedFile],target)
+        onAccepted:if (win.online && target) chat.submitFiles([selectedFile],target)
     }
     Native.FileDialog {
         id: attachmentExport; objectName:"exportDialog"
@@ -526,7 +529,17 @@ ApplicationWindow {
         }
         title: "另存为 · 保存的文件不受聊天加密保护"
         fileMode: Native.FileDialog.SaveFile
-        onAccepted: if (win.openSession && destination===chat.peer) chat.saveFile(message,selectedFile)
+        onAccepted:if (win.online && message && destination && destination===chat.peer) chat.saveFile(message,selectedFile)
+    }
+    function cancelFiles() {
+        attachmentPicker.target=""
+        attachmentExport.destination=""
+        attachmentExport.message=""
+        portraitPicker.key=""
+        attachmentPicker.close()
+        attachmentExport.close()
+        scanFile.close()
+        portraitPicker.close()
     }
     Sheet {
         id:lightbox; objectName:"imageViewer"
@@ -711,6 +724,7 @@ ApplicationWindow {
         if (body.inputMethodComposing) Qt.inputMethod.reset()
         if (previousPeer) {
             cancelMenu()
+            cancelFiles()
             drafts.delete(previousPeer)
             if (body.text && body.length<=8192 && win.openSession && chat.state==="online") {
                 if (drafts.size>=64) drafts.delete(drafts.keys().next().value)
@@ -762,6 +776,8 @@ ApplicationWindow {
             if (chat.state!=="online" || !win.openSession || (chat.secure && !chat.messageInfo.mark)) deliveryDialog.close()
             if (chat.state!=="online") {
                 win.cancelMenu()
+                win.cancelFiles()
+                disableLock.close(); lockForm.close()
                 toast.text=""; lightbox.hide()
                 win.openCreated=false; groupForm.saved=null
                 details.close(); memberDialog.close(); safety.close(); historyDialog.close()
@@ -1444,7 +1460,7 @@ ApplicationWindow {
             (!replacing || (secret.text.length>=8 && secret.text===repeat.text))
         property bool attempted:false
         function save() {
-            if (!valid || !win.openSession || !win.gate) return
+            if (!valid || !win.online || !win.gate) return
             attempted=true
             if (win.gate.configure(previous.text,replacing ? secret.text : previous.text,
                                    [0,1,5,15,30][duration.currentIndex],false)) close()
@@ -1494,14 +1510,14 @@ ApplicationWindow {
         contentItem:Caption { wrapMode:Text.Wrap; text:"关闭后，这台电脑上的聊天不再需要应用锁口令才能查看。" }
         onAccepted:{
             lockForm.attempted=true
-            if (lockForm.visible && win.gate && win.gate.configure(previous.text,"",0,true)) lockForm.close()
+            if (win.online && lockForm.visible && win.gate && win.gate.configure(previous.text,"",0,true)) lockForm.close()
         }
     }
     Native.FileDialog {
         id:scanFile
         title:"导入通过其他可信方式取得的二维码"
         nameFilters:["图片 (*.png *.jpg *.jpeg)"]
-        onAccepted:if (win.openSession) chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
+        onAccepted:if (win.online && safety.visible) chat.compare(safety.account,safety.digits,selectedFile,channel.checked && safety.visible)
     }
     Connections {
         target:chat
