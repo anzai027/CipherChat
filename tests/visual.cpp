@@ -120,7 +120,8 @@ class VisualTest : public QObject {
         const auto mine=author==me;
         return {{"account",p.peer},{"mine",mine},{"sender",mine?p.nick:p.names.value(author)},
                 {"author",author},{"id",QString("msg%1").arg(index)},{"body",body},
-                {"time",time},{"mark",mine?mark:QString{}},{"status",mine?"已读":""}};
+                {"stamp",QDateTime(QDate::currentDate(),QTime::fromString(time.right(5),"HH:mm")).toMSecsSinceEpoch()},
+            {"time",time},{"mark",mine?mark:QString{}},{"status",mine?"已读":""}};
     }
 
     void conversation(bool group,bool files=false) {
@@ -179,6 +180,42 @@ class VisualTest : public QObject {
         QVERIFY2(settled,qPrintable(name));
         QVERIFY(image.save(folder+"/"+name+".png"));
         qInfo().noquote()<<name<<view->size()<<image.size()<<view->devicePixelRatio();
+    }
+
+    QList<QQuickItem *> bubbles() const {
+        QList<QQuickItem *> items;
+        const auto *content=stream->property("contentItem").value<QQuickItem *>();
+        for (auto *line:content->childItems()) {
+            if (line->objectName()!="messageRow" || !line->isVisible()) continue;
+            auto *bubble=line->findChild<QQuickItem *>("messageBubble");
+            if (!bubble) continue;
+            const auto rect=bubble->mapRectToItem(stream,bubble->boundingRect());
+            if (rect.bottom()>=0 && rect.top()<=stream->height()) items.append(bubble);
+        }
+        return items;
+    }
+
+    bool fits() const {
+        const auto items=bubbles();
+        if (items.isEmpty()) return false;
+        for (auto *bubble:items) {
+            const auto *words=bubble->findChild<QQuickItem *>("messageBody");
+            const auto *time=bubble->findChild<QQuickItem *>("messageStamp");
+            if (!words || !time) return false;
+            const auto body=words->mapRectToItem(bubble,words->boundingRect());
+            const auto stamp=time->mapRectToItem(bubble,time->boundingRect());
+            const auto bounds=bubble->boundingRect().adjusted(-1,-1,1,1);
+            if (body.intersects(stamp) || !bounds.contains(body) || !bounds.contains(stamp) ||
+                words->property("contentWidth").toReal()>words->width()+1.5) return false;
+            const auto box=bubble->mapRectToItem(stream,bubble->boundingRect());
+            if (box.left()<-1 || box.right()>stream->width()+1) return false;
+        }
+        return true;
+    }
+
+    QVariantMap item(int n) const {
+        const auto *model=panel->messages();
+        return model->data(model->index(n),Qt::UserRole).toMap();
     }
 
 private slots:
@@ -243,6 +280,7 @@ private slots:
         seed();
         conversation(true);
         QTRY_COMPARE(stream->property("count").toInt(),8);
+        QTRY_VERIFY(fits());
         shot("group");
         for (int i:{2,3,0}) {
             view->setProperty("wallpaper",i);
@@ -258,6 +296,7 @@ private slots:
         view->setProperty("wallpaper",1);
         view->resize(800,600);
         QTRY_VERIFY(stream->property("atYEnd").toBool());
+        QTRY_VERIFY(fits());
         shot("compact");
         view->resize(1280,720);
         view->setProperty("night",false);
@@ -273,6 +312,7 @@ private slots:
         panel->quoteMessage("msg3",panel->groupRows.at(3).value("body").toString());
         find("composer")->setProperty("text","收到！我把路线存好了。");
         QTRY_VERIFY(stream->property("atYEnd").toBool());
+        QTRY_VERIFY(fits());
         shot("reply");
         find("composer")->setProperty("text","");
         panel->quoteMessage({},{});
@@ -286,6 +326,108 @@ private slots:
         view->setProperty("page","settings");
         shot("settings");
         view->setProperty("page","chat");
+    }
+    void layout() {
+        seed();
+        view->resize(800,600);
+        view->setProperty("night",false);
+        view->setProperty("page","chat");
+        conversation(true);
+        QVERIFY(!item(0).value("divider").toString().isEmpty());
+        QVERIFY(item(0).value("joinedBelow").toBool());
+        QVERIFY(item(1).value("joinedAbove").toBool());
+        QVERIFY(!item(1).value("byline").toBool());
+        QVERIFY(!item(2).value("joinedAbove").toBool());
+        auto &p=*panel;
+        auto &rows=p.groupRows;
+        rows[1]["stamp"]=rows[0]["stamp"].toLongLong()+180001;
+        p.refresh();
+        QVERIFY(!item(1).value("joinedAbove").toBool());
+        rows[1]["stamp"]=rows[0]["stamp"].toLongLong()+100;
+        rows[1]["author"]=yan;
+        p.refresh();
+        QVERIFY(!item(1).value("joinedAbove").toBool());
+        rows[1]["author"]=lin;
+        p.incoming=4;
+        p.refresh();
+        QVERIFY(item(1).value("boundary").toBool());
+        QVERIFY(!item(0).value("joinedBelow").toBool());
+        QVERIFY(item(1).value("byline").toBool());
+        rows[0]["stamp"]=QDateTime(QDate::currentDate().addDays(-1),QTime(23,59)).toMSecsSinceEpoch();
+        rows[0]["time"]="23:59";
+        p.refresh();
+        QCOMPARE(item(0).value("divider"),QStringLiteral("昨天"));
+        QCOMPARE(item(1).value("divider"),QStringLiteral("今天"));
+        QTRY_VERIFY(fits());
+        stream->setProperty("follow",false);
+        QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtBeginning"));
+        QTRY_VERIFY(stream->property("atYBeginning").toBool());
+        shot("unread");
+        auto *down=view->findChild<QQuickItem *>("downToLatest");
+        QVERIFY(down && down->isVisible());
+        QVERIFY(down->mapRectToItem(stream,down->boundingRect()).bottom()<=0);
+        QTest::mouseClick(view,Qt::LeftButton,{},down->mapToScene(down->boundingRect().center()).toPoint());
+        QTRY_VERIFY(stream->property("atYEnd").toBool());
+        stream->setProperty("follow",true);
+        conversation(false);
+        p.history.clear();
+        const auto date=QDate::currentDate().toString("MM-dd ");
+        auto say=[&](QString who,QString body,QString mark="read",QString status="已读") {
+            auto row=note(who,body,date+"15:42",p.history.size(),mark);
+            row["status"]=status;
+            p.history.append(row);
+        };
+        say(lin,"好");
+        say(lin,"🌿  👋🏼  🏔️");
+        say(me,QString("https://example.invalid/trail/")+QString(90,'Z'));
+        say(me,"第一行\n第二行很长，标点和中文要自然换行。\n第三行");
+        say(lin,QString(130,'W'));
+        say(me,"明天见！");
+        p.refresh();
+        QTRY_VERIFY(fits());
+        shot("wrap");
+        auto *editor=view->findChild<QQuickItem *>("composer");
+        QVERIFY(editor);
+        editor->forceActiveFocus();
+        editor->setProperty("text","明天见");
+        editor->setProperty("cursorPosition",3);
+        QTest::keyClick(view,Qt::Key_Return,Qt::ShiftModifier);
+        QTRY_COMPARE(editor->property("text").toString(),QStringLiteral("明天见\n"));
+        editor->setProperty("text",QStringLiteral("沿湖步道\n").repeated(12));
+        QTRY_VERIFY(find("inputBar")->property("height").toReal()>=140 && find("inputBar")->property("height").toReal()<=147);
+        shot("multiline");
+        editor->setProperty("text","");
+        p.history.clear();
+        say(me,"集合点 A","saved","服务器已保存");
+        say(me,"集合点 B","double","对方设备已解密");
+        say(me,"集合点 C");
+        say(me,"这条没发出去","failed","发送失败 · 无法建立会话");
+        p.history.last()["retry"]=true;
+        say(me,"确认中","unknown","送达结果未知 · 可重试");
+        say(me,"上周的路线","expired","服务器密文已过期");
+        say(me,"原设备","invalid","对方设备已更换 · 旧密文失效");
+        p.refresh();
+        QTRY_VERIFY(fits());
+        shot("states");
+        QSignalSpy resets(p.messages(),&QAbstractItemModel::modelReset);
+        QSignalSpy inserts(p.messages(),&QAbstractItemModel::rowsInserted);
+        QSignalSpy edits(p.messages(),&QAbstractItemModel::dataChanged);
+        p.history[0]["mark"]="read";
+        p.refresh();
+        QCOMPARE(edits.count(),1);
+        QCOMPARE(inserts.count(),0);
+        QCOMPARE(resets.count(),0);
+        p.append(lin,note(lin,"收到！","15:43",9));
+        QCOMPARE(inserts.count(),1);
+        QCOMPARE(resets.count(),0);
+        p.history.prepend(note(lin,"较早的消息","15:11",10));
+        p.refresh();
+        QCOMPARE(inserts.count(),1);
+        QCOMPARE(resets.count(),1);
+        QTRY_VERIFY(fits());
+        view->resize(1280,720);
+        conversation(true,true);
+        QTRY_VERIFY(fits());
     }
 };
 QTEST_MAIN(VisualTest)

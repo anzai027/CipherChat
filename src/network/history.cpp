@@ -166,7 +166,7 @@ QVariantMap History::page(const QString &peer,qint64 before,const QString &searc
         }
         rows.prepend(QVariantMap{{"account",peer},{"id",id},{"mine",mine},{"body",text},
                  {"reply",body.value("reply").toString()},{"progress",query.value(4)},
-                 {"time",QDateTime::fromMSecsSinceEpoch(query.value(3).toLongLong()).toString("MM-dd HH:mm")}});
+                 {"stamp",query.value(3)},{"time",QDateTime::fromMSecsSinceEpoch(query.value(3).toLongLong()).toString("MM-dd HH:mm")}});
     }
     return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
 }
@@ -429,7 +429,7 @@ QVariantMap History::groupPage(const QString &room,qint64 before,const QString &
         }
         rows.prepend(QVariantMap{{"account",room},{"id",message},{"sender",sender},{"mine",sender==token(owner)},
              {"body",text},{"reply",body.value("reply").toString()},{"targets",states},
-             {"time",QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong()).toString("MM-dd HH:mm")}});
+             {"stamp",query.value(4)},{"time",QDateTime::fromMSecsSinceEpoch(query.value(4).toLongLong()).toString("MM-dd HH:mm")}});
     }
     return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
 }

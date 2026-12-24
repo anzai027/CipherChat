@@ -1,47 +1,27 @@
 import QtQuick
 import QtQuick.Controls.Basic
+
 AbstractButton {
-    required property var t
     id: receipt
+    required property var t
     required property string mark
     required property string explanation
-    implicitWidth:27; implicitHeight:19
+    objectName:"receipt"
+    implicitWidth:21
+    implicitHeight:20
+    hoverEnabled:true
     Accessible.name:explanation
-    ToolTip.visible:hovered || activeFocus
+    ToolTip.visible:hovered || visualFocus
     ToolTip.text:explanation
     ToolTip.delay:250
-    property color tint:mark==="read" ? (t.dark ? "#69ceff" : "#006cca") :
-                        mark==="failed" || mark==="invalid" ? (t.dark ? "#ff9386" : "#b32c20") : (t.dark ? "#b4bebd" : "#606e72")
-    Behavior on tint { ColorAnimation { duration:t.speed/2 } }
-    onTintChanged: symbol.requestPaint()
-    onMarkChanged: symbol.requestPaint()
-    contentItem: Canvas {
-        id:symbol
-        onPaint:{
-            const p=getContext("2d")
-            p.reset()
-            p.strokeStyle=receipt.tint
-            p.lineWidth=1.9
-            p.lineJoin="round"
-            p.lineCap="round"
-            const m=receipt.mark
-            p.beginPath()
-            if (m==="saved" || m==="read" || m==="double") {
-                p.moveTo(4,12); p.lineTo(10,18); p.lineTo(21,6)
-                if (m!=="saved") { p.moveTo(15,16); p.lineTo(17,18); p.lineTo(28,6) }
-            } else {
-                p.arc(16,12,8,0,Math.PI*2)
-                if (m==="failed") { p.moveTo(16,8); p.lineTo(16,12); p.moveTo(16,16); p.lineTo(16,16.2) }
-                else if (m==="invalid") { p.moveTo(10,18); p.lineTo(22,6) }
-                else if (m==="unknown") {
-                    p.moveTo(13,10); p.bezierCurveTo(13,5,23,8,16,13)
-                    p.moveTo(16,16); p.lineTo(16,16.2)
-                } else {
-                    p.moveTo(16,7); p.lineTo(16,12); p.lineTo(20,14)
-                    if (m==="expired") { p.moveTo(9,19); p.lineTo(23,5) }
-                }
-            }
-            p.stroke()
-        }
+    readonly property bool trouble:["failed","invalid","expired"].includes(mark)
+    property color tint:mark==="read" ? t.read : trouble ? t.danger : mark==="unknown" ? t.warning : t.muted
+    Behavior on tint { ColorAnimation { duration:receipt.t.select; easing.type:receipt.t.curve } }
+    contentItem: Glyph {
+        symbol:({"saved":"tick","double":"ticks","read":"ticks","failed":"alert","invalid":"invalid",
+                 "unknown":"unknown","expired":"expired","sending":"clock"})[receipt.mark] || "unknown"
+        tint:receipt.tint
+        scale:receipt.down ? 0.88 : receipt.hovered || receipt.visualFocus ? 1.1 : 1
+        Behavior on scale { NumberAnimation { duration:receipt.t.press; easing.type:receipt.t.curve } }
     }
 }

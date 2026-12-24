@@ -3,6 +3,7 @@
 #include "attachment.h"
 #include <QStandardPaths>
 #include <QDir>
+#include <QDateTime>
 #include <QRegularExpression>
 
 QVariantMap Panel::suggestion(const QString &name) const {
@@ -65,7 +66,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             refresh();
         });
         connect(wire,&Messenger::groupHistoryChanged,this,[this](const QString &room){
-            if (roomSelected && peer==room) loadGroup(0);
+            if (roomSelected && peer==room) loadGroup(0,true);
         });
         connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
             this->profile=profile.toVariantMap(); nick=profile.value("name").toString(); emit changed();
@@ -459,10 +460,10 @@ void Panel::load(qint64 before) {
         });
     });
 }
-void Panel::loadGroup(qint64 before) {
-    QMetaObject::invokeMethod(worker,[this,id=peer,before]{
+void Panel::loadGroup(qint64 before,bool live) {
+    QMetaObject::invokeMethod(worker,[this,id=peer,before,live]{
         const auto page=wire->groupHistory(id,before);
-        QMetaObject::invokeMethod(this,[this,id,before,page]{
+        QMetaObject::invokeMethod(this,[this,id,before,live,page]{
             if (!roomSelected || peer!=id) return;
             if (page.value("error").toBool()) { notice="群聊历史无法读取"; emit changed(); return; }
             cursor=page.value("next").toLongLong();
@@ -513,7 +514,7 @@ void Panel::loadGroup(qint64 before) {
                 if (reading) seen();
             }
             if (!detailId.isEmpty()) groupDetails(detailId);
-            refresh();
+            refresh(live);
         });
     });
 }
@@ -646,8 +647,13 @@ bool Panel::room() {
 void Panel::append(QString account,QVariantMap row) {
     if (!room()) return;
     fileRow(row);
-    row["account"]=account; row["time"]=QTime::currentTime().toString("HH:mm:ss");
-    history.append(row); refresh();
+    const auto now=QDateTime::currentDateTime();
+    row["account"]=account;
+    row["stamp"]=now.toMSecsSinceEpoch();
+    row["time"]=now.toString("HH:mm:ss");
+    const bool live=peer==account && !roomSelected && !suspended;
+    history.append(row);
+    refresh(live);
 }
 bool Panel::send(QString body) {
     if (Attachment::encoded(body)) return false;
@@ -777,7 +783,7 @@ bool Panel::submit(const QString &body,const QString &reply) {
     QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply]{wire->send(account,body,id,reply);});
     return true;
 }
-void Panel::refresh() {
+void Panel::refresh(bool live) {
     QSet<QString> retained(details.keyBegin(),details.keyEnd());
     for (auto it=statistics.constBegin(); it!=statistics.constEnd(); ++it) retained.insert(it.key());
     QList<QVariantMap> visible, people;
@@ -855,22 +861,36 @@ void Panel::refresh() {
                 break;
             }
     }
-    QString day,author;
-    for (auto &row:rows) {
-        const auto stamp=row.value("time").toString();
-        const auto date=stamp.contains(' ') ? stamp.section(' ',0,0) : QDate::currentDate().toString("MM-dd");
-        const auto writer=row.value("author",row.value("sender")).toString();
+    const auto today=QDate::currentDate();
+    QDate day;
+    qint64 last=0;
+    QString author;
+    bool outgoing=false;
+    for (int i=0;i<rows.size();++i) {
+        auto &row=rows[i];
+        const auto stamp=row.value("stamp").toLongLong();
+        const auto date=stamp>0 ? QDateTime::fromMSecsSinceEpoch(stamp).date() : today;
+        const bool mine=row.value("mine").toBool();
+        if (!roomSelected) row["author"]=mine ? profile.value("account").toString() : peer;
+        const auto writer=row.value("author").toString();
         const bool first=!boundary.isEmpty() && row.value("id")==boundary;
-        row["divider"]=day!=date ? date : QString{};
+        const bool join=!first && day==date && author==writer && mine==outgoing &&
+            last>0 && stamp>=last && stamp-last<=180000;
+        if (day!=date) {
+            row["divider"]=date==today ? QStringLiteral("今天") :
+                date==today.addDays(-1) ? QStringLiteral("昨天") :
+                date.toString(date.year()==today.year() ? "M月d日" : "yyyy年M月d日");
+        }
         row["boundary"]=first;
-        row["byline"]=first || day!=date || author!=writer;
+        row["byline"]=!join;
+        row["joinedAbove"]=join;
+        row["joinedBelow"]=false;
+        if (join) rows[i-1]["joinedBelow"]=true;
         day=date;
+        last=stamp;
         author=writer;
+        outgoing=mine;
     }
-    bool appended=rows.size()==feed.rowCount()+1 && feed.rowCount()>0;
-    for (int i=0;appended && i<feed.rowCount();++i)
-        appended=feed.data(feed.index(i),Qt::UserRole).toMap()==rows.at(i);
-    if (appended) feed.append(rows.last());
-    else feed.replace(rows);
+    feed.present(rows,live && !suspended);
     emit changed();
 }

@@ -116,12 +116,12 @@ signals:
     void groupSent(QString room,QString text,bool accepted);
 private:
     bool submit(const QString &body,const QString &reply);
-    void refresh();
+    void refresh(bool live=false);
     void inspect();
     void append(QString account,QVariantMap row);
     void accountAction(QString type,QJsonObject fields);
     void load(qint64 before);
-    void loadGroup(qint64 before);
+    void loadGroup(qint64 before,bool live=false);
     void seen();
     bool room();
     Art images;

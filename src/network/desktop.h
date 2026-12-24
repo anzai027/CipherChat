@@ -11,6 +11,7 @@ public:
     }
     QHash<int,QByteArray> roleNames() const override { return {{Qt::UserRole, "entry"}}; }
     void reconcile(const QList<QVariantMap> &items);
+    void present(const QList<QVariantMap> &items,bool live);
     void replace(const QList<QVariantMap> &items);
     void append(const QVariantMap &item);
     void update(int index, const QVariantMap &item);

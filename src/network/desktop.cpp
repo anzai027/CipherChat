@@ -26,6 +26,25 @@ void Rows::reconcile(const QList<QVariantMap> &items) {
     }
 }
 
+// 只为实时追加发出插入信号，补历史和换会话保持静态。
+void Rows::present(const QList<QVariantMap> &items,bool live) {
+    if (items.size()<rows.size() || (!live && items.size()!=rows.size())) return replace(items);
+    for (int i=0;i<rows.size();++i) {
+        const auto &old=rows.at(i);
+        const auto &next=items.at(i);
+        if (old.value("id")!=next.value("id") || old.value("account")!=next.value("account") ||
+            old.value("mine")!=next.value("mine") || old.value("author")!=next.value("author"))
+            return replace(items);
+    }
+    for (int i=0;i<rows.size();++i)
+        if (rows.at(i)!=items.at(i)) update(i,items.at(i));
+    if (items.size()>rows.size()) {
+        beginInsertRows({},rows.size(),items.size()-1);
+        rows.append(items.mid(rows.size()));
+        endInsertRows();
+    }
+}
+
 void Rows::replace(const QList<QVariantMap> &items) {
     if (rows == items) return;
     beginResetModel();

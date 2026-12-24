@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property bool openSession:!gate || !gate.locked
     Connections {
         target:win.gate
-        function onSwitched() { picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close() }
+        function onSwitched() { picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: t.family
@@ -214,12 +214,18 @@ ApplicationWindow {
             else chat.submitFiles(files,target)
         }
         Rectangle {
-            anchors.fill:parent; visible:opacity>0; opacity:landing.containsDrag ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration:motion.hover } }
-            color:Qt.alpha(t.canvas,0.94); border.width:3; border.color:t.accent
+        objectName:"dropShade"
+        anchors.fill:parent; visible:opacity>0; opacity:landing.containsDrag ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration:motion.select; easing.type:t.curve } }
+        color:Qt.alpha(t.canvas,0.95)
+        Rectangle {
+            anchors.fill:parent; anchors.margins:16; color:"transparent"
+            border.width:2; border.color:landing.issue ? t.warning : t.accent; radius:t.dialog
+        }
             Column {
                 anchors.centerIn:parent; spacing:12
-                Label { anchors.horizontalCenter:parent.horizontalCenter; text:"⇧"; font.pixelSize:54; color:t.accent }
+            Glyph { anchors.horizontalCenter:parent.horizontalCenter; width:44; height:44
+                symbol:landing.issue ? "alert" : "upload"; tint:landing.issue ? t.warning : t.accent }
                 Heading { anchors.horizontalCenter:parent.horizontalCenter; text:landing.issue || "松开以发送文件" }
                 Label { width:Math.min(win.width-80,400); horizontalAlignment:Text.AlignHCenter; elide:Text.ElideRight; textFormat:Text.PlainText
                     text:landing.label+"  ·  "+landing.files.length+" 个文件" }
@@ -227,11 +233,23 @@ ApplicationWindow {
         }
     }
     Sheet {
-        id:batch; anchors.centerIn:parent; modal:true; width:380
+        id:batch; objectName:"confirmFiles"; anchors.centerIn:parent; modal:true; width:380
         title:"确认发送附件"
         standardButtons:Dialog.Ok | Dialog.Cancel
-        contentItem:Label { textFormat:Text.PlainText; text:"向 "+landing.label+" 发送 "+landing.files.length+" 个文件？" }
-        onAccepted:chat.submitFiles(landing.files,landing.target)
+        contentItem:Column {
+            spacing:8
+            Label { width:parent.width; textFormat:Text.PlainText; wrapMode:Text.Wrap
+                text:"向 "+landing.label+" 发送 "+landing.files.length+" 个文件？" }
+            Repeater {
+                model:batch.visible ? landing.files : []
+                delegate:Caption {
+                    required property var modelData
+                    width:parent.width; elide:Text.ElideMiddle
+                    text:decodeURIComponent(String(modelData).split("/").pop())
+                }
+            }
+        }
+        onAccepted:if (win.openSession && landing.target===chat.destination()) chat.submitFiles(landing.files,landing.target)
     }
     Native.FileDialog {
         id: attachmentPicker
@@ -257,6 +275,31 @@ ApplicationWindow {
         title: "另存为 · 导出文件不受本地加密历史保护"
         fileMode: Native.FileDialog.SaveFile
         onAccepted: if (win.openSession && destination===chat.peer) chat.saveFile(message,selectedFile)
+    }
+    Sheet {
+        id:lightbox; objectName:"imageViewer"
+        anchors.centerIn:parent
+        width:Math.min(610,win.width-80)
+        height:Math.min(474,win.height-64)
+        modal:true
+        property string dataUrl
+        function showImage(note) {
+            if (!win.openSession || !note.fileVerified || !note.filePreview) return
+            title=note.body
+            dataUrl=note.filePreview
+            open()
+        }
+        function hide() { dataUrl=""; title=""; close() }
+        onClosed:{dataUrl="";title=""}
+        background:Rectangle { color:t.panel; radius:t.dialog }
+        contentItem:ColumnLayout {
+            Image { source:lightbox.dataUrl; Layout.fillHeight:true; Layout.fillWidth:true
+                fillMode:Image.PreserveAspectFit; cache:false; smooth:true }
+            RowLayout {
+                Caption { text:"已认证的本机缩略图"; Layout.fillWidth:true }
+                Action { text:"关闭"; onClicked:lightbox.close() }
+            }
+        }
     }
     function showDelivery(id) {
         chat.groupDetails(id)
@@ -338,7 +381,7 @@ ApplicationWindow {
         function onChanged() {
             if (win.previousPeer!==chat.peer) {
                 if(win.previousPeer){
-                    details.close();memberDialog.close();historyDialog.close()
+                    details.close();memberDialog.close();historyDialog.close();lightbox.hide()
                     clearDialog.close();relation.close();groupConfirm.close();resendGroup.close()
                 }
                 win.previousPeer=chat.peer
@@ -348,7 +391,7 @@ ApplicationWindow {
                 prefsNet.username=chat.profile.username
                 prefsNet.sync()
             }
-            if (chat.state === "offline") body.clear()
+            if (chat.state === "offline") { body.clear(); lightbox.hide() }
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
         }
     }
@@ -989,6 +1032,14 @@ ApplicationWindow {
                         }
                         onClicked:win.showInfo()
                     }
+                    Icon {
+                        objectName:"downToLatest"
+                        enabled:!stream.atYEnd && stream.count>0 && stream.contentHeight>stream.height
+                        visible:opacity>0; opacity:enabled ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration:t.select; easing.type:t.curve } }
+                        symbol:"down"; tint:t.accent; text:"回到最新"
+                        onClicked:{ stream.follow=true; stream.positionViewAtEnd() }
+                    }
                     Icon { symbol:"search"; text:"搜索记录"; visible:chat.accounts && !!chat.peer && (!win.inGroup || !chat.group.invited); onClicked:historyDialog.open() }
                     Icon { symbol:"ellipsis"; objectName:"openDetails"; text:"会话详情"; visible:chat.accounts && !!chat.peer; onClicked:win.showInfo() }
                     }
@@ -1008,7 +1059,7 @@ ApplicationWindow {
                 ColumnLayout {
                     visible:win.inGroup && (!chat.group.canSend || (!!chat.notice && chat.notice!=="contact_updated"))
                     Layout.fillWidth:true; Layout.leftMargin:20; Layout.rightMargin:20; Layout.topMargin:8
-                    Caption { visible:win.inGroup && !chat.group.canSend; Layout.fillWidth:true; wrapMode:Text.Wrap
+                    Caption { visible:win.inGroup && !chat.group.invited && !chat.group.canSend; Layout.fillWidth:true; wrapMode:Text.Wrap
                         text:!win.inGroup ? "" : chat.group.invited ? "你收到一条已签名的入群邀请" :
                              chat.group.dissolved ? "此群已解散，保留已收到的本地历史" :
                              !chat.group.joined ? "你已离开此群" : chat.group.canSend ?
@@ -1043,15 +1094,15 @@ ApplicationWindow {
                         }
                     }
                     ListView {
-                        id:stream; reuseItems:false; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"
+                        id:stream; reuseItems:true; boundsBehavior:Flickable.StopAtBounds; objectName:"conversationMessages"
                         anchors.fill:parent
                         anchors.leftMargin:Math.max(win.inset,(parent.width-1040)/2)
                         anchors.rightMargin:anchors.leftMargin
-                        anchors.topMargin:12; anchors.bottomMargin:12
-                        spacing:10; clip:true
+                        anchors.topMargin:4; anchors.bottomMargin:8
+                        spacing:0; clip:true
+                        ScrollBar.vertical:ScrollBar { width:6; policy:ScrollBar.AsNeeded }
                         model:chat.messages
-                        NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.65; to:1; duration:motion.appear }
-                        add:Transition { NumberAnimation { property:"opacity"; from:0; to:1; duration:motion.appear } }
+                        NumberAnimation { id:switcher; target:stream; property:"opacity"; from:0.8; to:1; duration:motion.appear; easing.type:t.curve }
                         function settle(){ if(follow){forceLayout(); if(contentHeight<=height) positionViewAtBeginning(); else positionViewAtEnd()} }
                         onContentHeightChanged:Qt.callLater(settle)
                         onHeightChanged:Qt.callLater(settle)
@@ -1096,11 +1147,45 @@ ApplicationWindow {
                         delegate: Item {
                             required property var entry
                             id:line; objectName:"messageRow"
-                            width:stream.width; height:bubble.height+labels.height
+                            required property int index
+                            readonly property bool member:win.inGroup && !entry.mine
+                            readonly property int gap:entry.joinedAbove ? 3 : 10
+                            width:stream.width; height:bubble.y+bubble.height
+                            transform:Translate { id:lift }
+                            ParallelAnimation {
+                                id:arrival
+                                NumberAnimation { target:line; property:"opacity"; from:0.22; to:1; duration:t.appear; easing.type:t.curve }
+                                NumberAnimation { target:lift; property:"y"; from:9; to:0; duration:t.appear; easing.type:t.curve }
+                            }
+                            ListView.onAdd:if (stream.follow && win.visible && win.visibility!==Window.Minimized &&
+                                win.openSession && win.page==="chat" && !t.reduced) arrival.restart()
+                            ListView.onPooled:{
+                                arrival.stop(); opacity=1; lift.y=0
+                                bubble.editor.deselect()
+                                if (actions.visible) actions.close()
+                            }
                             Column {
-                                id:labels; width:parent.width; height:implicitHeight
-                                Caption { visible:!!entry.divider; anchors.horizontalCenter:parent.horizontalCenter; text:entry.divider||""; padding:6 }
-                                Caption { visible:!!entry.boundary; anchors.horizontalCenter:parent.horizontalCenter; text:"以下为未读消息"; color:t.accent; padding:6 }
+                                id:labels; width:parent.width
+                                topPadding:entry.divider && line.index>0 ? 11 : 0
+                                Caption {
+                                    visible:!!entry.divider; anchors.horizontalCenter:parent.horizontalCenter
+                                    text:entry.divider||""; topPadding:5; bottomPadding:5; leftPadding:13; rightPadding:13
+                                    background:Rectangle { radius:14; color:Qt.alpha(t.panel,0.83) }
+                                }
+                                Item {
+                                    width:parent.width; height:30; visible:!!entry.boundary
+                                    Rectangle { width:parent.width; height:1; y:15; color:Qt.alpha(t.accent,0.22) }
+                                    Caption { anchors.centerIn:parent; text:"以下为未读消息"; color:t.accent; leftPadding:12; rightPadding:12
+                                        background:Rectangle { radius:6; color:t.paper } }
+                                }
+                            }
+                            Loader {
+                                active:line.member && !entry.joinedBelow
+                                width:34; height:34; anchors.bottom:parent.bottom
+                                sourceComponent:Avatar {
+                                    t:win.colors; key:entry.author ? "p/"+entry.author : ""
+                                    name:entry.sender || ""; glyph:entry.avatar || ""
+                                }
                             }
                             activeFocusOnTab:true
                             Keys.onMenuPressed:actions.popup()
@@ -1108,19 +1193,26 @@ ApplicationWindow {
                             HoverHandler { id:over }
                             Icon {
                                 symbol:"ellipsis"; text:"消息操作"; objectName:"messageMore"
-                                x:entry.mine ? bubble.x-width : bubble.width
+                                x:entry.mine ? bubble.x-width : bubble.x+bubble.width
                                 y:bubble.y; visible:over.hovered || line.activeFocus || activeFocus
                                 onClicked:actions.popup()
                             }
-                            Rectangle {
-                                y:labels.height
+                            Bubble {
+                                id:bubble
+                                t:win.colors; note:entry; group:win.inGroup; accounts:chat.accounts
+                                y:labels.height+line.gap
+                                x:entry.mine ? parent.width-width : line.member ? 42 : 0
+                                limit:Math.min(576,parent.width*0.78,parent.width-(line.member ? 82 : 40))
+                                quote:chat.accounts && entry.reply ? chat.reference(entry.reply) : ""
+                                onDelivery:win.showDelivery(entry.id)
+                                onPreview:lightbox.showImage(entry)
                                 border.color:line.visualFocus ? t.accent : "transparent"
                                 ContextMenu.menu: PopupList {
                                     id:actions; objectName:"messageMenu"
                                     Choice { symbol:"reply"; text:"回复"; visible:chat.accounts && !!entry.id && (!win.inGroup || !!chat.group.joined)
                                         onTriggered:{chat.quoteMessage(entry.id,entry.body);body.forceActiveFocus()} }
-                                    Choice { symbol:"copy"; objectName:"copyMessage"; text:words.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
-                                        onTriggered:{if(!words.selectedText)words.selectAll();words.copy();words.deselect()} }
+                                    Choice { symbol:"copy"; objectName:"copyMessage"; text:bubble.editor.selectedText?"复制选中内容":entry.file?"复制文件名":"复制"
+                                        onTriggered:{if(!bubble.editor.selectedText)bubble.editor.selectAll();bubble.editor.copy();bubble.editor.deselect()} }
                                     Choice { symbol:"folder"; text:"另存为"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
                                         onTriggered:attachmentExport.suggest(entry) }
                                     Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试密文"; onTriggered:chat.retry(entry.id) }
@@ -1128,47 +1220,9 @@ ApplicationWindow {
                                         onTriggered:{if(win.inGroup){resendGroup.message=entry.id;resendGroup.open()}else chat.resend(entry.id)} }
                                     Choice { symbol:"shield-check"; visible:win.inGroup && !!entry.mine; text:"送达详情"; onTriggered:win.showDelivery(entry.id) }
                                 }
-                                id:bubble; objectName:"messageBubble"; anchors.right:entry.mine ? parent.right : undefined
-                                width:Math.min(parent.width-40,parent.width*0.81,Math.max(entry.file ? 312 : entry.reply || entry.retry ? 220 : 88,words.implicitWidth+28,byline.visible?byline.implicitWidth+58:0))
-                                height:inside.implicitHeight+14; color:entry.mine ? t.sent : t.received; radius:10
-                                ColumnLayout {
-                                    id:inside; anchors.left:parent.left; anchors.right:parent.right; anchors.margins:12; y:7; spacing:2
-                                    RowLayout {
-                                        visible:win.inGroup && !entry.mine && !!entry.byline
-                                        Avatar { t:win.colors; implicitWidth:24; key:entry.author ? "p/"+entry.author : ""; name:entry.sender; glyph:entry.avatar || "" }
-                                        Caption { id:byline; text:entry.sender||""; elide:Text.ElideRight; Layout.fillWidth:true }
-                                    }
-                                    Caption { visible:chat.accounts && !!entry.reply; leftPadding:8; color:t.accent; background:Rectangle { width:3; color:t.accent } text:visible ? "↳ "+chat.reference(entry.reply) : ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
-                                    TextEdit { id:words; activeFocusOnTab:false; objectName:"messageBody"; readOnly:true; selectByMouse:true; font:win.font; text:entry.body; textFormat:TextEdit.PlainText; wrapMode:Text.Wrap; Layout.fillWidth:true; color:t.ink }
-                                    Caption { visible:!!entry.file; text:visible ?
-                                        Qt.locale().formattedDataSize(entry.bytes)+" · "+entry.media+(entry.fileVerified ? " · 已认证保存" : "") : ""
-                                        wrapMode:Text.Wrap; Layout.fillWidth:true }
-                                    Image { visible:!!entry.file && !!entry.filePreview; source:visible ? entry.filePreview : ""
-                                        cache:false; fillMode:Image.PreserveAspectFit
-                                        Layout.preferredWidth:Math.min(248,bubble.width-24); Layout.preferredHeight:visible ? 156 : 0 }
-                                    RowLayout {
-                                        Layout.alignment:Qt.AlignRight; spacing:2
-                                        Caption { text:entry.time ? entry.time.split(" ").pop().slice(0,5):""; font.pixelSize:11 }
-                                        MessageStatus { t:win.colors;
-                                            visible:entry.mine && chat.accounts
-                                            mark:entry.mark || "sending"
-                                            explanation:entry.status || "正在发送"
-                                            onClicked:if (win.inGroup) win.showDelivery(entry.id); else ToolTip.show(explanation,2500)
-                                        }
-                                    }
-                                    Caption { visible:entry.mine && (!chat.accounts || ["invalid","failed","unknown","expired"].includes(entry.mark)); text:entry.status || ""; Layout.fillWidth:true; wrapMode:Text.Wrap }
-                                }
                             }
                         }
                     }
-                    Icon { anchors.bottom:parent.bottom; anchors.right:parent.right; anchors.margins:12
-                        visible:!stream.atYEnd && stream.count>0; symbol:"chevron-right"; rotation:90; primary:true; text:"回到最新"
-                        onClicked:{stream.follow=true;stream.positionViewAtEnd()} }
-                }
-                RowLayout {
-                    visible:chat.accounts && !!chat.peer && !!chat.quote; Layout.leftMargin:16; Layout.fillWidth:true
-                    Caption { visible:!!chat.quote; text:visible ? "回复："+chat.quote : ""; Layout.fillWidth:true; elide:Text.ElideRight }
-                    Action { visible:!!chat.quote; text:"取消"; onClicked:chat.quoteMessage("","") }
                 }
                 Action { visible:!!win.dropError; text:win.dropError+"   ×"; onClicked:win.dropError="" }
                 RowLayout {
@@ -1176,7 +1230,7 @@ ApplicationWindow {
                     ProgressBar { visible:chat.accounts && chat.fileBusy; Layout.preferredWidth:84
                         indeterminate:chat.accounts && chat.fraction<0
                         value:chat.accounts ? Math.max(0,chat.fraction) : 0
-                        Behavior on value { NumberAnimation { duration:motion.press } }
+                        Behavior on value { NumberAnimation { duration:motion.press; easing.type:t.curve } }
                     }
                     Caption { Layout.fillWidth:true; text:visible ? chat.fileStatus : ""; wrapMode:Text.Wrap }
                     Action { visible:chat.accounts && chat.fileRetry; enabled:chat.attachments; text:"重试传输"; onClicked:chat.retryFile() }
@@ -1185,13 +1239,31 @@ ApplicationWindow {
                 Rectangle {
                     visible:!!chat.peer && (!win.inGroup || !!chat.group.joined)
                     Layout.fillWidth:true; Layout.margins:Math.max(win.inset,(pages.width-1040)/2); Layout.topMargin:4; Layout.bottomMargin:16
-                    implicitHeight:compose.implicitHeight+16
-                    color:t.panel; radius:14; border.color:body.activeFocus?t.accent:t.line
-                    RowLayout { id:compose; anchors.fill:parent; anchors.margins:8
+                    id:inputBar
+                    objectName:"inputBar"
+                    implicitHeight:compose.height+14+replying.height
+                    color:t.panel; radius:16
+                    border.color:body.activeFocus ? Qt.alpha(t.accent,0.8) : t.line
+                    Behavior on border.color { ColorAnimation { duration:t.hover; easing.type:t.curve } }
+                    RowLayout {
+                        id:replying; visible:chat.accounts && !!chat.quote
+                        x:14; y:4; width:parent.width-22; height:visible ? 42 : 0; spacing:10
+                        Rectangle { implicitWidth:3; implicitHeight:24; radius:2; color:t.accent }
+                        Glyph { symbol:"reply"; tint:t.accent; implicitWidth:17; implicitHeight:17 }
+                        Caption {
+                            Layout.fillWidth:true; elide:Text.ElideRight; maximumLineCount:1; font.pixelSize:t.caption
+                            text:replying.visible ? chat.quote.replace(/[\r\n]+/g," ") : ""
+                        }
+                        Icon { symbol:"x"; text:"取消回复"; size:17; onClicked:{ chat.quoteMessage("",""); body.forceActiveFocus() } }
+                    }
+                    RowLayout {
+                        id:compose; width:parent.width-16; x:8; y:7+replying.height; spacing:5
                     Icon { symbol:"paperclip"; visible:chat.accounts && chat.attachments; text:"附件"; objectName:"attachmentPicker"
+                        Layout.alignment:Qt.AlignBottom
                         enabled:win.canAttach && !chat.fileBusy && !chat.fileRetry; onClicked:{ attachmentPicker.target=chat.destination(); attachmentPicker.open() } }
                     ScrollView {
-                        Layout.fillWidth:true; Layout.preferredHeight:Math.min(104,Math.max(44,body.contentHeight+20)); clip:true
+                        Layout.fillWidth:true; Layout.preferredHeight:Math.min(132,Math.max(38,body.contentHeight+16))
+                        clip:true; ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                         TextArea {
                             ContextMenu.menu: PopupList {
                                 objectName:"editorMenu"
@@ -1200,7 +1272,10 @@ ApplicationWindow {
                                 Choice { symbol:"folder"; text:"粘贴"; visible:body.canPaste; onTriggered:body.paste() }
                                 Choice { symbol:"menu"; text:"全选"; visible:body.length>0; onTriggered:body.selectAll() }
                             }
-                            id:body; padding:11; background: Rectangle { color:"transparent" } objectName:"composer"; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
+                            id:body; objectName:"composer"; padding:8; leftPadding:4; color:t.ink
+                            font.pixelSize:t.message; textFormat:TextEdit.PlainText
+                            selectionColor:t.accent; selectedTextColor:t.solidText; placeholderTextColor:t.muted
+                            background:null; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap
                             Keys.onPressed: event => {
                                 if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier) && !inputMethodComposing) {
                                     event.accepted=true; if (send.enabled) send.clicked()
@@ -1208,7 +1283,9 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Icon { symbol:"send"; primary:true; id:send; objectName:"sendMessage"; text:"发送"; opacity:enabled ? 1 : 0.55
+                    Icon { symbol:"send"; primary:enabled; id:send; objectName:"sendMessage"; text:"发送"
+                        Layout.alignment:Qt.AlignBottom; implicitWidth:38; implicitHeight:38; opacity:enabled ? 1 : 0.52
+                        Behavior on opacity { NumberAnimation { duration:t.hover; easing.type:t.curve } }
                         enabled:!!body.text.trim() && chat.state==="online" && (win.inGroup ? !!chat.group.canSend : !chat.secure || chat.trust==="verified" || chat.trust==="unverified")
                         onClicked:{ if (chat.send(body.text) !== false) body.clear(); body.forceActiveFocus() } }
                     }
