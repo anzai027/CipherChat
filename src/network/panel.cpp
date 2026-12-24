@@ -43,7 +43,17 @@ void fileRow(QVariantMap &row) {
 }
 
 bool Panel::bundled() const {
-    return QFile::exists(":/trust/ca.pem");
+    return !QCoreApplication::arguments().contains("--local") && QFile::exists(":/trust/ca.pem");
+}
+
+QString Panel::azure() {
+    QFile preset(":/trust/azure.txt");
+    if (!preset.open(QIODevice::ReadOnly) || QCoreApplication::arguments().contains("--local")) return {};
+    const auto ip=QString::fromLatin1(preset.read(16));
+    const QHostAddress address(ip);
+    return address.protocol()==QAbstractSocket::IPv4Protocol && address.toString()==ip &&
+           address!=QHostAddress::AnyIPv4 && !address.isLoopback() && !address.isMulticast() &&
+           address!=QHostAddress::Broadcast ? ip : QString{};
 }
 
 void Panel::bind(QQmlEngine &engine) {
