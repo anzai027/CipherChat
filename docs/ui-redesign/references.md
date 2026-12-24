@@ -49,3 +49,7 @@
 ## 附件的文字测量
 
 文件和图片的宽度来自 Qt Quick 的 [implicitWidth](https://doc.qt.io/qt-6/qml-qtquick-item.html#implicitWidth-prop)。只在附件上付出重新计算文本宽度的代价。长文件名保持原文，在可用区域内平衡行宽。用 [TextEdit.positionToRectangle](https://doc.qt.io/qt-6/qml-qtquick-textedit.html#positionToRectangle-method) 核对固定样例的点号和扩展名末尾是否在同一行。未引入排版库。
+
+## 窗口与输入事件
+
+[Qt Quick 6.12.1 的鼠标事件处理](https://raw.githubusercontent.com/qt/qtdeclarative/v6.12.1/src/quick/util/qquickdeliveryagent.cpp)会在渲染过程中重新判断悬停。用 [QTest 的鼠标事件](https://doc.qt.io/qt-6/qtest.html#mouseMove-1)模拟进入按钮，并在原坐标验证点击。查看 [Popup.opened 的定义](https://doc.qt.io/qt-6/qml-qtquick-controls-popup.html#opened-prop)与 [QQuickItem 布局时机](https://doc.qt.io/qt-6/qquickitem.html#ensurePolished)以区分菜单打开和内容排版完毕。另见[窗口空闲时的实测记录与计时器源码](performance.md)。只参考接口和行为，没有引入 Qt 私有头文件。

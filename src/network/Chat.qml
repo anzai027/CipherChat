@@ -201,7 +201,7 @@ ApplicationWindow {
         if (win.openSession && chat.state==="online" && message) {
             toast.notification=notification
             toast.file=file
-            toast.text=message
+            toast.text=notification ? message.replace(/[\r\n\u2028\u2029]+/g," ") : message
             toastTimer.restart()
         }
     }
@@ -223,14 +223,16 @@ ApplicationWindow {
         onShownChanged:if (shown) Qt.callLater(dismiss)
         function dismiss() { if (shown) text="" }
         readonly property bool chatting:active && win.page==="chat" && !!chat.peer
-        readonly property bool docked:chatting && !notification && implicitWidth<=Math.min(260,pages.width-320)
+        readonly property bool snippet:chatting && notification
+        readonly property bool docked:chatting && (toast.snippet || implicitWidth<=Math.min(260,pages.width-320))
         visible:active
         parent:docked ? noticeDock : chatting ? noticeBand : win.contentItem
         z:105
         x:chatting ? Math.round((parent.width-width)/2) : Math.round(pages.x+(pages.width-width)/2)
         y:chatting ? Math.round((parent.height-height)/2) : Math.max(12,parent.height-height-44)
         padding:8; leftPadding:13; rightPadding:13; font.pixelSize:t.caption
-        width:Math.min(implicitWidth,pages.width-32); wrapMode:Text.Wrap; maximumLineCount:3; elide:Text.ElideRight
+        width:Math.min(implicitWidth,toast.snippet ? Math.max(112,Math.min(320,pages.width-316)) : pages.width-32)
+        wrapMode:toast.snippet ? Text.NoWrap : Text.Wrap; maximumLineCount:toast.snippet ? 1 : 3; elide:Text.ElideRight
         color:docked ? t.ink : t.panel; textFormat:Text.PlainText
         background:Rectangle { radius:12; color:toast.docked ? t.wash : t.ink }
         onTextChanged: {
@@ -2044,7 +2046,7 @@ ApplicationWindow {
                     }
                     Item {
                         id:noticeDock
-                        visible:toast.docked; implicitWidth:toast.implicitWidth; implicitHeight:t.bar-4
+                        visible:toast.docked; implicitWidth:toast.width; implicitHeight:t.bar-4
                     }
                     Icon {
                         objectName:"downToLatest"

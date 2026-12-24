@@ -1,3 +1,4 @@
+#include "frames.h"
 #include "desktop.h"
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -21,6 +22,9 @@ struct Window {
 
 class DesktopTest : public QObject {
     Q_OBJECT
+public:
+    static void initMain() { configureFrames(); }
+private:
     QTemporaryDir folder;
     void shot(Window &window, QString name) {
         const auto path = qEnvironmentVariable("GUI_EVIDENCE");

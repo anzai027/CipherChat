@@ -1,3 +1,4 @@
+#include "frames.h"
 #include "accounts.h"
 #include "blobstore.h"
 #include "groupledger.h"
@@ -9,6 +10,7 @@
 #include <QInputMethodEvent>
 #include <QMimeData>
 #include <QPainter>
+#include <QPointer>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -234,14 +236,24 @@ class Journey : public QObject {
         QTRY_VERIFY(locate("messageBubble",nullptr,id));
         auto *bubble=locate("messageBubble",nullptr,id);
         if (direct) {
-            auto *button=locate("saveFileIcon",bubble);
+            QPointer<QQuickItem> button=locate("saveFileIcon",bubble);
+            QPointer<QQuickItem> row=bubble->parentItem();
             QVERIFY(button && button->isEnabled());
             QCOMPARE(button->property("symbol").toString(),QStringLiteral("download"));
-            const auto point=button->mapToScene(button->boundingRect().center()).toPoint();
+            const auto first=button->mapToScene(button->boundingRect().center());
+            const auto point=first.toPoint();
             QVERIFY(view->contentItem()->contains(point));
+            // 切回窗口时先让系统投递光标进入事件，再在原坐标测试悬停。
+            QTRY_VERIFY(row && row->opacity()==1);
+            QVERIFY(button && button->isVisible() && button->isEnabled());
+            const auto center=button->mapToScene(button->boundingRect().center());
+            QCOMPARE(center.x(),first.x());
+            QVERIFY(qAbs(first.y()-center.y())<=9.01);
+            QVERIFY(button->contains(button->mapFromScene(point)));
             QTest::mouseMove(view,point);
-            QTRY_VERIFY(button->property("hovered").toBool());
+            QTRY_VERIFY(button && button->property("hovered").toBool());
             shot(message.value("media").toString().startsWith("image/") ? "hover-save" : "hover-file");
+            QVERIFY(button && button->contains(button->mapFromScene(point)));
             QTest::mouseClick(view,Qt::LeftButton,{},point);
             step.clicks<<"saveFileIcon";
             QVERIFY(!locate("saveAttachment"));
@@ -893,10 +905,32 @@ private slots:
         QTRY_VERIFY(retry->property("opened").toBool());
         step.clicks<<"right-click";
         step.menus<<"messageMenu";
+        const auto area=[&](const QString &name) {
+            auto *entry=locate(name);
+            return entry ? entry->mapRectToScene(entry->boundingRect()) : QRectF{};
+        };
+        // 减少动画时菜单可先打开，实际行位置由布局决定。
+        auto ready=[&] {
+            const auto copy=area("copyMessage");
+            const auto send=area("resendMessage");
+            const auto info=area("openMessageInfo");
+            return !copy.isEmpty() && !send.isEmpty() && !info.isEmpty() &&
+                   copy.bottom()<=send.top() && send.bottom()<=info.top() &&
+                   view->contentItem()->boundingRect().contains(send);
+        };
+        const auto firstMenu=view->grabWindow();
+        QVERIFY(!firstMenu.isNull());
+        QVERIFY(ready());
+        if (!folder.isEmpty()) QVERIFY(firstMenu.save(folder+"/resend-first.png"));
+        QSignalSpy fired(locate("resendMessage"),SIGNAL(triggered()));
+        QVERIFY(fired.isValid());
         shot("resend-menu");
         click("resendMessage");
+        QTRY_COMPARE(fired.size(),1);
         open("resendGroup");
         QVERIFY(find("resendGroup")->property("ready").toBool());
+        QCOMPARE(b.panel.messages()->rowCount(),3);
+        QCOMPARE(b.message(2).value("mark").toString(),"expired");
         shot("resend");
         click("confirmSheet");
         closed("resendGroup");
@@ -1008,6 +1042,7 @@ private:
 };
 
 int main(int argc,char **argv) {
+    configureFrames();
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QGuiApplication app(argc,argv);
     Journey journey;

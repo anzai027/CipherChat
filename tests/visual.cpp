@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QScreen>
+#include <QStyleHints>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -260,15 +261,22 @@ class VisualTest : public QObject {
         QImage image;
         int stable=0;
         int grabs=0;
+        qint64 busy=0,gap=0,previous=0;
         QElapsedTimer elapsed;
         elapsed.start();
         const auto settled=QTest::qWaitFor([&]{
+            const auto start=elapsed.elapsed();
+            gap=qMax(gap,start-previous);
             const auto frame=view->grabWindow();
+            previous=elapsed.elapsed();
+            busy=qMax(busy,previous-start);
             ++grabs;
             stable=!frame.isNull() && frame==image ? stable+1 : 0;
             image=frame;
             return stable>=3;
         },3000);
+        if (elapsed.elapsed()>650)
+            qInfo()<<"capture"<<name<<grabs<<"grabs in"<<elapsed.elapsed()<<"ms, slowest grab"<<busy<<"ms, event gap"<<gap;
         if (!settled)
             qInfo()<<"Unstable"<<name<<grabs<<"grabs in"<<elapsed.elapsed()<<"ms"<<view->isActive()<<view->isExposed()<<image.size();
         QVERIFY2(settled,qPrintable(name));
@@ -432,10 +440,11 @@ class VisualTest : public QObject {
                QRectF(-1,-1,view->width()+2,view->height()+2).contains(bounds);
     }
 
-    void open(QString name) {
+    void open(QString name,QString clip={}) {
         auto *popup=find(name);
         QVERIFY2(popup,qPrintable(name));
         QVERIFY(QMetaObject::invokeMethod(popup,"open"));
+        if (!clip.isEmpty()) record(clip,410);
         QTRY_VERIFY2(contained(popup),qPrintable(name));
     }
 
@@ -646,9 +655,8 @@ private slots:
         QTest::keyClick(view,Qt::Key_Escape);
         QTRY_VERIFY(draft->hasActiveFocus());
         shot("reply-compact");
-        if (qEnvironmentVariableIsSet("CIPHERCHAT_REPLY")) record("00a-reply",450);
         QTest::keyClick(view,Qt::Key_Escape);
-        if (qEnvironmentVariableIsSet("CIPHERCHAT_REPLY")) record("00b-dismiss",410);
+        if (qEnvironmentVariableIsSet("CIPHERCHAT_REPLY")) record("00a-dismiss",410);
         QTRY_VERIFY(panel->quote.isEmpty() && !locate("replyLabel"));
         QCOMPARE(draft->property("text").toString(),"收到！我把路线存好了。");
         shot("reply-cancel");
@@ -662,6 +670,7 @@ private slots:
             auto *menu=target->findChild<QObject *>("messageMenu");
             QVERIFY(menu);
             context(target->mapToScene(target->boundingRect().center()).toPoint());
+            if (i==0 && qEnvironmentVariableIsSet("CIPHERCHAT_REPLY")) record("00b-reply",450);
             QTRY_VERIFY(menu->property("opened").toBool());
             click(locate("chooseReply"));
             QTRY_VERIFY(!menu->property("visible").toBool());
@@ -1102,6 +1111,31 @@ private slots:
         QVERIFY(!locate("configureLock"));
     }
 
+    void caret() {
+        configured();
+        auto *field=find("password");
+        QVERIFY(field);
+        panel->state="offline";
+        emit panel->changed();
+        size(800,600);
+        field->setProperty("focus",true);
+        QTRY_VERIFY(field->property("activeFocus").toBool());
+        QVERIFY(field->property("cursorVisible").toBool());
+        shot("caret");
+        const int flash=QGuiApplication::styleHints()->cursorFlashTime();
+        qInfo()<<"caret window"<<flash<<view->isExposed()<<view->isActive();
+        QElapsedTimer clock;
+        clock.start();
+        QSignalSpy spy(view,&QQuickWindow::frameSwapped);
+        const bool changed=QTest::qWaitFor([&]{
+            if (spy.size()>=6) return true;
+            if (flash<2 || flash>2400) view->update();
+            return false;
+        },9500);
+        qInfo()<<"caret swaps"<<spy.size()<<"elapsed"<<clock.elapsed();
+        QVERIFY(changed);
+    }
+
     void lockExit() {
         configured();
         seed();
@@ -1321,6 +1355,30 @@ private slots:
         QTRY_VERIFY(rect(locate("chatHeader")).contains(rect(tip)));
         shot("saved-again");
         tip->setProperty("text","");
+        const auto area=rect(stream);
+        const auto last=rect(bubble("msg8"));
+        QVERIFY(!last.isEmpty());
+        emit p.banner("林小满 · [附件]");
+        QTRY_VERIFY(tip->isVisible() && tip->property("notification").toBool());
+        record("10b-banner",380);
+        shot("background-note");
+        QCOMPARE(rect(stream),area);
+        QCOMPARE(rect(bubble("msg8")),last);
+        QVERIFY(rect(locate("chatHeader")).contains(rect(tip)));
+        QVERIFY(!rect(tip).intersects(rect(locate("openDetails"))));
+        emit p.banner("夏日项目讨论小组 · 图册已经整理好了。\n发来了一条很长的消息，明天一起看。");
+        shot("background-preview");
+        QCOMPARE(rect(stream),area);
+        QCOMPARE(rect(bubble("msg8")),last);
+        QVERIFY(rect(locate("chatHeader")).contains(rect(tip)));
+        QVERIFY(!rect(tip).intersects(rect(locate("moreChat"))));
+        QVERIFY(!rect(tip).intersects(rect(locate("openDetails"))));
+        QCOMPARE(tip->property("lineCount").toInt(),1);
+        tip->setProperty("text","");
+        record("10c-return",380);
+        shot("return-chat");
+        QTRY_COMPARE(rect(stream),area);
+        QTRY_COMPARE(rect(bubble("msg8")),last);
         p.authenticatedFiles.remove(p.peer+"/msg8");
         p.refresh();
         QTRY_VERIFY(!item(8).value("fileVerified").toBool());
@@ -2237,8 +2295,7 @@ private slots:
         shot("empty-search");
         escape(find("historyDialog"));
         p.resetMatches();
-        open("contactDetails");
-        record("01-profile",410);
+        open("contactDetails","01-profile");
         click(locate("personTools"));
         record("02-manage",560);
         QTRY_VERIFY(contained(find("personActions")));
@@ -2416,9 +2473,9 @@ private slots:
         shot("notifications");
         escape(find("alertSelectPopup"));
         click(locate("configureLock"));
+        record("07-lock",450);
         QTRY_VERIFY(contained(find("lockForm")));
         shot("app-lock");
-        record("07-lock",450);
         click(locate("lockDuration"));
         record("08-interval");
         QTRY_VERIFY(contained(find("lockDurationPopup")));

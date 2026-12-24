@@ -36,6 +36,10 @@ Guard::Guard(const QString &path):vault(path) {
     connect(&tick,&QTimer::timeout,this,[this]{
         if (minutes && idle.elapsed()>=minutes*60000) lock();
     });
+#if defined(Q_OS_WIN) && QT_VERSION >= QT_VERSION_CHECK(6,12,0) && QT_VERSION < QT_VERSION_CHECK(6,13,0)
+    // 复用刷新动画所需的计时服务，保持原来的检查周期。
+    tick.setTimerType(Qt::PreciseTimer);
+#endif
     tick.start(500);
 }
 Guard::~Guard() {

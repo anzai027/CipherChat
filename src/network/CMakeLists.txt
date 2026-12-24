@@ -216,7 +216,7 @@ if(BUILD_TESTING AND CIPHERCHAT_CRYPTO)
     target_link_libraries(visual_test PRIVATE cipherchat_panel Qt6::Test)
     add_test(NAME cipherchat.visual COMMAND visual_test art previews contrast scenes layout navigation menus receipts alerts paging
         matrix:800x600 cycles alignment catalogue -o "${CMAKE_BINARY_DIR}/visual-results.txt,txt" -o -,txt)
-    add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit
+    add_test(NAME cipherchat.ui_exit COMMAND visual_test interrupts privacy lockExit caret
         -o "${CMAKE_BINARY_DIR}/ui_exit-results.txt,txt" -o -,txt)
     add_test(NAME cipherchat.ui_files COMMAND visual_test attachments
         -o "${CMAKE_BINARY_DIR}/ui_files-results.txt,txt" -o -,txt)

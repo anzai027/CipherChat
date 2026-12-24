@@ -1,3 +1,4 @@
+#include "frames.h"
 #include "panel.h"
 #include "guard.h"
 #include "accounts.h"
@@ -32,6 +33,9 @@ public:
 
 class PanelTest : public QObject {
     Q_OBJECT
+public:
+    static void initMain() { configureFrames(); }
+private:
     void shot(QQuickWindow *view,const QString &name,const char *variable="E2EE_EVIDENCE") {
         const auto dir=qEnvironmentVariable(variable);
         if (dir.isEmpty()) return;
