@@ -1,6 +1,13 @@
 import QtQuick
 
 QtObject {
+    property var art: null
+    readonly property var tones: ["#267c76","#946135","#6c62ad","#396ba7","#ae4f69",
+                                   "#3c7957","#8a5699","#416e88","#af563b","#5a703d"]
+    readonly property var names: dark ? ["#80dace","#ffcc93","#c4baff","#96c8ff","#ffadc4",
+                                         "#93deb3","#e5afe9","#9cd3ef","#ffbaa4","#ccdf94"] : tones
+    readonly property int face: 46
+    readonly property int row: 68
     property bool dark: false
     property bool reduced: false
     readonly property string family: "Microsoft YaHei UI"
@@ -46,7 +53,7 @@ QtObject {
     readonly property color icon: dark ? "#b2cac9" : "#476460"
     readonly property color accent: dark ? "#79ddba" : "#09664e"
     readonly property color solid: dark ? "#74dcba" : "#0c7056"
-    readonly property color onSolid: dark ? "#0b3029" : "#ffffff"
+    readonly property color solidText: dark ? "#0b3029" : "#ffffff"
     readonly property color wash: dark ? "#244d46" : "#dcf1e9"
     readonly property color over: dark ? "#293e42" : "#eff5f3"
     readonly property color pressed: dark ? "#30494c" : "#dcebe6"

@@ -1,0 +1,27 @@
+#pragma once
+
+#include "vault.h"
+#include <QJsonObject>
+#include <QObject>
+#include <QUrl>
+#include <QVariantMap>
+
+class Art final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
+public:
+    explicit Art(const QString &path);
+    int revision() const { return serial; }
+    Q_INVOKABLE QVariantMap badge(QString id, QString name, QString glyph) const;
+    Q_INVOKABLE QString portrait(QString key) const;
+    Q_INVOKABLE QString replace(QString key, QUrl source);
+    Q_INVOKABLE QString wallpaper(int style, bool dark) const;
+signals:
+    void changed();
+private:
+    Vault vault;
+    QJsonObject pictures;
+    bool valid = false;
+    int serial = 0;
+    mutable QString tiles[6];
+};

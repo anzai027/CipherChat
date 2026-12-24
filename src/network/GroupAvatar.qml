@@ -1,25 +1,48 @@
 import QtQuick
-import QtQuick.Controls.Basic
-Rectangle {
-    required property var t
+
+Item {
     id: mosaic
+    required property var t
     required property var faces
-    width:38; height:38; radius:10; color:t.line
-    readonly property int columns:faces.length>4 ? 3 : 2
-    readonly property int lines:Math.ceil(faces.length/columns)
+    property string key: ""
+    property string name: "群"
+    property string glyph: ""
+    property color rim: t.panel
+    implicitWidth:40
+    implicitHeight:implicitWidth
+    readonly property bool custom: !!glyph || !!(t.art && t.art.revision>=0 && key && t.art.portrait(key))
+    readonly property int count:custom ? 0 : Math.min(4,faces.length)
+    scale: mouse.hovered ? 1.035 : 1
+    Behavior on scale { NumberAnimation { duration:mosaic.t.hover; easing.type:mosaic.t.curve } }
+    HoverHandler { id:mouse }
+    Loader {
+        active:mosaic.count===0
+        anchors.fill:parent
+        sourceComponent: Avatar { t:mosaic.t; reactive:false; key:mosaic.key; name:mosaic.name; glyph:mosaic.glyph }
+    }
     Repeater {
-        model:mosaic.faces
+        model:mosaic.count
         delegate:Rectangle {
-            required property var modelData
             required property int index
-            readonly property int line:Math.floor(index/mosaic.columns)
-            readonly property int count:Math.min(mosaic.columns,mosaic.faces.length-line*mosaic.columns)
-            width:(mosaic.width-4)/mosaic.columns-1; height:width; radius:width/4
-            x:(mosaic.width-count*(width+1))/2+index%mosaic.columns*(width+1)
-            y:(mosaic.height-mosaic.lines*(height+1))/2+(mosaic.faces.length===3 ? 1-line : line)*(height+1)
-            color:index%2 ? t.panel : t.wash
-            Label { anchors.centerIn:parent; textFormat:Text.PlainText; color:t.accent; font.pixelSize:parent.width*0.74
-                text:parent.modelData.avatar || (parent.modelData.name || "?").slice(0,1).toUpperCase() }
+            readonly property int n:mosaic.count
+            readonly property var person:mosaic.faces[Math.floor(index*mosaic.faces.length/Math.max(1,n))] || ({})
+            readonly property real unit:mosaic.width
+            width:Math.round(unit*(n===1 ? 1 : n===2 ? 0.71 : n===3 ? 0.57 : 0.51))
+            height:width
+            x:n===1 || (n===3 && index===0) ? (unit-width)/2 : (n===3 ? index===2 : index%2) ? unit-width : 0
+            y:n===1 || (n===2 && index===0) || (n===3 && index===0) || (n===4 && index<2) ? 0 : unit-height
+            radius:width/2
+            color:mosaic.rim
+            antialiasing:true
+            Avatar {
+                t:mosaic.t
+                anchors.fill:parent
+                anchors.margins:n===1 ? 0 : 0.8
+                reactive:false
+                key:person.account ? "p/"+person.account : ""
+                name:person.name || "?"
+                glyph:person.avatar || ""
+            }
         }
     }
 }

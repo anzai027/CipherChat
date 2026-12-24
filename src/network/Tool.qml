@@ -9,7 +9,7 @@ Button {
     property bool rail: false
     property int size: 20
     property color tint: rail ? (checked || hovered ? "white" : theme.railInk) :
-                         primary ? theme.onSolid : hovered || checked ? theme.accent : theme.icon
+                         primary ? theme.solidText : hovered || checked ? theme.accent : theme.icon
     implicitWidth: theme.button
     implicitHeight: implicitWidth
     hoverEnabled: true

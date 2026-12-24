@@ -267,8 +267,9 @@ QByteArray roomContext(const QUuid &owner,const QString &room,const QString &mes
 void History::previews(QVariantMap &rows,bool group) {
     QSqlQuery query(db);
     if (!query.prepare(group ?
-        "SELECT message,sender,delivery,cipher FROM room_history WHERE room=? AND hidden=0 AND time=? ORDER BY seq DESC LIMIT 1" :
-        "SELECT message,mine,NULL,cipher FROM history WHERE peer=? AND time=? ORDER BY seq DESC LIMIT 1")) return;
+        "SELECT message,sender,delivery,cipher,(SELECT MIN(state) FROM room_delivery d WHERE d.seq=h.seq) "
+        "FROM room_history h WHERE room=? AND hidden=0 AND time=? ORDER BY seq DESC LIMIT 1" :
+        "SELECT message,mine,NULL,cipher,progress FROM history WHERE peer=? AND time=? ORDER BY seq DESC LIMIT 1")) return;
     for (auto it=rows.begin();it!=rows.end();++it) {
         auto row=it.value().toMap();
         if (!row.value("last").toLongLong()) continue;
@@ -290,6 +291,10 @@ void History::previews(QVariantMap &rows,bool group) {
         if (!body.value("reply").toString().isEmpty()) text.prepend("↳ ");
         row["preview"]=text.simplified().left(100);
         row["author"]=sender;
+        if (sender==token(owner)) {
+            row["message"]=id;
+            row["progress"]=query.value(4);
+        }
         it.value()=row;
     }
 }

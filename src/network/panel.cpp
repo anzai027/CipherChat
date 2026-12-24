@@ -37,7 +37,7 @@ bool Panel::bundled() const {
     return QFile::exists(":/trust/ca.pem");
 }
 
-Panel::Panel(const QString &path, bool accounts) : worker(new QObject), accountMode(accounts) {
+Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObject), accountMode(accounts) {
     preferences=QUrl::fromLocalFile(QFileInfo(path+".connection.ini").absoluteFilePath());
     worker->moveToThread(&thread);
     connect(&thread,&QThread::finished,worker,&QObject::deleteLater);
@@ -283,12 +283,23 @@ QVariantMap Panel::contact() const {
     row.insert("muted",status.value("muted",false));
     return row;
 }
+namespace {
+QVariantList faces(const QVariantMap &room) {
+    auto members=room.value("members").toList();
+    std::sort(members.begin(),members.end(),[](const QVariant &a,const QVariant &b){
+        return a.toMap().value("account").toString()<b.toMap().value("account").toString();
+    });
+    return members.mid(0,9);
+}
+}
+
 QVariantMap Panel::group() const {
     if (!roomSelected) return {};
     auto row=rooms.value(peer);
     const auto status=groupStats.value(peer).toMap();
     row["pinned"]=status.value("pinned",false);
     row["muted"]=status.value("muted",false);
+    row["faces"]=faces(row);
     row["role"]="member";
     for (const auto &value : row.value("members").toList()) {
         const auto item=value.toMap();
@@ -810,11 +821,20 @@ void Panel::refresh() {
         auto text=stats.value("preview").toString();
         if (group && !text.isEmpty()) text.prepend(row.value("author").toString()+"：");
         row["preview"]=text;
-        auto members=row.value("members").toList();
-        std::sort(members.begin(),members.end(),[](const QVariant &a,const QVariant &b){
-            return a.toMap().value("account").toString()<b.toMap().value("account").toString();
-        });
-        row["faces"]=members.mid(0,9);
+        if (group) row["faces"]=faces(row);
+        const auto message=stats.value("message").toString();
+        if (!message.isEmpty()) {
+            const int progress=stats.value("progress").toInt();
+            row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
+                progress<0 ? (!group && progress==-1 ? "expired" : "invalid") : "unknown";
+            if (!group) {
+                for (auto it=history.crbegin();it!=history.crend();++it) {
+                    if (!it->value("mine").toBool() || it->value("account")!=id || it->value("id")!=message) continue;
+                    if (it->contains("mark")) row["mark"]=it->value("mark");
+                    break;
+                }
+            }
+        }
         items.append(row);
     };
     for (const auto &row : std::as_const(people)) include(row,false);

@@ -1,11 +1,13 @@
 #pragma once
 #include <atomic>
 #include "desktop.h"
+#include "art.h"
 #include "messenger.h"
 
 class Panel final : public QObject {
     Q_OBJECT
     friend class VisualTest;
+    Q_PROPERTY(Art* art READ artwork CONSTANT)
     Q_PROPERTY(QUrl preferences MEMBER preferences CONSTANT)
     Q_PROPERTY(bool bundled READ bundled CONSTANT)
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
@@ -47,6 +49,7 @@ class Panel final : public QObject {
 public:
     explicit Panel(const QString &path, bool accounts = false);
     ~Panel() override;
+    Art *artwork() { return &images; }
     bool secure() const { return true; }
     bool bundled() const;
     Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
@@ -121,6 +124,7 @@ private:
     void loadGroup(qint64 before);
     void seen();
     bool room();
+    Art images;
     QThread thread;
     QObject *worker;
     Messenger *wire = nullptr;

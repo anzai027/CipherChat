@@ -89,6 +89,11 @@ class VisualTest : public QObject {
         person("jade","小玉 Jade","等日落的时候再拍一张",true,436);
         person("jules","Julian Park","See you on Saturday.",false,1440);
         person("yu","余子墨","稍后把路线发给我吧",false,1650);
+        auto sent=p.statistics.value("leo").toMap();
+        sent["message"]="preview";
+        sent["progress"]=3;
+        sent["author"]=me;
+        p.statistics["leo"]=sent;
         p.requests={QVariantMap{{"name","方澄"},{"account","cheng"},{"username","cheng"},{"incoming",true}},
                     QVariantMap{{"name","Lily Lu"},{"account","lily"},{"username","lily"},{"incoming",false}}};
         p.match={{"name","沈晨"},{"username","dawn"},{"account","dawn"}};
@@ -202,6 +207,34 @@ private slots:
         qInfo()<<"platform"<<QGuiApplication::platformName()<<"renderer"<<view->rendererInterface()->graphicsApi()
                <<"scale"<<view->devicePixelRatio();
     }
+    void art() {
+        const auto path=temp.filePath("isolated");
+        const auto image=temp.filePath("landscape.png");
+        QVERIFY(landscape().save(image));
+        QString url;
+        {
+            Art a(path);
+            QCOMPARE(a.badge("p/1","沈小星",{}).value("text"),"小星");
+            QCOMPARE(a.badge("p/1","Leo Chen",{}).value("text"),"LC");
+            QCOMPARE(a.badge("p/1","方 Jade",{}).value("text"),"方J");
+            QCOMPARE(a.badge("p/1","Lee","🌿").value("text"),"🌿");
+            QCOMPARE(a.badge("p/1","沈小星",{}).value("tone"),a.badge("p/1","Claire",{}).value("tone"));
+            QVERIFY(!a.replace("p/1",QUrl("https://example.invalid/image.png")).isEmpty());
+            QVERIFY(a.replace("p/1",QUrl::fromLocalFile(image)).isEmpty());
+            url=a.portrait("p/1");
+            const auto png=QImage::fromData(QByteArray::fromBase64(url.section(',',1).toLatin1()));
+            QCOMPARE(png.size(),QSize(192,192));
+            QCOMPARE(qAlpha(png.pixel(0,0)),0);
+            QCOMPARE(qAlpha(png.pixel(96,96)),255);
+            QCOMPARE(a.portrait("g/1"),"");
+            QVERIFY(a.wallpaper(0,false).isEmpty());
+            QVERIFY(a.wallpaper(1,false)!=a.wallpaper(1,true));
+        }
+        Art b(path);
+        QCOMPARE(b.portrait("p/1"),url);
+        QVERIFY(b.replace("p/1",{}).isEmpty());
+        QVERIFY(b.portrait("p/1").isEmpty());
+    }
     void scenes() {
         shot("login");
         view->setProperty("signup",true);
@@ -211,8 +244,18 @@ private slots:
         conversation(true);
         QTRY_COMPARE(stream->property("count").toInt(),8);
         shot("group");
+        for (int i:{2,3,0}) {
+            view->setProperty("wallpaper",i);
+            shot("paper"+QString::number(i));
+        }
+        view->setProperty("wallpaper",1);
         view->setProperty("night",true);
         shot("night");
+        for (int i:{2,3,0}) {
+            view->setProperty("wallpaper",i);
+            shot("dark"+QString::number(i));
+        }
+        view->setProperty("wallpaper",1);
         view->resize(800,600);
         QTRY_VERIFY(stream->property("atYEnd").toBool());
         shot("compact");
@@ -220,6 +263,11 @@ private slots:
         view->setProperty("night",false);
         conversation(false);
         shot("direct");
+        const auto image=temp.filePath("view.png");
+        QVERIFY(landscape().save(image));
+        QVERIFY(panel->images.replace("p/"+lin,QUrl::fromLocalFile(image)).isEmpty());
+        shot("portrait");
+        QVERIFY(panel->images.replace("p/"+lin,{}).isEmpty());
         conversation(true,true);
         shot("files");
         panel->quoteMessage("msg3",panel->groupRows.at(3).value("body").toString());

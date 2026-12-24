@@ -49,6 +49,25 @@ private slots:
                                       .value("cipher").toString().toLatin1()),cipher);
     }
 
+    void previewStatus() {
+        QTemporaryDir folder;
+        const auto owner=QUuid::createUuid();
+        const auto peer=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        History history(folder.filePath("preview.sqlite"),owner);
+        QVERIFY(history.ready());
+        QVERIFY(history.put(peer,id,true,"receipt"));
+        for (int progress:{1,2,3}) {
+            QVERIFY(history.status(peer,id,progress));
+            const auto last=history.summary().value(peer).toMap();
+            QCOMPARE(last.value("message").toString(),id);
+            QCOMPARE(last.value("progress").toInt(),progress);
+        }
+        QVERIFY(history.put(peer,QUuid::createUuid().toString(QUuid::WithoutBraces),false,"reply"));
+        QVERIFY(!history.summary().value(peer).toMap().contains("mark"));
+        QVERIFY(!history.summary().value(peer).toMap().contains("progress"));
+    }
+
     void persistence() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
