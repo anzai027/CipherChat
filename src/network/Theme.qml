@@ -42,10 +42,13 @@ QtObject {
     property color rail: dark ? "#102725" : "#114d41"
     readonly property color railInk: dark ? "#b6cfca" : "#c5e1d9"
     readonly property color railActive: dark ? "#245049" : "#337364"
-    property color canvas: dark ? "#121e22" : "#f5f8f7"
+    property real blend: dark ? 1 : 0
+    readonly property bool switching: dark ? blend<1 : blend>0
+    readonly property color washIn: Qt.rgba(0.27,0.53,0.45,dark ? (1-blend)*0.18 : blend*0.13)
+    readonly property color canvas: Qt.tint(dark ? "#121e22" : "#f5f8f7",washIn)
     readonly property color panel: dark ? "#1b2b30" : "#ffffff"
     readonly property color sunken: dark ? "#102126" : "#eef3f2"
-    property color paper: dark ? "#102124" : "#e6f1ed"
+    readonly property color paper: Qt.tint(dark ? "#102124" : "#e6f1ed",washIn)
     readonly property color received: dark ? "#25383e" : "#ffffff"
     readonly property color sent: dark ? "#15564a" : "#ccf3de"
     readonly property color ink: dark ? "#eef7f5" : "#192f32"
@@ -66,7 +69,6 @@ QtObject {
     readonly property color veil: dark ? "#83040e12" : "#520e2928"
     readonly property color mist: dark ? "#153435" : "#d9eee9"
     readonly property color lilac: dark ? "#16252c" : "#ebf4f1"
-    Behavior on paper { ColorAnimation { duration: speed; easing.type: curve } }
+    Behavior on blend { NumberAnimation { duration: speed; easing.type: curve } }
     Behavior on rail { ColorAnimation { duration: speed; easing.type: curve } }
-    Behavior on canvas { ColorAnimation { duration: speed; easing.type: curve } }
 }

@@ -7,6 +7,10 @@ Button {
     required property var theme
     property bool primary: false
     property bool rail: false
+    property bool dismissed: false
+    onPressed: dismissed=true
+    onHoveredChanged: if (hovered) dismissed=false
+    onVisualFocusChanged: if (visualFocus) dismissed=false
     property int size: 20
     property color tint: rail ? (checked || hovered ? "white" : theme.railInk) :
                          primary ? theme.solidText : hovered || checked ? theme.accent : theme.icon
@@ -17,10 +21,10 @@ Button {
     opacity: enabled ? 1 : 0.48
     scale: down ? 0.94 : 1
     Behavior on scale { NumberAnimation { duration: control.theme.press; easing.type: control.theme.curve } }
-    Behavior on tint { ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
+    Behavior on tint { enabled:!control.theme.switching; ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
     ToolTip {
         parent: control
-        visible: control.enabled && (control.hovered || control.visualFocus) && !control.down
+        visible: !control.dismissed && control.enabled && (control.hovered || control.visualFocus) && !control.down
         text: control.text
         delay: 500
         padding: 7
@@ -43,6 +47,6 @@ Button {
         color: control.rail ? (control.checked ? control.theme.railActive : control.hovered ? "#20ffffff" : "transparent") :
                control.primary ? control.theme.solid : control.down ? control.theme.pressed :
                control.hovered || control.checked ? control.theme.over : "transparent"
-        Behavior on color { ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
+        Behavior on color { enabled:!control.theme.switching; ColorAnimation { duration: control.theme.hover; easing.type: control.theme.curve } }
     }
 }

@@ -72,7 +72,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             this->profile=profile.toVariantMap(); nick=profile.value("name").toString(); emit changed();
         });
         connect(wire,&Messenger::accountEvent,this,[this](const QString &type,const QJsonObject &fields){
-            if (type=="search_result") match=fields.value("match").toObject().toVariantMap();
+            if (type=="search_result") { match=fields.value("match").toObject().toVariantMap(); searched=true; }
             else { requests=fields.value("requests").toArray().toVariantList(); blocks=fields.value("blocks").toArray().toVariantList(); }
             emit changed();
         });
@@ -83,7 +83,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             online.clear(); details.clear();
             roomsAvailable=false;
             filesAvailable=false;
-            match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
+            searched=false; match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
         });
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
         connect(wire,&Messenger::fileQueued,this,[this](QString peer,QString id,QString name,QString media,qint64 bytes){
@@ -270,7 +270,7 @@ void Panel::accountAction(QString type,QJsonObject fields) {
         QMetaObject::invokeMethod(worker,[this,type,fields]{wire->accountAction(type,fields);});
 }
 void Panel::search(QString user) {
-    match.clear(); emit changed();
+    searched=false; match.clear(); emit changed();
     accountAction("search",{{"username",user.trimmed()}});
 }
 void Panel::relate(QString account,QString action) { accountAction("contact",{{"to",account},{"action",action}}); }
@@ -328,6 +328,11 @@ QVariantList Panel::groups() const {
 QVariantList Panel::groupFriends() const {
     QVariantList rows;
     for (const auto &row : details) rows.append(row);
+    std::sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){
+        const auto x=a.toMap(),y=b.toMap();
+        const auto order=QString::localeAwareCompare(x.value("name").toString(),y.value("name").toString());
+        return order ? order<0 : x.value("account").toString()<y.value("account").toString();
+    });
     return rows;
 }
 QVariantMap Panel::conversation(const QString &key) const {
@@ -545,7 +550,7 @@ void Panel::loadGroup(qint64 before,bool live) {
 }
 void Panel::searchHistory(QString search,bool more) {
     if (!accountMode || peer.isEmpty() || search.trimmed().isEmpty()) return;
-    if (!more) { term=search.trimmed(); searchCursor=0; matches.clear(); }
+    if (!more) { completed=false; term=search.trimmed(); searchCursor=0; matches.clear(); emit changed(); }
     const auto before=searchCursor;
     QMetaObject::invokeMethod(worker,[this,id=peer,search=term,before,group=roomSelected]{
         const auto page=group ? wire->groupHistory(id,before,search) : wire->historyPage(id,before,search);
@@ -559,6 +564,7 @@ void Panel::searchHistory(QString search,bool more) {
                     fileRow(row);
                     matches.append(row);
                 }
+                completed=true;
                 searchCursor=page.value("next").toLongLong();
             }
             emit changed();

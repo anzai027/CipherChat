@@ -17,7 +17,10 @@ endif()
 foreach(app IN ITEMS cipherchat chat_client)
     target_link_libraries(${app} PRIVATE cipherchat_desktop)
 endforeach()
-set(desktop_views Chat.qml Bubble.qml Glyph.qml Avatar.qml GroupAvatar.qml MessageStatus.qml Tool.qml Theme.qml brand.png brand.ico)
+set(desktop_views
+    Chat.qml Theme.qml Landscape.qml Press.qml Entry.qml Selector.qml Toggle.qml Preferences.qml
+    Bubble.qml Glyph.qml Avatar.qml GroupAvatar.qml MessageStatus.qml Tool.qml
+    brand.png brand.ico)
 foreach(app IN ITEMS cipherchat chat_client)
     qt_add_resources(${app} chat PREFIX "/" FILES ${desktop_views})
 endforeach()

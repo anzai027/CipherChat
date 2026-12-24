@@ -87,6 +87,9 @@ private slots:
             auto *window=qobject_cast<QQuickWindow *>(view.rootObjects().first());
             QVERIFY(window);
             shot(window,"locked");
+            window->setProperty("night",true);
+            shot(window,"locked-dark");
+            window->setProperty("night",false);
             QVERIFY(!gate.unlock("invalid"));
             shot(window,"locked-error");
             QVERIFY(gate.unlock(key));
@@ -354,6 +357,8 @@ private slots:
         QVERIFY(bob.property("security").toMap().value("tls").toBool());
         QVERIFY(bob.property("security").toMap().value("archive").toBool());
         shot(b,"preferences","V061_EVIDENCE");
+        b->setProperty("securityOpen",true);
+        shot(b,"security","V061_EVIDENCE");
         b->setProperty("night",true);
         b->setWidth(740);
         shot(b,"security-dark","V061_EVIDENCE");
@@ -469,6 +474,7 @@ private slots:
             QVERIFY(view->property("certificate").toString().isEmpty());
             QVERIFY(QMetaObject::invokeMethod(find("join"),"clicked"));
             QTRY_VERIFY(find("connection")->property("visible").toBool());
+            find("address")->setProperty("text","");
             shot(view,"advanced","V061_EVIDENCE");
             find("address")->setProperty("text","localhost");
             find("port")->setProperty("text",QString::number(server.port()));
@@ -689,6 +695,12 @@ private slots:
         QTRY_COMPARE(checks.size(),2);
         QVERIFY(checks.last().last().toBool());
         shot(view,"number");
+        if (qEnvironmentVariableIsSet("E2EE_EVIDENCE")) {
+            view->resize(800,600);
+            view->setProperty("night",true);
+            shot(view,"number-dark");
+            view->setProperty("night",false);
+        }
         QVERIFY(QMetaObject::invokeMethod(dialog,"close"));
         Device replacement(temp.filePath("different"));
         QJsonObject fake{{"name","Bob"},{"account",to},{"device",1},{"key",QString::fromLatin1(replacement.identity().data.toBase64())}};

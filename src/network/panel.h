@@ -15,6 +15,8 @@ class Panel final : public QObject {
     Q_PROPERTY(int notification MEMBER notification)
     Q_PROPERTY(QVariantMap profile MEMBER profile NOTIFY changed)
     Q_PROPERTY(QVariantMap match MEMBER match NOTIFY changed)
+    Q_PROPERTY(bool searched MEMBER searched NOTIFY changed)
+    Q_PROPERTY(QString keyword READ keyword NOTIFY changed)
     Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
     Q_PROPERTY(QVariantList requests MEMBER requests NOTIFY changed)
     Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
@@ -54,6 +56,7 @@ public:
     bool bundled() const;
     Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
     bool accounts() const { return accountMode; }
+    QString keyword() const { return completed ? term : QString{}; }
     Rows *conversations() { return &inbox; }
     Q_INVOKABLE void filter(QString text) { needle=text.trimmed(); refresh(); }
     Rows *contacts() { return &roster; }
@@ -159,6 +162,7 @@ private:
     QVariantMap profile, match, statistics, security;
     int notification=2;
     void notify(const QString &room,const QString &from,const QString &text);
+    bool searched=false,completed=false;
     QVariantList requests, blocks, matches;
     QString quoted, quote, term;
     qint64 cursor=0, searchCursor=0;
