@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QDateTime>
 #include <QRegularExpression>
+#include <utility>
 
 QVariantMap Panel::suggestion(const QString &name) const {
     Attachment::Description file{QUuid::createUuid(),QUuid::createUuid(),0,name,"application/octet-stream"};
@@ -55,13 +56,21 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
                 notice.clear(); state="online"; roomsAvailable=ready; filesAvailable=files; emit changed();
             });
         });
+        connect(wire,&Messenger::groupSaved,this,[this](const QString &id){ pendingRoom=id; });
         connect(wire,&Messenger::groupsChanged,this,[this](const QJsonArray &rows){
             rooms.clear();
             for (const auto &value : rows) {
-                const auto row=value.toObject().toVariantMap();
+                auto row=value.toObject().toVariantMap();
+                decorate(row);
                 rooms.insert(row.value("room").toString(),row);
             }
             refresh();
+            if (!pendingRoom.isEmpty() && rooms.contains(pendingRoom)) {
+                const auto id=std::exchange(pendingRoom,{});
+                const auto row=rooms.value(id);
+                if (!suspended && state=="online" && row.value("joined").toBool() &&
+                    !row.value("blocked").toBool() && row.value("role")=="owner") emit roomCreated(id);
+            }
         });
         connect(wire,&Messenger::groupSummaryChanged,this,[this](const QVariantMap &value){
             groupStats=value;
@@ -71,7 +80,9 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             if (roomSelected && peer==room) loadGroup(0,true);
         });
         connect(wire,&Messenger::signedIn,this,[this](const QJsonObject &profile){
-            this->profile=profile.toVariantMap(); nick=profile.value("name").toString(); emit changed();
+            this->profile=profile.toVariantMap(); nick=profile.value("name").toString();
+            for (auto &room:rooms) decorate(room);
+            refresh();
         });
         connect(wire,&Messenger::accountEvent,this,[this](const QString &type,const QJsonObject &fields){
             if (type=="search_result") { match=fields.value("match").toObject().toVariantMap(); searched=true; }
@@ -85,6 +96,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             notice=why=="closed" ? QString{} : why;
             if (why=="closed") warnings.clear();
             online.clear(); details.clear();
+            pendingRoom.clear();
             roomsAvailable=false;
             filesAvailable=false;
             searched=false; match.clear(); requests.clear(); blocks.clear(); profile.clear(); used.clear(); encrypted=false; refresh();
@@ -340,17 +352,41 @@ QVariantList faces(const QVariantMap &room) {
 }
 }
 
+void Panel::decorate(QVariantMap &row) const {
+    auto members=row.value("members").toList();
+    row["role"]="member";
+    for (auto &value:members) {
+        auto person=value.toMap();
+        if (person.value("account")==profile.value("account")) {
+            row["role"]=person.value("role");
+            person["name"]=profile.value("name");
+            person["avatar"]=profile.value("avatar");
+        }
+        person["contact"]=details.contains(person.value("account").toString());
+        if (person.value("name").toString().isEmpty()) person["name"]="群成员";
+        value=person;
+    }
+    row["members"]=members;
+    row["faces"]=faces(row);
+}
+
 QVariantMap Panel::group() const {
     if (!roomSelected) return {};
     auto row=rooms.value(peer);
     const auto status=groupStats.value(peer).toMap();
     row["pinned"]=status.value("pinned",false);
     row["muted"]=status.value("muted",false);
-    row["faces"]=faces(row);
-    row["role"]="member";
-    for (const auto &value : row.value("members").toList()) {
-        const auto item=value.toMap();
-        if (item.value("account")==profile.value("account")) row["role"]=item.value("role");
+    if (!row.contains("faces")) decorate(row);
+    if (row.value("role")=="owner" || row.value("role")=="admin") {
+        QVariantList pending;
+        for (const auto &id:row.value("offers").toList()) {
+            auto friendRow=details.value(id.toString());
+            friendRow["account"]=id;
+            friendRow["invited"]=true;
+            if (friendRow.value("name").toString().isEmpty()) friendRow["name"]="受邀好友";
+            pending.append(friendRow);
+        }
+        row["pending"]=pending;
     }
     return row;
 }
@@ -562,7 +598,7 @@ void Panel::loadGroup(qint64 before,bool live) {
                 fileRow(row);
                 const auto sender=row.value("sender").toString();
                 row["author"]=sender;
-                row["sender"]=row.value("mine").toBool() ? nick : names.value(sender,sender);
+                row["sender"]=row.value("mine").toBool() ? nick : names.value(sender,QStringLiteral("群成员"));
                 row["avatar"]=details.value(sender).value("avatar");
                 auto entries=row.value("targets").toList();
                 int decrypted=0, read=0, saved=0, failed=0, expired=0;
@@ -571,7 +607,7 @@ void Panel::loadGroup(qint64 before,bool live) {
                     const auto account=item.value("account").toString();
                     const auto progress=item.value("progress").toInt();
                     decrypted+=progress>=2; read+=progress==3; saved+=progress==1; failed+=progress<0; expired+=progress==-1;
-                    item["name"]=names.value(account,account);
+                    item["name"]=names.value(account,QStringLiteral("群成员"));
                     item["state"]=progress==3 ? QStringLiteral("已读") : progress==2 ? QStringLiteral("设备已解密") :
                         progress==1 ? QStringLiteral("服务器已保存 · 待送达") :
                         progress==-1 ? QStringLiteral("密文已过期") : progress==-2 ? QStringLiteral("设备已更换") :
@@ -670,6 +706,24 @@ void Panel::selectGroup(QString id) {
     refresh(); loadGroup(0);
     QMetaObject::invokeMethod(worker,[this,id]{ wire->syncGroup(id); });
 }
+void Panel::prepareGroup() {
+    QMetaObject::invokeMethod(worker,[this]{
+        const auto list=wire->invitees();
+        QMetaObject::invokeMethod(this,[this,list]{
+            if (!suspended && state=="online") emit candidates(list);
+        });
+    });
+}
+
+QString Panel::groupIssue(QString name,QString avatar) const {
+    static const QRegularExpression control(QStringLiteral("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"));
+    if (name.trimmed().toUtf8().size()>96 || name.trimmed().contains(control))
+        return "群名称过长或含特殊字符，请换一个。";
+    if (avatar.toUtf8().size()>24 || avatar.contains(control))
+        return "头像符号过长或含特殊字符，请换一个。";
+    return {};
+}
+
 void Panel::createGroup(QString name,QString avatar,QStringList accounts) {
     if (roomsAvailable) QMetaObject::invokeMethod(worker,[this,name,avatar,accounts]{
         wire->groupCreate(name.trimmed(),avatar,accounts);
@@ -958,11 +1012,11 @@ void Panel::refresh(bool live) {
         row["security"]=group ? (row.value("canSend").toBool() ? "verified" : "check") :
             (row.value("selected").toBool() ? trust : QStringLiteral("unknown"));
         const auto author=stats.value("author").toString();
-        row["author"]=author==profile.value("account").toString() ? nick : names.value(author,author.left(8));
+        row["author"]=author==profile.value("account").toString() ? nick : names.value(author,QStringLiteral("群成员"));
         auto text=stats.value("preview").toString();
         if (group && !text.isEmpty()) text.prepend(row.value("author").toString()+"：");
         row["preview"]=text;
-        if (group) row["faces"]=faces(row);
+        if (group && !row.contains("faces")) row["faces"]=faces(row);
         const auto message=stats.value("message").toString();
         if (!message.isEmpty()) {
             const int progress=stats.value("progress").toInt();

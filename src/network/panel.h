@@ -97,6 +97,8 @@ public:
     Q_INVOKABLE void logout();
     Q_INVOKABLE void select(QString account);
     Q_INVOKABLE void selectGroup(QString room);
+    Q_INVOKABLE void prepareGroup();
+    Q_INVOKABLE QString groupIssue(QString name,QString avatar) const;
     Q_INVOKABLE void createGroup(QString name,QString avatar,QStringList accounts);
     Q_INVOKABLE void groupAction(QString action,QString target={},QString name={},QString avatar={});
     QString problem() const;
@@ -129,6 +131,8 @@ signals:
     void compared(QString account,QString digits,bool matched);
     void endpoint(QString address,int port,QString ca,QString nick);
     void changed();
+    void candidates(QStringList accounts);
+    void roomCreated(QString room);
     void groupSent(QString room,QString text,bool accepted);
 private:
     bool submit(const QString &body,const QString &reply);
@@ -162,6 +166,8 @@ private:
     QMap<QString,QString> names;
     QMap<QString,QVariantMap> details;
     QMap<QString,QVariantMap> rooms;
+    void decorate(QVariantMap &row) const;
+    QString pendingRoom;
     QVariantMap groupStats;
     QList<QVariantMap> groupRows;
     void describe();

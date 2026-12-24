@@ -132,11 +132,15 @@ QVariantMap Art::badge(QString id, QString name, QString glyph) const {
         if (words.size()>1) {
             parts=letters(words.first(),1)+letters(words.last(),1);
         } else {
-            const auto tokens=letters(name,4);
+            auto tokens=letters(name,5);
             const bool han=name.at(0).script()==QChar::Script_Han;
+            if (han && tokens.size()>=3 && tokens.size()<=4 &&
+                (name.endsWith("同学") || name.endsWith("老师") || name.endsWith("先生") || name.endsWith("女士")))
+                tokens.remove(tokens.size()-2,2);
             if (han && tokens.size()>=2 && tokens.size()<=4 && tokens.last()[0].script()==QChar::Script_Han)
                 parts=tokens.mid(tokens.size()-2);
-            else parts=letters(name,1);
+            else if (han && tokens.size()>1 && tokens[1][0].script()==QChar::Script_Latin) parts=tokens.mid(0,2);
+            else parts=tokens.mid(0,1);
         }
         for (auto &part:parts) part=letters(part.toUpper(),1).join("");
     }

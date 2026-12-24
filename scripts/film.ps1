@@ -10,7 +10,7 @@ $lines.Add('ffconcat version 1.0')
 $clock = [CultureInfo]::InvariantCulture
 $last = ''
 foreach ($clip in $clips) {
-    if ($clip.Name -notmatch '^[0-9]+-[a-z0-9-]+$') { throw 'Unexpected clip name' }
+    if ($clip.Name -notmatch '^[0-9]+[a-z]?-[a-z0-9-]+$') { throw 'Unexpected clip name' }
     $files = @(Get-ChildItem -LiteralPath $clip.FullName -Filter '*.png' | Sort-Object { [long]$_.BaseName })
     $total = [long](Get-Content -Raw -LiteralPath (Join-Path $clip.FullName 'elapsed.txt'))
     if (!$files.Count -or $total -le 0) { throw 'Incomplete recording' }

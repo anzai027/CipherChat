@@ -268,6 +268,18 @@ void Messenger::groupAction(const QString &room,const QString &action,const QStr
     inviteDelay=QDeadlineTimer(260);
 }
 
+QStringList Messenger::invitees() {
+    QStringList list;
+    if (phase!=4 || !groupsReady()) return list;
+    for (auto it=people.cbegin();it!=people.cend();++it) {
+        const auto &row=it.value();
+        const GroupMember member{QUuid(it.key()),row.value("device").toInt(),
+                                 row.value("generation").toInteger(),unpack(row.value("key"))};
+        if (member.valid() && groupPin(member)) list.append(it.key());
+    }
+    return list;
+}
+
 void Messenger::groupCreate(const QString &name,const QString &avatar,const QStringList &targets) {
     if (targets.size()>19 || !invitations.isEmpty() || !groupQuery.id.isEmpty()) return emit notice("group_unavailable");
     for (const auto &account : targets) {
@@ -366,7 +378,10 @@ void Messenger::groupFrame(const Message &message) {
     }
     if (fields.value("room")!=request.room) return invalid();
     if (message.type=="group_saved" && request.type=="group_event" && fields.value("epoch")==request.upto) {
-        if (request.upto==1 && !invitations.isEmpty()) createdRoom=request.room;
+        if (request.upto==1) {
+            if (!invitations.isEmpty()) createdRoom=request.room;
+            emit groupSaved(request.room);
+        }
         syncGroup(request.room);
         return;
     }

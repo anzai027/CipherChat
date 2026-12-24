@@ -380,6 +380,9 @@ private slots:
             QCOMPARE(a.badge("p/1","沈小星",{}).value("text"),"小星");
             QCOMPARE(a.badge("p/1","Leo Chen",{}).value("text"),"LC");
             QCOMPARE(a.badge("p/1","方 Jade",{}).value("text"),"方J");
+            QCOMPARE(a.badge("p/1","方Jade",{}).value("text"),"方J");
+            QCOMPARE(a.badge("p/1","陈同学",{}).value("text"),"陈");
+            QCOMPARE(a.badge("p/1","苏云老师",{}).value("text"),"苏云");
             QCOMPARE(a.badge("p/1","Lee","🌿").value("text"),"🌿");
             QCOMPARE(a.badge("p/1","沈小星",{}).value("tone"),a.badge("p/1","Claire",{}).value("tone"));
             QVERIFY(!a.replace("p/1",QUrl("https://example.invalid/image.png")).isEmpty());
@@ -1003,8 +1006,47 @@ private slots:
         conversation(true);
         for (const auto &mode:QStringList{"create","edit","invite"}) {
             find("groupForm")->setProperty("mode",mode);
-            open("groupForm");
-            if (mode=="create") find("groupName")->setProperty("text","周末徒步");
+            if (mode=="create") {
+                QVERIFY(QMetaObject::invokeMethod(find("groupForm"),"open"));
+                record("02a-create",400);
+                QTRY_VERIFY(contained(find("groupForm")));
+            } else open("groupForm");
+            if (mode!="edit") {
+                QTRY_VERIFY(find("groupForm")->property("loaded").toBool());
+                emit p.candidates({lin,yan,"claire","jules","leo","yu","jade"});
+            }
+            if (mode=="create") {
+                auto *name=find("groupName");
+                name->setProperty("text",QString(33,QChar(0x6797)));
+                QVERIFY(!find("groupForm")->property("ready").toBool());
+                QVERIFY(contained(find("groupForm")));
+                name->setProperty("text","周末徒步");
+                QTRY_VERIFY(locate("invitePerson"));
+                click(locate("invitePerson"));
+                record("02b-select",340);
+                QVERIFY(find("groupForm")->property("ready").toBool());
+                auto *filter=locate("filterInvite");
+                QVERIFY(filter);
+                filter->setProperty("text","南乔");
+                QTRY_VERIFY(locate("checkPerson"));
+                shot("group-filter");
+                QVERIFY(find("groupForm")->property("ready").toBool());
+                filter->setProperty("text","");
+            }
+            if (mode=="invite") {
+                QTRY_VERIFY(locate("invitePerson"));
+                QVERIFY(!find("groupForm")->property("ready").toBool());
+                click(locate("invitePerson"));
+                QVERIFY(find("groupForm")->property("ready").toBool());
+            }
+            if (mode=="invite") {
+                const auto list=find("groupForm")->property("choices").value<QJSValue>().toVariant().toList();
+                QCOMPARE(list.size(),p.details.size()-3);
+                for (const auto &value:list) {
+                    const auto id=value.toMap().value("account");
+                    QVERIFY(id!=lin && id!=yan && id!="leo");
+                }
+            }
             shot("group-"+mode);
             escape(find("groupForm"));
         }
@@ -1013,7 +1055,15 @@ private slots:
         escape(find("resendGroup"));
         view->setProperty("page","contacts");
         find("findFriend")->setProperty("text","dawn");
+        QTRY_VERIFY(locate("friendRow"));
         view->setProperty("night",true);
+        auto *first=locate("friendRow");
+        QVERIFY(first);
+        const auto pos=first->mapToScene({5,first->height()/2});
+        const auto frame=view->grabWindow();
+        const auto sample=(pos*(qreal(frame.width())/view->width())).toPoint();
+        QVERIFY(frame.rect().contains(sample));
+        QVERIFY2(frame.pixelColor(sample).lightnessF()<0.45,"Dark row must paint with dark theme text");
         record("03-friends");
         shot("contacts-dark");
         find("filterFriends")->setProperty("text","木星");

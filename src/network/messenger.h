@@ -26,6 +26,7 @@ public:
     void syncGroup(const QString &room);
     void groupAction(const QString &room,const QString &action,const QString &target={},
                      const QString &name={},const QString &avatar={});
+    QStringList invitees();
     void groupCreate(const QString &name,const QString &avatar,const QStringList &targets);
     bool groupsReady() const { return groups && groups->ready() && history && history->ready(); }
     bool attachmentsReady() const { return blobsReady && history && history->ready(); }
@@ -66,6 +67,7 @@ signals:
     void fileProgress(QString stage,qint64 bytes,qint64 total);
     void filePreview(QByteArray image);
     void fileComplete(QString stage,QString error);
+    void groupSaved(QString room);
     void groupsChanged(QJsonArray rooms);
     void groupHistoryChanged(QString room);
     void groupSummaryChanged(QVariantMap summary);

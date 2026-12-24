@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property bool openSession:!gate || !gate.locked
     Connections {
         target:win.gate
-        function onSwitched() { win.drafts.clear(); body.clear(); picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
+        function onSwitched() { win.openCreated=false; groupForm.saved=null; win.drafts.clear(); body.clear(); picker.close(); connection.close(); attachmentPicker.close(); attachmentExport.close(); scanFile.close(); portraitPicker.close(); lightbox.hide() }
     }
     Shortcut { sequence:"Ctrl+L"; enabled:!!win.gate && win.gate.enabled; onActivated:win.gate.lock() }
     font.family: t.family
@@ -328,6 +328,8 @@ ApplicationWindow {
     property string page: "chat"
     readonly property int pending:chat.accounts && chat.state==="online" ? chat.requests.filter(x=>x.incoming).length : 0
     readonly property bool inGroup: chat.accounts && chat.groupSelected
+    readonly property bool alone:inGroup && !!chat.group.joined && !chat.group.blocked && (chat.group.members||[]).length===1
+    property bool openCreated:false
     readonly property bool canAttach: chat.accounts && chat.attachments && chat.state==="online" && !!chat.peer &&
                                       (win.inGroup ? !!chat.group.canSend : chat.trust==="verified")
     property string dropError
@@ -464,7 +466,7 @@ ApplicationWindow {
         if (page!=="settings" && configuration) configuration.browse("general")
         if (page==="settings" && chat.secure) chat.audit()
         chat.reading = page === "chat" && win.active
-        if (page!=="chat") dropError=""
+        if (page!=="chat") { dropError=""; openCreated=false }
     }
     component Source: RadioButton {
         id:source
@@ -514,6 +516,7 @@ ApplicationWindow {
     }
     function changePeer(key) {
         if (previousPeer===key) return
+        openCreated=false
         if (body.inputMethodComposing) Qt.inputMethod.reset()
         if (previousPeer) {
             drafts.delete(previousPeer)
@@ -533,6 +536,18 @@ ApplicationWindow {
         switcher.restart()
     }
     Connections { target: chat
+        function onCandidates(accounts) {
+            if (!groupForm.visible || !groupForm.choosing) return
+            groupForm.checkedIds=accounts
+            if (groupForm.mode==="create" && groupForm.saved)
+                groupForm.selected=groupForm.saved.ids.filter(id=>accounts.includes(id) && groupForm.choices.some(p=>p.account===id))
+            groupForm.loaded=true
+        }
+        function onRoomCreated(room) {
+            if (!win.openCreated) return
+            win.openCreated=false
+            if (win.openSession && win.page==="chat" && chat.state==="online") chat.selectGroup(room)
+        }
         ignoreUnknownSignals: true
         function onGroupSent(room, text, accepted) {
             if (!accepted) return
@@ -551,6 +566,7 @@ ApplicationWindow {
             if (chat.state!=="online" || !win.openSession || (chat.secure && !chat.messageInfo.mark)) deliveryDialog.close()
             if (chat.state!=="online") {
                 toast.text=""; lightbox.hide()
+                win.openCreated=false; groupForm.saved=null
                 details.close(); memberDialog.close(); safety.close(); historyDialog.close()
                 passwordDialog.close(); profileDialog.close(); groupForm.close(); batch.close(); rotation.close()
                 clearDialog.close(); relation.close(); groupConfirm.close(); resendGroup.close()
@@ -563,43 +579,125 @@ ApplicationWindow {
         }
     }
     Sheet {
-        id:groupForm; objectName:"groupForm"; modal:true; anchors.centerIn:parent; width:Math.min(450,win.width-48)
-        property string mode: "create"
-        property var selected: []
-        title: mode==="create" ? "创建群聊" : mode==="edit" ? "编辑群资料" : "邀请好友"
-        confirm:true; acceptText:mode==="create" ? "创建" : mode==="edit" ? "保存" : "邀请"
-        ready:mode==="invite" ? selected.length===1 : !!groupName.text.trim()
-        onAboutToShow: {
-            selected=[]
-            groupName.text=mode==="edit" ? chat.group.name : ""
-            groupAvatar.text=mode==="edit" ? chat.group.avatar || "" : ""
+        id:groupForm; objectName:"groupForm"; modal:true; anchors.centerIn:parent; width:Math.min(422,win.width-48)
+        property string mode:"create"
+        property var selected:[]
+        property var checkedIds:[]
+        property bool loaded:false
+        property var saved:null
+        readonly property bool choosing:mode!=="edit"
+        readonly property bool adding:mode==="invite"
+        readonly property string issue:chat.accounts && visible && !adding ? chat.groupIssue(groupName.text,groupAvatar.text) : ""
+        readonly property var choices:{
+            if (!visible || !choosing || !chat.accounts) return []
+            if (!adding) return chat.groupFriends
+            const skip=new Set(chat.group.offers || [])
+            for (const m of chat.group.members || []) skip.add(m.account)
+            return chat.groupFriends.filter(p=>!skip.has(p.account))
         }
-        onAccepted: {
-            if (mode==="create") { chat.createGroup(groupName.text,groupAvatar.text,selected) }
-            else if (mode==="edit") chat.groupAction("edit","",groupName.text,groupAvatar.text)
+        title:mode==="create" ? "创建群聊" : adding ? "邀请好友" : "编辑群资料"
+        confirm:true; acceptText:mode==="create" ? "创建" : adding ? "邀请" : "保存"
+        ready:!issue && (adding ? selected.length===1 : !!groupName.text.trim()) &&
+              selected.every(id=>checkedIds.includes(id) && choices.some(p=>p.account===id))
+        onAboutToShow:{
+            win.openCreated=false
+            loaded=false; selected=[]; checkedIds=[]; filterInvite.clear()
+            groupName.text=mode==="edit" ? chat.group.name : mode==="create" && saved ? saved.name : ""
+            groupAvatar.text=mode==="edit" ? chat.group.avatar || "" : mode==="create" && saved ? saved.icon : ""
+            if (choosing) chat.prepareGroup()
+        }
+        onOpened:if (!adding) groupName.forceActiveFocus()
+        onRejected:if (mode==="create") saved=null
+        function check(id) {
+            if (mode==="create") saved={name:groupName.text,icon:groupAvatar.text,ids:selected}
+            close()
+            memberDialog.close()
+            win.talk(id)
+            win.showInfo()
+        }
+        onAccepted:{
+            if (!ready || !win.openSession || chat.state!=="online") return
+            if (mode==="create") {
+                saved=null; win.openCreated=true
+                chat.createGroup(groupName.text,groupAvatar.text,selected)
+            } else if (mode==="edit") chat.groupAction("edit","",groupName.text,groupAvatar.text)
             else if (selected.length) chat.groupAction("invite",selected[0])
         }
-        ColumnLayout {
-            width: parent.width
-            Field { id:groupName; objectName:"groupName"; visible:groupForm.mode!=="invite"; Layout.fillWidth:true; maximumLength:48; placeholderText:"群名称" }
-            Field { id:groupAvatar; visible:groupForm.mode!=="invite"; Layout.fillWidth:true; maximumLength:8; placeholderText:"群头像符号（可选）" }
-            Caption { visible:groupForm.mode!=="edit"; text:"请先通过安全号码核验要邀请的好友。" }
+        contentItem:ColumnLayout {
+            spacing:10
+            RowLayout {
+                visible:!groupForm.adding; Layout.fillWidth:true; spacing:14
+                GroupAvatar {
+                    t:win.colors; implicitWidth:54; implicitHeight:54; glyph:groupAvatar.text
+                    key:groupForm.mode==="edit" ? "g/"+chat.peer : ""
+                    faces:groupForm.mode==="edit" ? chat.group.faces || [] : []
+                    name:groupName.text.trim() || "群"
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:6
+                    Field { id:groupName; objectName:"groupName"; Layout.fillWidth:true; maximumLength:48; placeholderText:"群名称" }
+                    Field { id:groupAvatar; Layout.fillWidth:true; maximumLength:8; placeholderText:"头像符号（可选）" }
+                }
+            }
+            Caption { visible:!!groupForm.issue; Layout.fillWidth:true; wrapMode:Text.Wrap; color:t.danger; text:groupForm.issue }
+            RowLayout {
+                visible:groupForm.choosing && !groupForm.adding
+                Layout.fillWidth:true; Layout.topMargin:4
+                Label { text:"邀请好友"; color:t.ink; font.weight:t.bold; Layout.fillWidth:true }
+                Caption { text:groupForm.selected.length ? "已选 "+groupForm.selected.length+" / 19" : "可稍后邀请" }
+            }
+            Caption {
+                visible:groupForm.choosing && !groupForm.choices.length
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:groupForm.adding ? "没有其他可邀请的好友" : "还没有好友。建群后可以随时邀请。"
+            }
+            Field {
+                id:filterInvite; objectName:"filterInvite"
+                visible:groupForm.choices.length>6; Layout.fillWidth:true; leftPadding:34
+                placeholderText:"搜索好友"; maximumLength:48; font.pixelSize:t.caption
+                Glyph { x:10; anchors.verticalCenter:parent.verticalCenter; symbol:"search"; width:17; height:17; tint:t.icon }
+            }
             ListView {
-                Layout.fillWidth:true; Layout.preferredHeight:groupForm.mode==="edit" ? 0 : 180
-                visible:groupForm.mode!=="edit"; clip:true
-                model:chat.accounts ? chat.groupFriends : []
+                id:choicesList
+                Layout.fillWidth:true
+                readonly property int reserve:(groupForm.adding ? 165 : 322)+(filterInvite.visible ? 50 : 0)
+                Layout.preferredHeight:52*Math.min(groupForm.choices.length,Math.max(2,Math.floor((win.height-reserve)/52)),5)
+                visible:groupForm.choices.length>0; clip:true; boundsBehavior:Flickable.StopAtBounds
+                model:{
+                    const word=filterInvite.text.trim().toLowerCase()
+                    if (!word) return groupForm.choices
+                    return groupForm.choices.filter(p=>[p.name,p.username].join(" ").toLowerCase().includes(word))
+                }
+                Caption { anchors.centerIn:parent; visible:!choicesList.count; text:"没有匹配的好友" }
+                ScrollBar.vertical:ScrollBar { width:5 }
                 delegate:Check {
-                    id:candidate; objectName:"invitePerson"; required property var modelData
-                    width:ListView.view.width; height:48; text:modelData.name || ""; leftPadding:32
+                    id:candidate; required property var modelData
+                    readonly property bool verified:groupForm.checkedIds.includes(modelData.account)
+                    objectName:verified ? "invitePerson" : "checkPerson"
+                    width:ListView.view.width; height:52; text:modelData.name || "好友"; leftPadding:6; rightPadding:12
+                    Accessible.name:text+(verified ? "" : "，去核验")
+                    enabled:groupForm.loaded && (!verified || groupForm.adding || checked || groupForm.selected.length<19)
+                    opacity:enabled ? 1 : 0.58
+                    indicator:null
                     contentItem:RowLayout {
+                        spacing:11
                         Avatar { t:win.colors; key:"p/"+candidate.modelData.account; name:candidate.text
-                            implicitWidth:32; implicitHeight:32; glyph:candidate.modelData.avatar || "" }
+                            implicitWidth:36; implicitHeight:36; glyph:candidate.modelData.avatar || "" }
                         Label { text:candidate.text; Layout.fillWidth:true; elide:Text.ElideRight; color:t.ink; textFormat:Text.PlainText }
+                        Caption { visible:!candidate.verified; text:groupForm.loaded ? "去核验" : ""; color:t.accent }
+                        Rectangle {
+                            visible:candidate.verified; implicitWidth:20; implicitHeight:20; radius:10
+                            color:candidate.checked ? t.solid : "transparent"
+                            border.color:candidate.checked ? t.solid : t.muted
+                            Glyph { symbol:"tick"; tint:t.solidText; anchors.centerIn:parent; width:15; height:15
+                                scale:candidate.checked ? 1 : 0; Behavior on scale { NumberAnimation { duration:t.hover; easing.type:t.curve } } }
+                        }
                     }
-                    checked:groupForm.selected.indexOf(modelData.account)>=0
-                    onClicked: {
-                        const rest=groupForm.selected.filter(id => id!==modelData.account)
-                        groupForm.selected=checked ? (groupForm.mode==="invite" ? [modelData.account] : rest.concat(modelData.account)) : rest
+                    checked:groupForm.selected.includes(modelData.account)
+                    onClicked:{
+                        if (!verified) { groupForm.check(modelData.account); return }
+                        const rest=groupForm.selected.filter(id=>id!==modelData.account)
+                        groupForm.selected=checked ? (groupForm.adding ? [modelData.account] : rest.concat(modelData.account)) : rest
                     }
                 }
             }
@@ -632,7 +730,6 @@ ApplicationWindow {
                     onClicked:roomOptions.near(this)
                     PopupList {
                         id:roomOptions; objectName:"groupActions"
-                        Choice { symbol:"plus"; text:"邀请好友"; visible:memberDialog.editor; onTriggered:{ groupForm.mode="invite"; groupForm.open() } }
                         Choice { symbol:"square-pen"; text:"编辑群资料"; visible:memberDialog.editor; onTriggered:{ groupForm.mode="edit"; groupForm.open() } }
                         Choice { symbol:"photo"; text:"选择本机群头像"; onTriggered:{ win.photoError=""; portraitPicker.key="g/"+chat.peer; portraitPicker.open() } }
                         Choice { symbol:"minus"; text:"还原群头像"; visible:!!t.art && t.art.revision>=0 && !!t.art.portrait("g/"+chat.peer); onTriggered:win.savePortrait("g/"+chat.peer,"") }
@@ -655,7 +752,7 @@ ApplicationWindow {
                     symbol:win.inGroup && chat.group.muted ? "bell" : "bell-off"; checked:win.inGroup && !!chat.group.muted
                     onClicked:chat.settings(chat.group.pinned,!chat.group.muted) }
                 Item { Layout.fillWidth:true }
-                Action { quiet:true; text:"邀请好友"; visible:memberDialog.editor; onClicked:{ groupForm.mode="invite"; groupForm.open() } }
+                Action { objectName:"inviteFriend"; quiet:true; text:"邀请好友"; visible:memberDialog.editor; onClicked:{ groupForm.mode="invite"; groupForm.open() } }
             }
             RowLayout {
                 Layout.fillWidth:true; spacing:8
@@ -671,18 +768,29 @@ ApplicationWindow {
                 Layout.fillWidth:true; Layout.fillHeight:true; clip:true; spacing:2
                 boundsBehavior:Flickable.StopAtBounds
                 ScrollBar.vertical:ScrollBar { width:5 }
-                model:win.inGroup ? chat.group.members || [] : []
+                model:win.inGroup ? (chat.group.members || []).concat(chat.group.pending || []) : []
                 delegate:ItemDelegate {
-                    id:member
+                    id:member; objectName:waiting ? "pendingMember" : "groupMember"
                     required property var modelData
                     readonly property bool self:modelData.account===chat.profile.account
-                    readonly property bool manage:!self && (memberDialog.owner ||
+                    readonly property bool waiting:!!modelData.invited
+                    readonly property bool manage:!self && !waiting && (memberDialog.owner ||
                         (memberDialog.editor && modelData.role==="member"))
-                    readonly property string label:modelData.name || modelData.account
+                    readonly property string label:modelData.name || "群成员"
+                    readonly property bool known:!waiting && !!modelData.contact
                     width:ListView.view.width; height:58
-                    enabled:!self; hoverEnabled:true; padding:5
-                    Accessible.name:label
-                    onClicked:tools.near(member)
+                    enabled:!self && (known || manage || (waiting && memberDialog.editor)); hoverEnabled:true; padding:5
+                    Accessible.name:waiting ? "撤回发给"+label+"的邀请" : label
+                    onClicked:{
+                        if (waiting) change("cancel","撤回邀请")
+                        else if (manage) tools.near(member)
+                        else show()
+                    }
+                    function show() {
+                        memberDialog.close()
+                        win.talk(modelData.account)
+                        win.showInfo()
+                    }
                     Keys.onMenuPressed:tools.near(member)
                     function change(action,text) { groupConfirm.ask(action,modelData.account,text,label) }
                     background:Rectangle { radius:t.corner; color:member.hovered || member.visualFocus ? t.over : "transparent"
@@ -696,19 +804,20 @@ ApplicationWindow {
                                 text:member.label+(member.self ? "（我）" : "") }
                             Caption { Layout.fillWidth:true; elide:Text.ElideRight
                                 color:member.modelData.trust==="changed" ? t.danger : t.muted
-                                text:({"owner":"群主","admin":"管理员","member":"成员","invited":"已邀请"}[member.modelData.role] || "成员")+
+                                text:member.waiting ? "等待接受邀请" : ({"owner":"群主","admin":"管理员","member":"成员","invited":"已邀请"}[member.modelData.role] || "成员")+
                                     (member.self ? "" : " · "+(member.modelData.trust==="verified" ? "设备已核验" :
                                       member.modelData.trust==="changed" ? "设备已变化" : "身份未核验")) }
                         }
-                        Glyph { visible:!member.self; symbol:"ellipsis"; tint:t.icon; Layout.preferredWidth:18; Layout.preferredHeight:18 }
+                        Caption { visible:member.waiting && member.enabled; color:t.danger; text:"撤回邀请" }
+                        Glyph { visible:member.enabled && !member.waiting; symbol:member.manage ? "ellipsis" : "chevron-right"; tint:t.icon; Layout.preferredWidth:18; Layout.preferredHeight:18 }
                     }
                     ContextMenu.menu:PopupList {
                         id:tools; objectName:"memberActions"
-                        Choice { symbol:"shield-check"; text:"私聊与身份核验"
-                            onTriggered:{ memberDialog.close(); chat.select(member.modelData.account); win.page="chat" } }
+                        Choice { objectName:"cancelInvite"; symbol:"minus"; visible:member.waiting && memberDialog.editor; text:"撤回邀请"; danger:true; onTriggered:member.change("cancel",text) }
+                        Choice { symbol:"shield-check"; visible:member.known; text:"好友资料与核验"; onTriggered:member.show() }
                         Choice { symbol:"users"; visible:member.manage && memberDialog.owner && member.modelData.role==="member"; text:"设为管理员"; onTriggered:member.change("promote",text) }
                         Choice { symbol:"users"; visible:member.manage && memberDialog.owner && member.modelData.role==="admin"; text:"撤销管理员"; onTriggered:member.change("demote",text) }
-                        Choice { symbol:"sync"; visible:member.manage && memberDialog.owner; text:"更新已核验的设备"; onTriggered:member.change("replace",text) }
+                        Choice { symbol:"sync"; visible:member.manage && memberDialog.owner && member.modelData.trust==="changed"; text:"更新已核验的设备"; onTriggered:member.change("replace",text) }
                         Choice { symbol:"user-round"; visible:member.manage && memberDialog.owner; danger:true; text:"转让群主"; onTriggered:member.change("transfer",text) }
                         Choice { symbol:"minus"; visible:member.manage; danger:true; text:"移出群聊"; onTriggered:member.change("remove",text) }
                     }
@@ -725,13 +834,26 @@ ApplicationWindow {
         title:label
         property string who
         property string room
-        destructive:["remove","transfer","leave","dissolve","demote"].includes(operation)
-        acceptText:"确认"
+        destructive:["remove","transfer","leave","dissolve","demote","cancel","replace"].includes(operation)
+        acceptText:label
         function ask(op,id,action,name) {
             operation=op; target=id; label=action; who=name; room=chat.peer; open()
         }
         onAccepted:if(win.openSession && win.inGroup && chat.peer===room) chat.groupAction(operation,target)
-        Caption { width:parent.width; wrapMode:Text.Wrap; text:"确认对「"+groupConfirm.who+"」执行此操作？" }
+        Caption {
+            width:parent.width; wrapMode:Text.Wrap
+            readonly property string subject:"「"+groupConfirm.who+"」"
+            text:({
+                remove:"移出后，"+subject+"将无法收到新的群消息。",
+                transfer:"转让后，"+subject+"将成为新群主，你将成为普通成员。",
+                leave:"退出"+subject+"后，你将无法收到新消息。本机记录会保留。",
+                dissolve:"解散"+subject+"后，所有成员都无法再向这个群发送消息。此操作无法撤销。",
+                promote:subject+"将可以编辑群资料、邀请好友和移除普通成员。",
+                demote:subject+"将成为普通成员，不能再管理群聊。",
+                cancel:"撤回后，"+subject+"将无法使用本次邀请入群。",
+                replace:"请确认你已与"+subject+"核对新设备的安全号码。更新后，群消息将发往新设备。"
+            })[groupConfirm.operation] || ""
+        }
     }
     Sheet {
         id:deliveryDialog
@@ -1636,7 +1758,7 @@ ApplicationWindow {
                     }
                 }
                 RowLayout {
-                    visible:win.inGroup && !chat.group.invited && !chat.group.canSend
+                    visible:win.inGroup && !win.alone && !chat.group.invited && !chat.group.canSend
                     Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:14; Layout.topMargin:6
                     Glyph { symbol:"lock-keyhole"; tint:t.warning; Layout.preferredWidth:18; Layout.preferredHeight:18 }
                     Caption {
@@ -1664,16 +1786,42 @@ ApplicationWindow {
                             text:"添加好友"; primary:true; onClicked:win.page="contacts" }
                     }
                     Rectangle {
-                        z:1; anchors.centerIn:parent; width:Math.min(parent.width-32,400); height:invite.implicitHeight+40
-                        visible:win.inGroup && !!chat.group.invited
-                        color:t.panel; border.color:t.line; radius:14
+                        z:1; anchors.centerIn:parent; width:Math.min(parent.width-32,344); height:invite.implicitHeight+40
+                        readonly property bool joining:win.inGroup && !!chat.group.invited
+                        visible:joining || (win.alone && stream.count===0)
+                        id:invitation; color:t.panel; radius:t.dialog
                         ColumnLayout {
                             id:invite; anchors.left:parent.left; anchors.right:parent.right; anchors.top:parent.top; anchors.margins:20
-                            Heading { Layout.fillWidth:true; text:"入群邀请" }
-                            Caption { Layout.fillWidth:true; wrapMode:Text.Wrap; text:"加入后就能接收群消息。发送前请先核对成员身份。" }
+                            spacing:8
+                            GroupAvatar {
+                                t:win.colors; implicitWidth:56; implicitHeight:56; Layout.alignment:Qt.AlignHCenter
+                                name:win.inGroup ? chat.title : ""; key:win.inGroup ? "g/"+chat.peer : ""
+                                faces:win.inGroup ? chat.group.faces || [] : []; glyph:win.inGroup ? chat.group.avatar || "" : ""
+                            }
+                            Heading {
+                                Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter
+                                text:win.inGroup ? chat.title : ""; font.pixelSize:18; wrapMode:Text.Wrap
+                                maximumLineCount:2; elide:Text.ElideRight
+                            }
+                            Caption {
+                                Layout.fillWidth:true; wrapMode:Text.Wrap; horizontalAlignment:Text.AlignHCenter
+                                text:!win.inGroup ? "" : invitation.joining ?
+                                    "邀请你加入群聊 · "+(chat.group.members||[]).length+" 位成员" :
+                                    (chat.group.offers||[]).length ? "等待 "+chat.group.offers.length+" 位好友接受邀请" : "邀请好友加入后就能聊天了"
+                            }
                             RowLayout {
-                                Action { objectName:"acceptGroup"; primary:true; text:"接受邀请"; onClicked:chat.groupAction("accept") }
-                                Action { text:"拒绝"; onClicked:chat.groupAction("decline") }
+                                Layout.topMargin:8; Layout.alignment:Qt.AlignHCenter; spacing:8
+                                Action { visible:invitation.joining; text:"拒绝"; onClicked:chat.groupAction("decline") }
+                                Action { objectName:"acceptGroup"; visible:invitation.joining; primary:true; text:"接受邀请"; onClicked:chat.groupAction("accept") }
+                                Action {
+                                    visible:win.alone && memberDialog.editor
+                                    objectName:"emptyGroupAction"; primary:true
+                                    text:win.inGroup && (chat.group.offers||[]).length ? "查看邀请" : "邀请好友"
+                                    onClicked:{
+                                        if ((chat.group.offers||[]).length) memberDialog.open()
+                                        else { groupForm.mode="invite"; groupForm.open() }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1859,7 +2007,7 @@ ApplicationWindow {
                     }
                 }
                 Rectangle {
-                    visible:!!chat.peer && (!win.inGroup || !!chat.group.joined)
+                    visible:!!chat.peer && (!win.inGroup || (!!chat.group.joined && !win.alone))
                     Layout.fillWidth:true; Layout.margins:Math.max(win.inset,(pages.width-1040)/2); Layout.topMargin:4; Layout.bottomMargin:16
                     id:inputBar
                     objectName:"inputBar"
@@ -1904,6 +2052,7 @@ ApplicationWindow {
                                 Choice { symbol:"menu"; text:"全选"; visible:body.length>0; onTriggered:body.selectAll() }
                             }
                             id:body; objectName:"composer"; padding:8; leftPadding:4; color:t.ink
+                            onTextChanged:if (activeFocus) win.openCreated=false
                             font.pixelSize:t.message; textFormat:TextEdit.PlainText
                             selectionColor:t.accent; selectedTextColor:t.solidText; placeholderTextColor:t.muted
                             background:null; placeholderText:"写消息…"; wrapMode:TextEdit.Wrap

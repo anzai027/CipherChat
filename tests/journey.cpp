@@ -425,10 +425,31 @@ private slots:
         type("groupName","周末山行计划");
         click("invitePerson");
         shot("create");
+        QSignalSpy created(&a.panel,&Panel::roomCreated);
+        connect(&a.panel,&Panel::roomCreated,this,[this]{
+            qInfo()<<"created during closing"<<find("groupForm")->property("visible").toBool();
+        });
         click("confirmSheet");
         closed("groupForm");
         QTRY_VERIFY(b.panel.groups().value(0).toMap().value("invited").toBool());
+        QTRY_COMPARE(created.size(),1);
+        QTRY_VERIFY(view->property("inGroup").toBool());
+        QTRY_COMPARE(a.panel.group().value("room"),b.panel.groups().value(0).toMap().value("room"));
+        QTRY_COMPARE(a.panel.group().value("pending").toList().size(),1);
+        QCOMPARE(a.panel.group().value("role").toString(),"owner");
+        QVERIFY(locate("emptyGroupAction") && !locate("composer"));
         shot("created");
+        end();
+        begin(a,"pending");
+        click("emptyGroupAction");
+        open("members");
+        shot("pending");
+        click("pendingMember");
+        open("groupConfirm");
+        shot("cancel-invite");
+        escape("groupConfirm");
+        QCOMPARE(a.panel.group().value("pending").toList().size(),1);
+        escape("members");
         end();
         begin(b,"invite");
         QTRY_VERIFY(locate("conversationRow"));
@@ -453,6 +474,16 @@ private slots:
         begin(b,"members");
         click("openDetails");
         open("members");
+        bool self=false;
+        for (const auto &value:b.panel.group().value("members").toList()) {
+            const auto person=value.toMap();
+            if (person.value("account")==b.panel.property("profile").toMap().value("account")) {
+                QCOMPARE(person.value("name"),b.panel.property("profile").toMap().value("name"));
+                self=true;
+            }
+        }
+        QVERIFY(self);
+        QVERIFY(!locate("inviteFriend"));
         shot("members");
         escape("members");
         end();
