@@ -1,23 +1,45 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-AbstractButton {
-    id: receipt
+Item {
+    id:receipt
     required property var t
     required property string mark
-    required property string explanation
     property bool animate:true
+    property bool attachment:false
+    property bool group:false
     objectName:"receipt"
     implicitWidth:21
     implicitHeight:20
-    hoverEnabled:true
+    readonly property string label:({
+        "sending":"发送中", "saved":"已发送",
+        "double":group ? "已送达所有收件人" : "已送达",
+        "read":group ? "所有收件人已读" : "已读",
+        "failed":"发送失败", "unknown":"等待确认",
+        "expired":group ? "部分或全部消息已过期" : "消息已过期", "invalid":group ? "部分或全部未送达" : "设备已更换，消息已失效"
+    })[mark] || "等待确认"
+    readonly property string explanation:attachment ? "文件消息"+label : label
+    Accessible.role:Accessible.StaticText
     Accessible.name:explanation
-    ToolTip.visible:hovered || visualFocus
-    ToolTip.text:explanation
-    ToolTip.delay:250
-    readonly property bool trouble:["failed","invalid","expired"].includes(mark)
+    HoverHandler { id:over }
+    ToolTip {
+        parent:receipt
+        objectName:"statusHint"
+        visible:receipt.visible && over.hovered && !!receipt.mark
+        text:receipt.explanation
+        delay:280
+        padding:7
+        horizontalPadding:10
+        margins:8
+        background:Rectangle { color:receipt.t.ink; radius:7 }
+        contentItem:Label { text:receipt.explanation; color:receipt.t.panel; font.pixelSize:receipt.t.small }
+    }
+    readonly property bool trouble:["failed","invalid"].includes(mark)
     property color tint:mark==="read" ? t.read : trouble ? t.danger : mark==="unknown" ? t.warning : t.muted
-    Behavior on tint { enabled:receipt.animate; ColorAnimation { duration:receipt.t.select; easing.type:receipt.t.curve } }
+    Behavior on tint {
+        enabled:receipt.animate && !receipt.t.switching
+        ColorAnimation { duration:receipt.t.select; easing.type:receipt.t.curve }
+    }
     property string previous:""
     onMarkChanged:{
         if (animate && ["saved","sending"].includes(previous) && ["double","read"].includes(mark)) grow.restart()
@@ -27,8 +49,9 @@ AbstractButton {
     NumberAnimation {
         id:grow; target:second; property:"opacity"; from:0.08; to:1; duration:receipt.t.select; easing.type:receipt.t.curve
     }
-    contentItem: Item {
-        scale:receipt.down ? 0.88 : receipt.hovered || receipt.visualFocus ? 1.1 : 1
+    Item {
+        anchors.fill:parent
+        scale:over.hovered ? 1.09 : 1
         Behavior on scale { NumberAnimation { duration:receipt.t.press; easing.type:receipt.t.curve } }
         Glyph {
             anchors.fill:parent

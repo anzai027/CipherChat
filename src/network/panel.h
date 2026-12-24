@@ -42,6 +42,7 @@ class Panel final : public QObject {
     Q_PROPERTY(QVariantMap group READ group NOTIFY changed)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
     Q_PROPERTY(QVariantList groupFriends READ groupFriends NOTIFY changed)
+    Q_PROPERTY(QVariantMap messageInfo MEMBER messageInfo NOTIFY changed)
     Q_PROPERTY(QVariantList targetDetails MEMBER targets NOTIFY changed)
     Q_PROPERTY(bool attachments MEMBER filesAvailable NOTIFY changed)
     Q_PROPERTY(double fraction MEMBER fraction NOTIFY changed)
@@ -155,6 +156,8 @@ private:
     QMap<QString,QVariantMap> rooms;
     QVariantMap groupStats;
     QList<QVariantMap> groupRows;
+    void describe();
+    QVariantMap messageInfo;
     QVariantList targets;
     QString detailId;
     QSet<QString> online, used;

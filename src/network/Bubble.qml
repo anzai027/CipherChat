@@ -7,18 +7,15 @@ Rectangle {
     required property var t
     required property var note
     required property bool group
-    required property bool accounts
     required property real limit
     property alias editor:words
     property string quote
     property bool animate:false
     Component.onCompleted:animate=true
-    signal delivery()
     signal preview()
     readonly property bool mine:!!note.mine
     readonly property bool file:!!note.file
     readonly property bool photo:file && !!note.fileVerified && !!note.filePreview
-    readonly property bool error:mine && ["invalid","failed","unknown","expired"].includes(note.mark)
     readonly property bool header:group && !mine && !!note.byline
     readonly property int padding:12
     readonly property int indent:file && !photo ? 46 : 0
@@ -31,10 +28,10 @@ Rectangle {
         for (const line of words.text.split("\n")) width=Math.max(width,measure.advanceWidth(line))
         return Math.ceil(width)+4
     }
-    readonly property bool inlineTime:!file && !error && words.text.indexOf("\n")===-1 &&
+    readonly property bool inlineTime:!file && words.text.indexOf("\n")===-1 &&
         natural+space<=limit-2*padding
     readonly property real preferred:Math.max(42,natural+(inlineTime ? space : 0),
-        header ? Math.min(260,measure.advanceWidth(note.sender || "")+6) : 0,quote ? 246 : 0,error ? 212 : 0)
+        header ? Math.min(260,measure.advanceWidth(note.sender || "")+6) : 0,quote ? 246 : 0)
     width:Math.min(limit,file ? (photo ? 272 : 310) : preferred+2*padding)
     height:inside.implicitHeight+15
     color:mine ? t.sent : t.received
@@ -89,7 +86,7 @@ Rectangle {
             height:active ? Math.round(width*156/248)+4 : 0
             sourceComponent:AbstractButton {
                 objectName:"openImage"
-                Accessible.name:"查看已认证图片"
+                Accessible.name:"查看图片"
                 hoverEnabled:true
                 opacity:down ? 0.82 : hovered ? 0.92 : 1
                 Behavior on opacity { NumberAnimation { duration:bubble.t.hover; easing.type:bubble.t.curve } }
@@ -151,20 +148,11 @@ Rectangle {
                 textFormat:Text.PlainText
                 text:bubble.file ? Qt.locale().formattedDataSize(bubble.note.bytes)+" · "+
                     ({"application/pdf":"PDF 文件","image/png":"PNG 图片","image/jpeg":"JPEG 图片",
-                      "image/webp":"WebP 图片","text/plain":"文本文档"}[bubble.note.media] || bubble.note.media)+
-                    (bubble.note.fileVerified ? " · 已认证保存" : "") : ""
+                      "image/webp":"WebP 图片","text/plain":"文本文档"}[bubble.note.media] || "文件")+
+                    (bubble.note.fileVerified ? " · 已保存到本机" : "") : ""
             }
         }
         Item { visible:!bubble.inlineTime; width:parent.width; height:17 }
-        Label {
-            visible:bubble.mine && (!bubble.accounts || bubble.error) && !!text
-            text:bubble.note.status || ""
-            width:parent.width
-            font.pixelSize:bubble.t.small
-            textFormat:Text.PlainText
-            color:bubble.error ? (bubble.note.mark==="unknown" ? bubble.t.warning : bubble.t.danger) : bubble.t.muted
-            wrapMode:Text.Wrap
-        }
     }
     Row {
         id:stamp
@@ -180,11 +168,11 @@ Rectangle {
         }
         MessageStatus {
             t:bubble.t
-            visible:bubble.mine && bubble.accounts
+            visible:bubble.mine
             animate:bubble.animate && !bubble.t.reduced
             mark:bubble.note.mark || "sending"
-            explanation:bubble.note.status || "正在发送"
-            onClicked:if (bubble.group) bubble.delivery(); else ToolTip.show(explanation,2500)
+            attachment:bubble.file
+            group:bubble.group
         }
     }
 }

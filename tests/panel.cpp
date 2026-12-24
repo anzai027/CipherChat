@@ -268,9 +268,26 @@ private slots:
         QTRY_VERIFY(!alice.property("quote").toString().isEmpty());
         alice.quoteMessage({},{});
 
-        QVERIFY(QMetaObject::invokeMethod(a,"showDelivery",Q_ARG(QVariant,entry(alice).value("id"))));
+        auto *delivery=a->findChild<QObject *>("delivery");
+        QVERIFY(delivery && !delivery->property("visible").toBool());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QContextMenuEvent more(QContextMenuEvent::Mouse,point,a->mapToGlobal(point));
+        QCoreApplication::sendEvent(a,&more);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *action=menu->findChild<QQuickItem *>("openMessageInfo");
+        QVERIFY(action && action->isVisible());
+        QTest::mouseClick(a,Qt::LeftButton,{},action->mapToScene(action->boundingRect().center()).toPoint());
+        QTRY_VERIFY(delivery->property("opened").toBool());
         QTRY_COMPARE(alice.property("targetDetails").toList().size(),2);
+        QVERIFY(!alice.property("messageInfo").toMap().value("sent").toString().isEmpty());
+        for (const auto &value:alice.property("targetDetails").toList()) {
+            const auto person=value.toMap();
+            QVERIFY(person.value("rank").toInt()<=1);
+            QVERIFY(person.value("name")!=person.value("account"));
+        }
         shot(a,"group-deliveries","V060_EVIDENCE");
+        QVERIFY(QMetaObject::invokeMethod(delivery,"close"));
+        QTRY_VERIFY(alice.property("targetDetails").toList().isEmpty());
         c->setProperty("night",true);
         c->setWidth(740);
         shot(c,"group-compact-dark","V060_EVIDENCE");

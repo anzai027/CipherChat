@@ -78,6 +78,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
         });
         connect(wire,&Messenger::stopped,this,[this](QString why){
             security.clear();
+            detailId.clear(); messageInfo.clear(); targets.clear();
             state=why=="reconnecting" ? "connecting" : "offline";
             notice=why=="closed" ? QString{} : why=="reconnecting" ? QStringLiteral("网络中断，正在重连") : why;
             online.clear(); details.clear();
@@ -88,7 +89,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
         connect(wire,&Messenger::notice,this,[this](QString why){notice=why; emit changed();});
         connect(wire,&Messenger::fileQueued,this,[this](QString peer,QString id,QString name,QString media,qint64 bytes){
             append(peer,{{"mine",true},{"sender",nick},{"body",name},{"file",true},{"media",media},
-                         {"bytes",bytes},{"fileEnvelope",true},{"id",id},{"pending",true},{"status","等待确认"}});
+                         {"bytes",bytes},{"fileEnvelope",true},{"id",id},{"pending",true},{"mark","sending"},{"status","等待确认"}});
         });
         connect(wire,&Messenger::fileProgress,this,[this](const QString &stage,qint64 bytes,qint64 total){
             fileBusy=true;
@@ -154,7 +155,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             append(from,{{"mine",false},{"sender",names.value(from,from)},{"body",body},{"id",id},{"reply",reply}});
         });
         connect(wire,&Messenger::delivered,this,[this](QString id){
-            for (auto &row : history) if (row.value("id")==id) {
+            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
                 used.insert(row.value("account").toString());
                 if (!row.value("read").toBool()) { row["status"]="对方设备已解密"; row["mark"]="double"; }
                 row["pending"]=false; row["retry"]=false; row["resend"]=false; row["delivered"]=true;
@@ -171,7 +172,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             refresh();
         });
         connect(wire,&Messenger::result,this,[this](QString id,bool ok,QString why){
-            for (auto &row : history) if (row.value("id")==id) {
+            for (auto &row : history) if (row.value("mine").toBool() && row.value("id")==id) {
                 if (ok) used.insert(row.value("account").toString());
                 if (row.value("delivered").toBool()) break;
                 row["mark"]=ok ? "saved" : why=="delivery_unknown" ? "unknown" :
@@ -206,7 +207,7 @@ Panel::Panel(const QString &path, bool accounts) : images(path), worker(new QObj
             }
             for (auto it=queue.begin(); it!=queue.end(); ++it) {
                 const auto account=it.value().toObject().value("to").toString().section('/',0,0);
-                append(account,{{"mine",true},{"sender","本机"},{"id",it.key()},{"body","已保存的密文"},
+                append(account,{{"mine",true},{"sender","本机"},{"id",it.key()},{"body","待发送消息"},{"restored",true},
                                 {"status","等待重试"},{"mark","unknown"},{"pending",true},{"retry",true}});
             }
         });
@@ -456,15 +457,28 @@ void Panel::load(qint64 before) {
                     return item.value("account")==id && item.value("id")==row.value("id") && item.value("mine")==mine;
                 });
                 if (found!=history.end()) {
-                    if (found->value("body")=="已保存的密文") {
-                        for (const auto &key : {"body","file","bytes","media","fileEnvelope"})
+                    if (found->value("restored").toBool()) {
+                        found->remove("restored");
+                        for (const auto &key : {"body","file","bytes","media","fileEnvelope","stamp","time","reply"})
                             (*found)[key]=row.value(key);
+                        const auto progress=row.value("progress").toInt();
+                        if (found->value("mark")=="unknown" && progress!=0) {
+                            (*found)["mark"]=progress>=3 ? "read" : progress==2 ? "double" :
+                                             progress==1 ? "saved" : progress==-1 ? "expired" : "invalid";
+                            (*found)["retry"]=false;
+                            (*found)["resend"]=progress<0 && !row.value("fileEnvelope").toBool();
+                            (*found)["pending"]=progress==1;
+                            (*found)["delivered"]=progress>=2;
+                            (*found)["read"]=progress>=3;
+                        }
                     }
                     continue;
                 }
                 row["sender"]=mine ? nick : names.value(id,id);
                 const auto progress=row.value("progress").toInt();
                 if (mine) {
+                    row["delivered"]=progress>=2;
+                    row["read"]=progress>=3;
                     row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
                         progress==-1 ? "expired" : progress==-2 ? "invalid" : "unknown";
                     row["status"]=progress>=3 ? QStringLiteral("对方已读") : progress==2 ? QStringLiteral("对方设备已解密") :
@@ -506,12 +520,12 @@ void Panel::loadGroup(qint64 before,bool live) {
                 row["sender"]=row.value("mine").toBool() ? nick : names.value(sender,sender);
                 row["avatar"]=details.value(sender).value("avatar");
                 auto entries=row.value("targets").toList();
-                int decrypted=0, read=0, saved=0, failed=0;
+                int decrypted=0, read=0, saved=0, failed=0, expired=0;
                 for (auto &value : entries) {
                     auto item=value.toMap();
                     const auto account=item.value("account").toString();
                     const auto progress=item.value("progress").toInt();
-                    decrypted+=progress>=2; read+=progress==3; saved+=progress==1; failed+=progress<0;
+                    decrypted+=progress>=2; read+=progress==3; saved+=progress==1; failed+=progress<0; expired+=progress==-1;
                     item["name"]=names.value(account,account);
                     item["state"]=progress==3 ? QStringLiteral("已读") : progress==2 ? QStringLiteral("设备已解密") :
                         progress==1 ? QStringLiteral("服务器已保存 · 待送达") :
@@ -527,7 +541,7 @@ void Panel::loadGroup(qint64 before,bool live) {
                     if (saved) status.append(QStringLiteral("%1 待送达").arg(saved));
                     if (failed) status.append(QStringLiteral("%1 失效").arg(failed));
                     const auto count=entries.size();
-                    row["mark"]=!count ? "unknown" : failed ? "invalid" : read==count ? "read" :
+                    row["mark"]=!count ? "unknown" : failed ? (failed==expired ? "expired" : "invalid") : read==count ? "read" :
                         decrypted==count ? "double" : decrypted+saved==count ? "saved" : "unknown";
                     if (count>decrypted+saved+failed) status.append(QStringLiteral("%1 未确认").arg(count-decrypted-saved-failed));
                     row["status"]=status.join(QStringLiteral(" · "));
@@ -543,7 +557,6 @@ void Panel::loadGroup(qint64 before,bool live) {
                 groupRows=rows;
                 if (reading) seen();
             }
-            if (!detailId.isEmpty()) groupDetails(detailId);
             refresh(live);
         });
     });
@@ -597,6 +610,7 @@ void Panel::logout() { QMetaObject::invokeMethod(worker,[this]{wire->logout();})
 void Panel::select(QString id) {
     boundary.clear();
     incoming=statistics.value(id).toMap().value("unread").toInt();
+    detailId.clear(); messageInfo.clear(); targets.clear();
     roomSelected=false;
     peer=id; unread.remove(id); trust="loading"; encrypted=false; number.clear(); cursor=searchCursor=0;
     term.clear(); matches.clear(); quote.clear(); quoted.clear();
@@ -607,7 +621,7 @@ void Panel::selectGroup(QString id) {
     boundary.clear();
     incoming=groupStats.value(id).toMap().value("unread").toInt();
     roomSelected=true; peer=id; cursor=searchCursor=0; encrypted=false; trust.clear();
-    groupRows.clear(); term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); detailId.clear(); notice.clear();
+    groupRows.clear(); term.clear(); matches.clear(); quote.clear(); quoted.clear(); targets.clear(); messageInfo.clear(); detailId.clear(); notice.clear();
     refresh(); loadGroup(0);
     QMetaObject::invokeMethod(worker,[this,id]{ wire->syncGroup(id); });
 }
@@ -624,9 +638,41 @@ void Panel::groupAction(QString action,QString target,QString name,QString avata
 }
 void Panel::groupDetails(QString id) {
     detailId=id;
-    targets.clear();
-    for (const auto &row : std::as_const(groupRows)) if (row.value("id")==id) targets=row.value("targets").toList();
+    describe();
     emit changed();
+}
+void Panel::describe() {
+    targets.clear();
+    messageInfo.clear();
+    if (detailId.isEmpty() || peer.isEmpty() || suspended || state!="online") return;
+    for (const auto &row : std::as_const(roomSelected ? groupRows : history)) {
+        if (row.value("account")!=peer || !row.value("mine").toBool() || row.value("id")!=detailId) continue;
+        const auto stamp=row.value("stamp").toLongLong();
+        const auto mark=row.value("mark","sending").toString();
+        const auto time=stamp>0 ? QDateTime::fromMSecsSinceEpoch(stamp).toString("yyyy/M/d HH:mm") : QString{};
+        messageInfo={{"sent",time},{"mark",mark},{"group",roomSelected},{"file",row.value("fileEnvelope").toBool()},
+                     {"delivered",mark=="double" || mark=="read"},{"read",mark=="read"}};
+        if (!roomSelected) return;
+        const auto entries=row.value("targets").toList();
+        for (const auto &value:entries) {
+            auto item=value.toMap();
+            const auto account=item.value("account").toString();
+            const auto progress=item.value("progress").toInt();
+            const auto name=names.value(account);
+            item["name"]=name.isEmpty() || name==account ? QStringLiteral("成员 %1").arg(targets.size()+1) : name;
+            item["avatar"]=details.value(account).value("avatar");
+            item["rank"]=progress==3 ? 0 : progress==2 ? 1 : progress>=0 ? 2 : 3;
+            item["state"]=progress>1 ? QString{} : progress==1 ? QStringLiteral("已发送") :
+                          progress==0 ? QStringLiteral("等待确认") : progress==-1 ? QStringLiteral("消息已过期") :
+                          progress==-2 ? QStringLiteral("设备已更换") : progress==-3 ? QStringLiteral("群权限已取消") :
+                          progress==-4 ? QStringLiteral("群成员已变化") : QStringLiteral("未能送达");
+            targets.append(item);
+        }
+        std::stable_sort(targets.begin(),targets.end(),[](const auto &left,const auto &right) {
+            return left.toMap().value("rank").toInt()<right.toMap().value("rank").toInt();
+        });
+        return;
+    }
 }
 void Panel::retryTarget(QString id) {
     QMetaObject::invokeMethod(worker,[this,id]{ if (!wire->retryGroup(id)) emit wire->notice("retry_unavailable"); });
@@ -690,8 +736,10 @@ void Panel::append(QString account,QVariantMap row) {
     fileRow(row);
     const auto now=QDateTime::currentDateTime();
     row["account"]=account;
-    row["stamp"]=now.toMSecsSinceEpoch();
-    row["time"]=now.toString("HH:mm:ss");
+    if (!row.value("restored").toBool()) {
+        row["stamp"]=now.toMSecsSinceEpoch();
+        row["time"]=now.toString("HH:mm:ss");
+    }
     const bool live=peer==account && !roomSelected && !suspended;
     history.append(row);
     refresh(live);
@@ -820,7 +868,7 @@ bool Panel::submit(const QString &body,const QString &reply) {
         body.trimmed().isEmpty() || body.toUtf8().size()>8192 || !room()) return false;
     const auto id=QUuid::createUuid().toString(QUuid::WithoutBraces);
     notice.clear();
-    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",reply},{"status","等待确认"},{"pending",true}});
+    append(peer,{{"id",id},{"mine",true},{"sender",nick},{"body",body},{"reply",reply},{"status","等待确认"},{"pending",true},{"mark","sending"}});
     QMetaObject::invokeMethod(worker,[this,account=peer,id,body,reply]{wire->send(account,body,id,reply);});
     return true;
 }
@@ -873,7 +921,7 @@ void Panel::refresh(bool live) {
         if (!message.isEmpty()) {
             const int progress=stats.value("progress").toInt();
             row["mark"]=progress>=3 ? "read" : progress==2 ? "double" : progress==1 ? "saved" :
-                progress<0 ? (!group && progress==-1 ? "expired" : "invalid") : "unknown";
+                progress<0 ? (progress==-1 ? "expired" : "invalid") : "unknown";
             if (!group) {
                 for (auto it=history.crbegin();it!=history.crend();++it) {
                     if (!it->value("mine").toBool() || it->value("account")!=id || it->value("id")!=message) continue;
@@ -932,6 +980,7 @@ void Panel::refresh(bool live) {
         author=writer;
         outgoing=mine;
     }
+    if (!detailId.isEmpty()) describe();
     feed.present(rows,live && !suspended);
     emit changed();
 }

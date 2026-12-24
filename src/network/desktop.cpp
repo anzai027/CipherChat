@@ -76,6 +76,7 @@ Desktop::Desktop() {
         if (!pending.contains(id)) return;
         auto [name, i] = pending.take(id);
         auto &item = history[name][i];
+        item["mark"]=accepted ? "saved" : "failed";
         item["status"] = accepted ? QStringLiteral("服务器已确认") : QStringLiteral("发送失败 · ") + reason;
         if (peer == name) feed.update(i, item);
     }, Qt::QueuedConnection);

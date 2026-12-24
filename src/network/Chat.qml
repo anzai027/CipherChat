@@ -145,7 +145,7 @@ ApplicationWindow {
         property bool destructive:false
         property bool ready:true
         property string acceptText:"确定"
-        property real reveal:0
+        readonly property real reveal:opacity
         padding:20
         topPadding:8
         bottomPadding:confirm ? 10 : 20
@@ -156,12 +156,12 @@ ApplicationWindow {
         margins:side ? -1 : 12
         closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
         scale:side ? 1 : 0.966+0.034*reveal
-        opacity:side ? Math.min(1,reveal*3) : reveal
+        opacity:0
         enter:Transition {
-            NumberAnimation { target:sheet; property:"reveal"; to:1; duration:sheet.side ? t.slide : t.popup; easing.type:t.curve }
+            NumberAnimation { property:"opacity"; from:0; to:1; duration:sheet.side ? t.slide : t.popup; easing.type:t.curve }
         }
         exit:Transition {
-            NumberAnimation { target:sheet; property:"reveal"; to:0; duration:sheet.side ? t.appear : t.menu; easing.type:Easing.InCubic }
+            NumberAnimation { property:"opacity"; to:0; duration:sheet.side ? t.appear : t.menu; easing.type:Easing.InCubic }
         }
         Overlay.modal:Rectangle {
             color:t.veil
@@ -413,12 +413,12 @@ ApplicationWindow {
         contentItem:ColumnLayout {
             Image { source:lightbox.dataUrl; Layout.fillHeight:true; Layout.fillWidth:true
                 fillMode:Image.PreserveAspectFit; cache:false; smooth:true }
-            Caption { text:"已认证的本机缩略图"; Layout.alignment:Qt.AlignHCenter }
         }
     }
     function showDelivery(id) {
+        if (!win.openSession || !chat.secure || chat.state!=="online" || !id) return
         chat.groupDetails(id)
-        deliveryDialog.open()
+        if (chat.messageInfo.mark) deliveryDialog.open()
     }
     property bool signup: false
     property bool recovering: false
@@ -485,6 +485,7 @@ ApplicationWindow {
                 prefsNet.username=chat.profile.username
                 prefsNet.sync()
             }
+            if (chat.state!=="online" || !win.openSession || (chat.secure && !chat.messageInfo.mark)) deliveryDialog.close()
             if (chat.state === "offline") { body.clear(); lightbox.hide() }
             if (chat.state === "online" && win.page === "login") { win.signup=false; win.recovering=false; win.page="chat" }
         }
@@ -664,20 +665,115 @@ ApplicationWindow {
         Caption { width:parent.width; wrapMode:Text.Wrap; text:"确认对「"+groupConfirm.who+"」执行此操作？" }
     }
     Sheet {
-        id: deliveryDialog; modal:true; anchors.centerIn:parent; width:Math.min(460,win.width-48)
-        title:"逐成员消息状态"
+        id:deliveryDialog
+        title:"消息详情"
         objectName:"delivery"
-        contentItem: ListView {
-            implicitHeight:Math.min(260,Math.max(94,count*52)); spacing:8; clip:true
-            model:win.inGroup ? chat.targetDetails : []
-            delegate: RowLayout {
-                required property var modelData
-                width:ListView.view.width
-                ColumnLayout { Layout.fillWidth:true
-                    Label { text:modelData.name; textFormat:Text.PlainText; Layout.fillWidth:true; elide:Text.ElideRight }
-                    Caption { text:modelData.state }
+        anchors.centerIn:parent
+        modal:true; width:Math.min(394,win.width-38)
+        readonly property var message:chat.secure ? chat.messageInfo : ({})
+        readonly property bool group:!!message.group
+        readonly property string mark:message.mark || "unknown"
+        readonly property bool confirmed:["saved","double","read"].includes(mark)
+        onClosed:if (chat.secure) chat.groupDetails("")
+        contentItem:ColumnLayout {
+            spacing:11
+            RowLayout {
+                Layout.fillWidth:true
+                Avatar {
+                    visible:!deliveryDialog.group; t:win.colors
+                    key:"p/"+chat.peer; name:chat.secure ? chat.title || "" : ""
+                    glyph:chat.accounts ? chat.contact.avatar || "" : ""
                 }
-                Action { text:"重试"; visible:modelData.progress===0 || modelData.progress===1; onClicked:chat.retryTarget(modelData.id) }
+                GroupAvatar {
+                    visible:deliveryDialog.group; t:win.colors
+                    key:"g/"+chat.peer; name:chat.secure ? chat.title || "" : ""
+                    glyph:win.inGroup ? chat.group.avatar || "" : ""
+                    faces:win.inGroup ? chat.group.faces || [] : []
+                }
+                ColumnLayout {
+                    Layout.fillWidth:true; spacing:4
+                    Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:chat.secure ? chat.title : "" }
+                    Caption {
+                        objectName:"dispatchTime"; Layout.fillWidth:true; wrapMode:Text.Wrap
+                        text:(deliveryDialog.confirmed || deliveryDialog.group ? "发送时间" : "尝试发送")+"    "+(deliveryDialog.message.sent || "时间未提供")
+                    }
+                }
+            }
+            Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line }
+            ColumnLayout {
+                visible:!deliveryDialog.group; Layout.fillWidth:true; spacing:0
+                Repeater {
+                    model:["送达时间","已读时间"]
+                    delegate:RowLayout {
+                        required property string modelData
+                        required property int index
+                        readonly property bool done:index===0 ? !!deliveryDialog.message.delivered : !!deliveryDialog.message.read
+                        Layout.fillWidth:true; Layout.preferredHeight:36; spacing:10
+                        Glyph {
+                            symbol:"ticks"; Layout.preferredWidth:21; Layout.preferredHeight:21
+                            tint:!done ? t.line : index===1 ? t.read : t.muted
+                        }
+                        Label { color:t.ink; text:modelData }
+                        Caption {
+                            objectName:index===0 ? "arrivedAt" : "readAt"
+                            horizontalAlignment:Text.AlignRight
+                            Layout.fillWidth:true
+                            text:done ? (index===0 ? "已送达" : "已读")+"，时间未提供" :
+                                  ({"failed":"发送失败","expired":"消息已过期","invalid":"消息已失效","sending":"发送中"}[deliveryDialog.mark] || "尚未确认")
+                        }
+                    }
+                }
+            }
+            ListView {
+                id:audience; objectName:"recipientList"
+                visible:deliveryDialog.group
+                Layout.fillWidth:true; Layout.preferredHeight:Math.min(contentHeight,win.height-(deliveryDialog.message.file ? 254 : 230),444)
+                clip:true; boundsBehavior:Flickable.StopAtBounds
+                model:deliveryDialog.group ? chat.targetDetails : []
+                ScrollBar.vertical:ScrollBar { policy:audience.contentHeight>audience.height+1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff; width:6 }
+                delegate:Column {
+                    required property int index
+                    required property var modelData
+                    id:person
+                    width:ListView.view.width
+                    Label {
+                        height:visible ? (win.height<660 ? 26 : 31) : 0
+                        visible:person.index===0 || (person.index>0 && person.index<audience.count &&
+                            audience.model[person.index-1].rank!==person.modelData.rank)
+                        text:["已读","已送达","尚未送达","发送失败"][person.modelData.rank] || ""
+                        font.pixelSize:t.caption; font.weight:t.bold
+                        verticalAlignment:Text.AlignVCenter
+                        color:person.modelData.rank===3 ? t.danger : t.accent
+                    }
+                    RowLayout {
+                        width:parent.width-8; height:win.height<660 ? 42 : 47; spacing:11
+                        Avatar {
+                            t:win.colors; key:"p/"+person.modelData.account
+                            glyph:person.modelData.avatar || ""; name:person.modelData.name
+                            Layout.preferredWidth:34; Layout.preferredHeight:34
+                        }
+                        Label {
+                            text:person.modelData.name; textFormat:Text.PlainText; color:t.ink
+                            Layout.fillWidth:true; elide:Text.ElideRight
+                        }
+                        Caption { visible:!!text; text:person.modelData.state }
+                        Action {
+                            quiet:true; text:"重试"; visible:person.modelData.progress===0 || person.modelData.progress===1
+                            onClicked:chat.retryTarget(person.modelData.id)
+                        }
+                    }
+                }
+            }
+            Caption {
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                visible:deliveryDialog.group && !deliveryDialog.message.file
+                text:audience.count ? "未提供具体的送达和已读时间。" : "还没有收件人信息。"
+            }
+            Caption {
+                objectName:"fileReceipt"
+                visible:!!deliveryDialog.message.file
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                text:deliveryDialog.group ? "未提供送达和已读时间，也无法确认对方是否下载。" : "文件消息送达后，无法确认对方是否下载。"
             }
         }
     }
@@ -1066,11 +1162,11 @@ ApplicationWindow {
                                         text:entry.name; font.pixelSize:win.compact ? t.body : t.message; font.weight:t.bold
                                         color:t.ink; Layout.fillWidth:true; elide:Text.ElideRight; textFormat:Text.PlainText
                                     }
-                                    Glyph {
-                                        visible:!!entry.mark; Layout.preferredWidth:16; Layout.preferredHeight:16
-                                        symbol:entry.mark==="saved" ? "tick" : entry.mark==="read" || entry.mark==="double" ? "ticks" : "alert"
-                                        tint:entry.mark==="read" ? t.read : symbol==="alert" ? t.warning : t.muted
-                                    }
+                            MessageStatus {
+                                visible:!!entry.mark; Layout.preferredWidth:17; Layout.preferredHeight:17
+                                t:win.colors; mark:entry.mark || ""; group:!!entry.group
+                                animate:false
+                            }
                                     Caption {
                                         color:entry.unread>0 && !entry.muted ? t.accent : t.muted
                                         text:entry.last ? Qt.formatDateTime(new Date(Number(entry.last)),
@@ -1255,9 +1351,9 @@ ApplicationWindow {
                                 Layout.fillWidth:true; spacing:3
                                 Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:(chat.secure ? chat.title : chat.peer) || "CipherChat" }
                                 Caption { Layout.fillWidth:true; elide:Text.ElideRight
-                                    text:!chat.accounts || !chat.peer ? "TLS 1.3 · 服务器证书已验证" : win.inGroup ?
-                                        (chat.group.members||[]).length+" 位成员" :
-                                        (chat.contact.online?"在线":"离线") + "  ·  "+(chat.encrypted?"Signal 端到端加密":"TLS 1.3") }
+                                visible:!!text
+                                text:!chat.peer ? "" : win.inGroup ? (chat.group.members||[]).length+" 位成员" :
+                                     chat.accounts ? (chat.contact.online ? "在线" : "离线") : "" }
                             }
                         }
                         onClicked:win.showInfo()
@@ -1460,12 +1556,11 @@ ApplicationWindow {
                             }
                             Bubble {
                                 id:bubble
-                                t:win.colors; note:entry; group:win.inGroup; accounts:chat.accounts
+                                t:win.colors; note:entry; group:win.inGroup;
                                 y:labels.height+line.gap
                                 x:entry.mine ? parent.width-width : line.member ? 42 : 0
                                 limit:Math.min(576,parent.width*0.78,parent.width-(line.member ? 82 : 40))
                                 quote:chat.accounts && entry.reply ? chat.reference(entry.reply) : ""
-                                onDelivery:win.showDelivery(entry.id)
                                 onPreview:lightbox.showImage(entry)
                                 border.color:line.visualFocus ? t.accent : "transparent"
                                 ContextMenu.menu: PopupList {
@@ -1476,10 +1571,11 @@ ApplicationWindow {
                                         onTriggered:{if(!bubble.editor.selectedText)bubble.editor.selectAll();bubble.editor.copy();bubble.editor.deselect()} }
                                     Choice { symbol:"folder"; text:"另存为"; visible:chat.accounts && !!entry.file && chat.attachments && !chat.fileBusy && !chat.fileRetry
                                         onTriggered:attachmentExport.suggest(entry) }
-                                    Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试密文"; onTriggered:chat.retry(entry.id) }
+                                    Choice { symbol:"send"; visible:chat.secure && !!entry.retry; text:"重试"; onTriggered:chat.retry(entry.id) }
                                     Choice { symbol:"send"; visible:chat.accounts && !!entry.resend; text:win.inGroup?"作为新消息发出":"重新发送"
                                         onTriggered:{if(win.inGroup){resendGroup.message=entry.id;resendGroup.open()}else chat.resend(entry.id)} }
-                                    Choice { symbol:"shield-check"; visible:win.inGroup && !!entry.mine; text:"送达详情"; onTriggered:win.showDelivery(entry.id) }
+                                Choice { symbol:"info"; objectName:"openMessageInfo"; separate:true
+                                    visible:chat.secure && !!entry.mine && !!entry.id; text:"消息详情"; onTriggered:win.showDelivery(entry.id) }
                                 }
                             }
                         }

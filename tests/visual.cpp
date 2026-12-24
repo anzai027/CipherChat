@@ -167,8 +167,24 @@ class VisualTest : public QObject {
     }
 
     QObject *find(QString name) const { return view->findChild<QObject *>(name); }
+    void expose() {
+        if (view->isExposed() && view->visibility()!=QWindow::Minimized) return;
+        qInfo()<<"Restoring test window"<<view->visibility()<<view->size()<<view->contentItem()->size();
+        view->showNormal();
+        QVERIFY(QTest::qWaitForWindowExposed(view));
+    }
+
+    void size(int width,int height) {
+        expose();
+        view->resize(width,height);
+        QTRY_COMPARE(view->size(),QSize(width,height));
+        QTRY_COMPARE(view->contentItem()->size(),QSizeF(width,height));
+    }
+
     void shot(QString name) {
         if (folder.isEmpty()) return;
+        expose();
+        QTRY_COMPARE(view->contentItem()->size(),QSizeF(view->size()));
         QImage image;
         int stable=0;
         const auto settled=QTest::qWaitFor([&]{
@@ -230,6 +246,7 @@ class VisualTest : public QObject {
 
     void escape(QObject *popup) {
         QVERIFY(popup);
+        expose();
         if (!view->isActive()) {
             qInfo()<<"Restoring window focus before Esc"<<popup->objectName();
             view->requestActivate();
@@ -334,7 +351,7 @@ private slots:
         QCOMPARE(engine.rootObjects().size(),1);
         view=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(view);
-        view->resize(1280,720);
+        size(1280,720);
         view->setProperty("night",false);
         QVERIFY(QTest::qWaitForWindowExposed(view));
         view->requestActivate();
@@ -374,7 +391,7 @@ private slots:
         QVERIFY(b.portrait("p/1").isEmpty());
     }
     void scenes() {
-        view->resize(1280,720);
+        size(1280,720);
         view->setProperty("page","login");
         panel->state="offline";
         emit panel->changed();
@@ -399,11 +416,11 @@ private slots:
             shot("dark"+QString::number(i));
         }
         view->setProperty("wallpaper",1);
-        view->resize(800,600);
+        size(800,600);
         QTRY_VERIFY(stream->property("atYEnd").toBool());
         QTRY_VERIFY(fits());
         shot("compact");
-        view->resize(1280,720);
+        size(1280,720);
         view->setProperty("night",false);
         conversation(false);
         shot("direct");
@@ -435,7 +452,7 @@ private slots:
     }
     void layout() {
         seed();
-        view->resize(800,600);
+        size(800,600);
         view->setProperty("night",false);
         view->setProperty("page","chat");
         conversation(true);
@@ -472,6 +489,7 @@ private slots:
         auto *down=view->findChild<QQuickItem *>("downToLatest");
         QVERIFY(down && down->isVisible());
         QVERIFY(down->mapRectToItem(stream,down->boundingRect()).bottom()<=0);
+        QVERIFY(view->contentItem()->contains(down->mapToScene(down->boundingRect().center())));
         QTest::mouseClick(view,Qt::LeftButton,{},down->mapToScene(down->boundingRect().center()).toPoint());
         QTRY_VERIFY(stream->property("atYEnd").toBool());
         stream->setProperty("follow",true);
@@ -531,13 +549,13 @@ private slots:
         QCOMPARE(inserts.count(),1);
         QCOMPARE(resets.count(),1);
         QTRY_VERIFY(fits());
-        view->resize(1280,720);
+        size(1280,720);
         conversation(true,true);
         QTRY_VERIFY(fits());
     }
     void navigation() {
         seed();
-        view->resize(1024,680);
+        size(1024,680);
         view->setProperty("night",false);
         view->setProperty("page","chat");
         conversation(true,true);
@@ -628,12 +646,12 @@ private slots:
         QTRY_VERIFY(stream->property("atYEnd").toBool());
         shot("delivered");
         view->setProperty("night",false);
-        view->resize(1280,720);
+        size(1280,720);
     }
     void menus() {
         seed();
         auto &p=*panel;
-        view->resize(800,600);
+        size(800,600);
         view->setProperty("night",true);
         view->setProperty("page","chat");
         conversation(true,true);
@@ -676,7 +694,7 @@ private slots:
         escape(clear);
         QCOMPARE(p.peer,room);
         QVERIFY(p.queue.isEmpty());
-        view->resize(1024,680);
+        size(1024,680);
         p.fileBusy=true;
         p.fraction=0.12;
         p.fileStatus="正在上传 12%";
@@ -698,11 +716,125 @@ private slots:
         p.fileRetry=false;
         p.dismissFile();
         view->setProperty("night",false);
-        view->resize(1280,720);
+        size(1280,720);
+    }
+    void receipts() {
+        auto &p=*panel;
+        seed();
+        size(800,600);
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        conversation(false);
+        auto *dialog=find("delivery");
+        QVERIFY(dialog);
+        QVERIFY(!dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(view,"showDelivery",Q_ARG(QVariant,QVariant("msg7"))));
+        QVERIFY(!dialog->property("visible").toBool());
+        auto details=[&](QString id,QString name) {
+            QTRY_VERIFY(bubble(id));
+            auto *line=bubble(id);
+            auto *menu=line->findChild<QObject *>("messageMenu");
+            QVERIFY(menu);
+            context(line->mapToScene(QPointF(10,10)).toPoint());
+            QTRY_VERIFY(contained(menu));
+            auto *info=locate("openMessageInfo");
+            QVERIFY(info);
+            QCOMPARE(info->property("text").toString(),"消息详情");
+            if (!name.isEmpty()) shot(name);
+            click(info);
+            if (qEnvironmentVariableIsSet("CIPHERCHAT_FILM"))
+                qInfo()<<"Info opening"<<dialog->property("opacity")<<dialog->property("reveal");
+            record(name.isEmpty() ? "05-group" : "03-details",800);
+            QTRY_VERIFY(contained(dialog));
+        };
+        QTRY_VERIFY(fits() && bubble("msg5"));
+        auto *receipt=bubble("msg5")->findChild<QQuickItem *>("receipt");
+        QVERIFY(receipt);
+        auto *tip=receipt->findChild<QObject *>("statusHint");
+        QVERIFY(tip);
+        const QList<QPair<QString,QString>> marks={{"sending","发送中"},{"saved","已发送"},{"double","已送达"},
+            {"failed","发送失败"},{"unknown","等待确认"},{"expired","消息已过期"},{"invalid","设备已更换，消息已失效"},{"read","已读"}};
+        for (const auto &[mark,label]:marks) {
+            p.history[5]["mark"]=mark;
+            p.refresh();
+            QTRY_COMPARE(receipt->property("explanation").toString(),label);
+            QVERIFY(!dialog->property("visible").toBool());
+        }
+        view->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(view));
+        QTRY_VERIFY(stream->property("atYEnd").toBool() || stream->property("contentHeight").toReal()<=stream->height());
+        shot("receipt-ready");
+        const auto point=receipt->mapToScene(receipt->boundingRect().center()).toPoint();
+        QVERIFY(view->contentItem()->contains(point));
+        QTest::mouseMove(view,point);
+        record("01-hover",860);
+        QCOMPARE(receipt->mapToScene(receipt->boundingRect().center()).toPoint(),point);
+        QTRY_VERIFY(tip->property("visible").toBool());
+        shot("read-hint");
+        click(receipt);
+        QVERIFY(!dialog->property("visible").toBool());
+        QTest::mouseMove(view,QPoint(2,2));
+        QTRY_VERIFY(!tip->property("visible").toBool());
+        record("02-bubble",390);
+        details("msg5","info-menu");
+        QTRY_VERIFY(contained(dialog));
+        QTRY_VERIFY(locate("arrivedAt") && locate("readAt"));
+        QCOMPARE(locate("arrivedAt")->property("text").toString(),"已送达，时间未提供");
+        QCOMPARE(locate("readAt")->property("text").toString(),"已读，时间未提供");
+        QVERIFY(find("dispatchTime")->property("text").toString().endsWith("15:33"));
+        QVERIFY(p.targets.isEmpty());
+        shot("private-info");
+        escape(dialog);
+        QVERIFY(p.messageInfo.isEmpty());
+        p.history[5]["mark"]="saved";
+        p.history[5].remove("stamp");
+        p.refresh();
+        QVERIFY(QMetaObject::invokeMethod(view,"showDelivery",Q_ARG(QVariant,QVariant("msg5"))));
+        QTRY_VERIFY(contained(dialog));
+        QVERIFY(find("dispatchTime")->property("text").toString().endsWith("时间未提供"));
+        QCOMPARE(locate("arrivedAt")->property("text").toString(),"尚未确认");
+        p.history[5]["mark"]="double";
+        p.refresh();
+        QTRY_COMPARE(locate("arrivedAt")->property("text").toString(),"已送达，时间未提供");
+        QCOMPARE(locate("readAt")->property("text").toString(),"尚未确认");
+        escape(dialog);
+        conversation(true,true);
+        auto &file=p.groupRows.last();
+        file["mark"]="invalid";
+        QVariantList list;
+        const QStringList members{lin,yan,"leo","wang","jade"};
+        for (const int i:{3,0,2,1,4}) {
+            list.append(QVariantMap{{"id","test"+QString::number(i)},{"account",members[i]},
+                                    {"progress",i==4 ? -3 : 3-i}});
+        }
+        file["targets"]=list;
+        p.refresh();
+        view->setProperty("night",true);
+        QTRY_VERIFY(fits() && bubble("msg9"));
+        record("04-evening");
+        details("msg9","");
+        QTRY_VERIFY(contained(dialog));
+        QVERIFY(find("fileReceipt")->property("visible").toBool());
+        QCOMPARE(p.targets.size(),5);
+        for (int i=0;i<5;++i) {
+            const auto recipient=p.targets[i].toMap();
+            QCOMPARE(recipient.value("rank").toInt(),QList<int>({0,1,2,2,3})[i]);
+            QVERIFY(!recipient.value("name").toString().isEmpty());
+        }
+        auto *listview=locate("recipientList");
+        QVERIFY(listview);
+        QTRY_VERIFY(listview->property("contentHeight").toReal()<=listview->height()+1);
+        shot("group-info");
+        view->setProperty("night",false);
+        shot("group-light");
+        conversation(false);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(p.targets.isEmpty() && p.messageInfo.isEmpty());
+        size(1280,720);
     }
     void catalogue() {
         auto &p=*panel;
-        view->resize(800,600);
+        size(800,600);
         view->setProperty("night",false);
         view->setProperty("page","login");
         p.state="offline";
@@ -847,7 +979,7 @@ private slots:
         view->setProperty("page","servers");
         shot("servers");
         view->setProperty("page","chat");
-        view->resize(1280,720);
+        size(1280,720);
     }
 };
 QTEST_MAIN(VisualTest)
