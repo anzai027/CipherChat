@@ -1081,7 +1081,7 @@ ApplicationWindow {
         title:"消息详情"
         objectName:"delivery"
         anchors.centerIn:parent
-        modal:true; width:Math.min(394,win.width-38)
+        modal:true; width:Math.min(group ? 394 : 346,win.width-38)
         readonly property var message:chat.secure ? chat.messageInfo : ({})
         readonly property bool group:!!message.group
         readonly property string mark:message.mark || "unknown"
@@ -1107,35 +1107,50 @@ ApplicationWindow {
                     Heading { Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:16; text:chat.secure ? chat.title : "" }
                     Caption {
                         objectName:"dispatchTime"; Layout.fillWidth:true; wrapMode:Text.Wrap
-                        text:(deliveryDialog.confirmed || deliveryDialog.group ? "发送时间" : "尝试发送")+"    "+(deliveryDialog.message.sent || "时间未提供")
+                        text:deliveryDialog.message.sent ?
+                              (deliveryDialog.confirmed || deliveryDialog.group ? "发送时间" : "尝试发送")+"    "+deliveryDialog.message.sent :
+                              "发送时间未提供"
                     }
                 }
             }
             Rectangle { Layout.fillWidth:true; implicitHeight:1; color:t.line }
-            ColumnLayout {
-                visible:!deliveryDialog.group; Layout.fillWidth:true; spacing:0
-                Repeater {
-                    model:["送达时间","已读时间"]
-                    delegate:RowLayout {
-                        required property string modelData
-                        required property int index
-                        readonly property bool done:index===0 ? !!deliveryDialog.message.delivered : !!deliveryDialog.message.read
-                        Layout.fillWidth:true; Layout.preferredHeight:36; spacing:10
-                        Glyph {
-                            symbol:"ticks"; Layout.preferredWidth:21; Layout.preferredHeight:21
-                            tint:!done ? t.line : index===1 ? t.read : t.muted
-                        }
-                        Label { color:t.ink; text:modelData }
-                        Caption {
-                            objectName:index===0 ? "arrivedAt" : "readAt"
-                            horizontalAlignment:Text.AlignRight
-                            Layout.fillWidth:true
-                            text:done ? (index===0 ? "已送达" : "已读")+"，时间未提供" :
-                                  ({"failed":"发送失败","expired":"消息已过期","invalid":"消息已失效","sending":"发送中"}[deliveryDialog.mark] || "尚未确认")
-                        }
-                    }
+            RowLayout {
+                id:deliveryRow
+                visible:!deliveryDialog.group
+                readonly property bool arrived:!!deliveryDialog.message.delivered
+                readonly property bool read:!!deliveryDialog.message.read
+                Layout.fillWidth:true; Layout.preferredHeight:30; spacing:8
+                MessageStatus {
+                    id:step
+                    t:win.colors; mark:deliveryRow.arrived ? "double" : deliveryDialog.mark
+                    animate:false; interactive:false
+                }
+                Label {
+                    objectName:"arrivedAt"; text:step.label
+                    color:step.trouble ? t.danger : t.ink
+                    Layout.fillWidth:true; Layout.preferredWidth:1; wrapMode:Text.Wrap
+                }
+                Glyph {
+                    visible:deliveryRow.read
+                    symbol:"ticks"; Layout.preferredWidth:21; Layout.preferredHeight:21
+                    tint:t.read
+                }
+                Label {
+                    objectName:"readAt"
+                    visible:deliveryDialog.confirmed
+                    text:deliveryRow.read ? "已读" : deliveryRow.arrived ? "尚未确认已读" : "尚未确认送达"
+                    color:deliveryRow.read ? t.ink : t.muted
+                    font.pixelSize:deliveryRow.read ? t.body : t.caption
+                    Layout.fillWidth:true; Layout.preferredWidth:1
                 }
             }
+            Caption {
+                objectName:"missingTime"
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                visible:!deliveryDialog.group && deliveryRow.arrived
+                text:deliveryRow.read ? "没有记录具体的送达和已读时间。" : "没有记录具体的送达时间。"
+            }
+
             ListView {
                 id:audience; objectName:"recipientList"
                 visible:deliveryDialog.group
@@ -1152,7 +1167,7 @@ ApplicationWindow {
                         height:visible ? (win.height<660 ? 26 : 31) : 0
                         visible:person.index===0 || (person.index>0 && person.index<audience.count &&
                             audience.model[person.index-1].rank!==person.modelData.rank)
-                        text:["已读","已送达","尚未送达","发送失败"][person.modelData.rank] || ""
+                        text:["已读","已送达","尚未确认送达","发送失败"][person.modelData.rank] || ""
                         font.pixelSize:t.caption; font.weight:t.bold
                         verticalAlignment:Text.AlignVCenter
                         color:person.modelData.rank===3 ? t.danger : t.accent
@@ -1169,8 +1184,10 @@ ApplicationWindow {
                             Layout.fillWidth:true; elide:Text.ElideRight
                         }
                         Caption { visible:!!text; text:person.modelData.state }
-                        Action {
-                            quiet:true; text:"重试"; visible:person.modelData.progress===0 || person.modelData.progress===1
+                        Icon {
+                            objectName:"retryRecipient"; symbol:"sync"; size:17
+                            text:"重试发送给 "+person.modelData.name
+                            visible:person.modelData.progress===0 || person.modelData.progress===1
                             onClicked:chat.retryTarget(person.modelData.id)
                         }
                     }
@@ -1179,13 +1196,13 @@ ApplicationWindow {
             Caption {
                 Layout.fillWidth:true; wrapMode:Text.Wrap
                 visible:deliveryDialog.group && !deliveryDialog.message.file
-                text:audience.count ? "未提供具体的送达和已读时间。" : "还没有收件人信息。"
+                text:audience.count ? "没有记录具体的送达和已读时间。" : "还没有收件人信息。"
             }
             Caption {
                 objectName:"fileReceipt"
                 visible:!!deliveryDialog.message.file
                 Layout.fillWidth:true; wrapMode:Text.Wrap
-                text:deliveryDialog.group ? "未提供送达和已读时间，也无法确认对方是否下载。" : "文件消息送达后，无法确认对方是否下载。"
+                text:deliveryDialog.group ? "没有记录送达和已读时间，也无法确认对方是否已下载。" : "无法确认对方是否已下载。"
             }
         }
     }
@@ -2443,7 +2460,7 @@ ApplicationWindow {
                             }
                         }
                         Action { visible:!win.dropError && chat.accounts && chat.fileRetry; text:"重试"; quiet:true
-                            enabled:chat.attachments; onClicked:chat.retryFile() }
+                            enabled:chat.accounts && chat.attachments; onClicked:chat.retryFile() }
                         Icon { symbol:"x"; size:17
                             text:!win.dropError && chat.accounts && (chat.fileBusy || chat.fileRetry) ? "取消传输" : "关闭提示"
                             onClicked:{
@@ -2530,9 +2547,9 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Icon { symbol:"send"; primary:enabled; id:send; objectName:"sendMessage"; text:"发送"
+                    Icon { symbol:"send"; primary:enabled; animate:false; id:send; objectName:"sendMessage"; text:"发送"
                         Layout.alignment:Qt.AlignBottom; implicitWidth:38; implicitHeight:38; opacity:enabled ? 1 : 0.52
-                        Behavior on opacity { NumberAnimation { duration:t.hover; easing.type:t.curve } }
+                        Behavior on opacity { enabled:targetValue===1; NumberAnimation { duration:t.hover; easing.type:t.curve } }
                         enabled:!!body.text.trim() && chat.state==="online" && (win.inGroup ? !!chat.group.canSend : !chat.secure || chat.trust==="verified" || chat.trust==="unverified")
                         onClicked:{ if (chat.send(body.text) !== false) { body.clear(); stream.latest() } body.forceActiveFocus() } }
                     }

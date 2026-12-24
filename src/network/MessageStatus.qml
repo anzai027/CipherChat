@@ -6,6 +6,7 @@ Item {
     required property var t
     required property string mark
     property bool animate:true
+    property bool interactive:true
     property bool attachment:false
     property bool group:false
     objectName:"receipt"
@@ -21,7 +22,8 @@ Item {
     readonly property string explanation:attachment ? "文件消息"+label : label
     Accessible.role:Accessible.StaticText
     Accessible.name:explanation
-    HoverHandler { id:over }
+    Accessible.ignored:!interactive
+    HoverHandler { id:over; enabled:receipt.interactive }
     ToolTip {
         parent:receipt
         objectName:"statusHint"

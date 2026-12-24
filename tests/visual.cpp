@@ -89,6 +89,12 @@ class VisualTest : public QObject {
 
     void seed() {
         auto &p=*panel;
+        p.names.clear();
+        p.details.clear();
+        p.online.clear();
+        p.rooms.clear();
+        p.statistics.clear();
+        p.groupStats.clear();
         p.nick="许知夏";
         p.profile={{"account",me},{"name",p.nick},{"username","summer"},{"bio","周末去看山，也记录沿途的风。"}};
         p.roomsAvailable=p.filesAvailable=true;
@@ -161,7 +167,8 @@ class VisualTest : public QObject {
         entry["preview"]=text;
         entry["author"]=last.value("author");
         entry["message"]=last.value("mine").toBool() ? last.value("id").toString() : QString{};
-        entry["progress"]=mark=="read" ? 3 : mark=="double" ? 2 : mark=="saved" ? 1 : 0;
+        entry["progress"]=mark=="read" ? 3 : mark=="double" ? 2 : mark=="saved" ? 1 :
+            mark=="expired" ? -1 : mark=="invalid" ? -2 : 0;
         entry["unread"]=0;
         stats[p.peer]=entry;
     }
@@ -764,6 +771,7 @@ private slots:
         say(me,"第一行\n第二行很长，标点和中文要自然换行。\n第三行");
         say(lin,QString(130,'W'));
         say(me,"明天见！");
+        recap();
         p.refresh();
         QTRY_VERIFY(fits());
         shot("wrap");
@@ -777,7 +785,26 @@ private slots:
         editor->setProperty("text",QStringLiteral("沿湖步道\n").repeated(12));
         QTRY_VERIFY(find("inputBar")->property("height").toReal()>=140 && find("inputBar")->property("height").toReal()<=147);
         shot("multiline");
+        auto *send=find("sendMessage");
+        QVERIFY(send && send->property("enabled").toBool());
         editor->setProperty("text","");
+        QCOMPARE(send->property("enabled").toBool(),false);
+        QCOMPARE(send->property("primary").toBool(),false);
+        const auto plain=[&] {
+            auto *base=send->property("background").value<QQuickItem *>();
+            auto *colors=find("chatColors");
+            return base && colors && send->property("tint").value<QColor>()==colors->property("icon").value<QColor>() &&
+                   !send->property("enabled").toBool() && !send->property("primary").toBool() &&
+                   send->property("opacity").toReal()<=0.53 && base->property("color").value<QColor>().alpha()==0;
+        };
+        QVERIFY(plain());
+        editor->setProperty("text","  \n  ");
+        QVERIFY(plain());
+        editor->setProperty("text","明天见");
+        QVERIFY(send->property("enabled").toBool());
+        editor->setProperty("text","");
+        QVERIFY(plain());
+        if (qEnvironmentVariableIsSet("CIPHERCHAT_CLEAR")) record("07-clear",440);
         p.history.clear();
         say(me,"集合点 A","saved","服务器已保存");
         say(me,"集合点 B","double","对方设备已解密");
@@ -788,11 +815,13 @@ private slots:
         say(me,"上周的路线","expired","服务器密文已过期");
         say(me,"原设备","invalid","对方设备已更换 · 旧密文失效");
         say(me,"要出发了","sending","等待确认");
+        recap();
         p.refresh();
         QTRY_VERIFY(bubble("msg7") && bubble("msg7")->findChild<QQuickItem *>("receipt"));
         QCOMPARE(bubble("msg7")->findChild<QQuickItem *>("receipt")->property("mark").toString(),"sending");
         QTRY_VERIFY(fits());
         shot("states");
+        QVERIFY(plain());
         QSignalSpy resets(p.messages(),&QAbstractItemModel::modelReset);
         QSignalSpy inserts(p.messages(),&QAbstractItemModel::rowsInserted);
         QSignalSpy edits(p.messages(),&QAbstractItemModel::dataChanged);
@@ -1231,11 +1260,27 @@ private slots:
         details("msg5","info-menu");
         QTRY_VERIFY(contained(dialog));
         QTRY_VERIFY(locate("arrivedAt") && locate("readAt"));
-        QCOMPARE(locate("arrivedAt")->property("text").toString(),"已送达，时间未提供");
-        QCOMPARE(locate("readAt")->property("text").toString(),"已读，时间未提供");
+        QCOMPARE(locate("arrivedAt")->property("text").toString(),"已送达");
+        QCOMPARE(locate("readAt")->property("text").toString(),"已读");
+        QVERIFY(locate("missingTime"));
+        QCOMPARE(locate("missingTime")->property("text").toString(),"没有记录具体的送达和已读时间。");
         QVERIFY(find("dispatchTime")->property("text").toString().endsWith("15:33"));
         QVERIFY(p.targets.isEmpty());
         shot("private-info");
+        for (const auto &[mark,label]:marks) {
+            if (mark=="read" || mark=="double" || mark=="saved") continue;
+            p.history[5]["mark"]=mark;
+            p.refresh();
+            QTRY_VERIFY(contained(dialog));
+            QTRY_VERIFY(locate("arrivedAt"));
+            QTRY_COMPARE(locate("arrivedAt")->property("text").toString(),label);
+            QVERIFY(!locate("readAt") && !locate("missingTime"));
+            QVERIFY(find("dispatchTime")->property("text").toString().startsWith("尝试发送"));
+            QVERIFY(!p.messageInfo.value("delivered").toBool() && !p.messageInfo.value("read").toBool());
+            shot("info-"+mark);
+        }
+        p.history[5]["mark"]="read";
+        p.refresh();
         escape(dialog);
         QVERIFY(p.messageInfo.isEmpty());
         p.history[5]["mark"]="saved";
@@ -1244,11 +1289,28 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(view,"showDelivery",Q_ARG(QVariant,QVariant("msg5"))));
         QTRY_VERIFY(contained(dialog));
         QVERIFY(find("dispatchTime")->property("text").toString().endsWith("时间未提供"));
-        QCOMPARE(locate("arrivedAt")->property("text").toString(),"尚未确认");
+        QCOMPARE(locate("arrivedAt")->property("text").toString(),"已发送");
+        QCOMPARE(locate("readAt")->property("text").toString(),"尚未确认送达");
+        QVERIFY(!locate("missingTime"));
+        shot("info-saved");
         p.history[5]["mark"]="double";
         p.refresh();
-        QTRY_COMPARE(locate("arrivedAt")->property("text").toString(),"已送达，时间未提供");
-        QCOMPARE(locate("readAt")->property("text").toString(),"尚未确认");
+        QTRY_COMPARE(locate("arrivedAt")->property("text").toString(),"已送达");
+        QCOMPARE(locate("readAt")->property("text").toString(),"尚未确认已读");
+        QVERIFY(locate("missingTime"));
+        QCOMPARE(locate("missingTime")->property("text").toString(),"没有记录具体的送达时间。");
+        shot("info-delivered");
+        escape(dialog);
+        conversation(false,true);
+        QTRY_VERIFY(bubble("msg9") && stream->property("atYEnd").toBool());
+        QVERIFY(QMetaObject::invokeMethod(view,"showDelivery",Q_ARG(QVariant,QVariant("msg9"))));
+        QTRY_VERIFY(contained(dialog));
+        QVERIFY(locate("fileReceipt") && locate("missingTime"));
+        QCOMPARE(locate("fileReceipt")->property("text").toString(),"无法确认对方是否已下载。");
+        QCOMPARE(locate("arrivedAt")->property("text").toString(),"已送达");
+        QCOMPARE(locate("readAt")->property("text").toString(),"已读");
+        QVERIFY(!item(9).value("fileVerified").toBool());
+        shot("info-file");
         escape(dialog);
         conversation(true,true);
         auto &file=p.groupRows.last();
@@ -1260,6 +1322,7 @@ private slots:
                                     {"progress",i==4 ? -3 : 3-i}});
         }
         file["targets"]=list;
+        recap();
         p.refresh();
         view->setProperty("night",true);
         QTRY_VERIFY(fits() && bubble("msg9") && stream->property("atYEnd").toBool());
@@ -1276,6 +1339,10 @@ private slots:
         auto *listview=locate("recipientList");
         QVERIFY(listview);
         QTRY_VERIFY(listview->property("contentHeight").toReal()<=listview->height()+1);
+        const auto retry=locate("retryRecipient");
+        QVERIFY(retry && retry->isEnabled());
+        QCOMPARE(retry->property("symbol").toString(),"sync");
+        QVERIFY(retry->property("text").toString().contains("重试发送给"));
         shot("group-info");
         view->setProperty("night",false);
         shot("group-light");
@@ -1694,12 +1761,14 @@ private slots:
         p.refresh();
         QVERIFY(!view->grabWindow().isNull());
         p.groupRows={all[0]};
+        recap();
         p.refresh();
         check("single");
         if (QTest::currentTestFailed()) return;
         p.authenticatedFiles.remove(key);
         p.filePreviews.remove(key);
         p.groupRows.append(all[8]);
+        recap();
         p.refresh(true);
         QTRY_VERIFY(bubble("msg8") && stream->property("atYEnd").toBool() && qAbs(gap())<=1.0 &&
                     bubble("msg8")->parentItem()->opacity()>=1.0);
@@ -1711,6 +1780,7 @@ private slots:
         if (QTest::currentTestFailed()) return;
         for (int i=0;i<8;++i) {
             p.groupRows=i%2 ? all.mid(0,2) : all;
+            recap();
             p.refresh();
             size(i%2 ? 740 : 1024,i%2 ? 744 : 600);
             check(i==0 ? "grow" : i==1 ? "shrink" : "");
@@ -1741,6 +1811,7 @@ private slots:
             p.peer=lin;
             p.history=rows;
             p.groupRows.clear();
+            recap();
             p.refresh();
             stream->setProperty("follow",false);
             QVERIFY(QMetaObject::invokeMethod(stream,"positionViewAtIndex",Q_ARG(int,18+i),Q_ARG(int,0)));
@@ -1995,6 +2066,7 @@ private slots:
             p.statistics[id]=QVariantMap{{"last",intake.addSecs(-60*i).toMSecsSinceEpoch()},
                 {"message","sample"+id},{"progress",1},{"author",me},{"preview","周末见"}};
         }
+        recap();
         p.refresh();
         QTRY_COMPARE(stream->property("count").toInt(),512);
         QTRY_VERIFY(stream->property("atYEnd").toBool() && fits());

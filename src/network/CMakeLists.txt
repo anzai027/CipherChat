@@ -42,7 +42,7 @@ if(BUILD_TESTING)
     set_target_properties(desktop_test PROPERTIES WIN32_EXECUTABLE FALSE)
     qt_add_resources(desktop_test views PREFIX "/" FILES ${desktop_views})
     target_link_libraries(desktop_test PRIVATE cipherchat_desktop Qt6::Test)
-    add_test(NAME cipherchat.desktop COMMAND desktop_test)
+    add_test(NAME cipherchat.desktop COMMAND desktop_test -o "${CMAKE_BINARY_DIR}/desktop-results.txt,txt" -o -,txt)
     set_tests_properties(cipherchat.desktop PROPERTIES TIMEOUT 60
         ENVIRONMENT "CERT_SCRIPT=${PROJECT_SOURCE_DIR}/scripts/certs.py;CERT_PYTHON=${Python3_EXECUTABLE};QT_QUICK_BACKEND=software"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
