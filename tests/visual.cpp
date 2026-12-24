@@ -145,6 +145,26 @@ class VisualTest : public QObject {
             {"time",time},{"mark",mine?mark:QString{}},{"status",mine?"已读":""}};
     }
 
+    void recap() {
+        auto &p=*panel;
+        auto &stats=p.roomSelected ? p.groupStats : p.statistics;
+        const auto &rows=p.roomSelected ? p.groupRows : p.history;
+        if (rows.isEmpty()) return;
+        const auto &last=rows.last();
+        auto entry=stats.value(p.peer).toMap();
+        const auto mark=last.value("mark").toString();
+        auto text=last.value("body").toString();
+        if (last.value("file").toBool())
+            text=(last.value("media").toString().startsWith("image/") ? "[图片] " : "[文件] ")+text;
+        entry["last"]=last.value("stamp");
+        entry["preview"]=text;
+        entry["author"]=last.value("author");
+        entry["message"]=last.value("mine").toBool() ? last.value("id").toString() : QString{};
+        entry["progress"]=mark=="read" ? 3 : mark=="double" ? 2 : mark=="saved" ? 1 : 0;
+        entry["unread"]=0;
+        stats[p.peer]=entry;
+    }
+
     void conversation(bool group,bool files=false) {
         auto &p=*panel;
         stream->setProperty("follow",true);
@@ -187,6 +207,7 @@ class VisualTest : public QObject {
             file["bytes"]=1426308;
             file["media"]="application/pdf";
         }
+        recap();
         p.refresh();
     }
 
@@ -299,6 +320,13 @@ class VisualTest : public QObject {
             const auto bounds=bubble->boundingRect().adjusted(-1,-1,1,1);
             if (body.intersects(stamp) || !bounds.contains(body) || !bounds.contains(stamp) ||
                 words->property("contentWidth").toReal()>words->width()+1.5) return false;
+            if (bubble->property("file").toBool()) {
+                const auto *info=bubble->findChild<QQuickItem *>("fileMeta");
+                if (!info || !info->isVisible()) return false;
+                const auto meta=info->mapRectToItem(bubble,info->boundingRect());
+                if (meta.intersects(stamp) || !bounds.contains(meta) ||
+                    info->property("contentWidth").toReal()>info->width()+1.5) return false;
+            }
             const auto box=bubble->mapRectToItem(stream,bubble->boundingRect());
             if (box.left()<-1 || box.right()>stream->width()+1) return false;
         }
@@ -867,14 +895,17 @@ private slots:
         shot("evening");
         auto &p=*panel;
         p.history.append(note(lin,"我们四点半见！","15:45",15));
+        recap();
         p.refresh(true);
         record("13-arrival",630);
         p.history.append(note(me,"没问题，到时见！","15:46",16,"saved"));
         p.history.last()["status"]="服务器已保存";
+        recap();
         p.refresh(true);
         record("14-send",530);
         p.history.last()["mark"]="double";
         p.history.last()["status"]="对方设备已解密";
+        recap();
         p.refresh();
         if (auto *sent=bubble("msg16")) {
             auto *tick=sent->findChild<QQuickItem *>("secondTick");
@@ -884,6 +915,7 @@ private slots:
         record("15-received",460);
         p.history.last()["mark"]="read";
         p.history.last()["status"]="对方已读";
+        recap();
         p.refresh();
         record("16-read",800);
         QTRY_VERIFY(stream->property("atYEnd").toBool());
@@ -1447,6 +1479,87 @@ private slots:
         QCOMPARE(p.messages()->rowCount(),60);
         p.cursor=0;
         p.refresh();
+    }
+
+    void attachments() {
+        configured();
+        seed();
+        auto &p=*panel;
+        view->setProperty("page","chat");
+        view->setProperty("night",false);
+        size(1024,680);
+        conversation(false);
+        p.history.clear();
+        auto file=[&](QString author,QString name,QString time,QString mime,int bytes) {
+            auto row=note(author,name,time,p.history.size());
+            row["file"]=row["fileEnvelope"]=true;
+            row["media"]=mime;
+            row["bytes"]=bytes;
+            p.history.append(row);
+            return row.value("id").toString();
+        };
+        const auto photo=file(lin,"日落.png","15:43","image/png",7289);
+        const auto key=lin+"/"+photo;
+        p.authenticatedFiles.insert(key);
+        auto picture=[&](QRect clip) {
+            QByteArray png;
+            QBuffer data(&png);
+            QVERIFY(data.open(QIODevice::WriteOnly));
+            const auto image=landscape().copy(clip).scaled(248,156,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+            QVERIFY(image.save(&data,"PNG"));
+            QVERIFY(p.filePreviews.insert(key,png));
+            p.refresh();
+        };
+        const auto one=file(me,"北门集合.pdf","15:44","application/pdf",621700);
+        const auto two=file(me,"路线图.pdf","15:44","application/pdf",128000);
+        const auto last=file(lin,"周末徒步计划.txt","15:45","text/plain",1637);
+        p.authenticatedFiles.insert(lin+"/"+last);
+        p.statistics[lin]=QVariantMap{{"last",p.history.last().value("stamp")},{"author",lin},{"preview","[文件] 周末徒步计划.txt"}};
+        picture({0,67,496,178});
+        QTRY_VERIFY(fits() && bubble(photo) && bubble(one) && bubble(last));
+        shot("wide-photo");
+        qInfo()<<"file height"<<bubble(one)->height()<<bubble(last)->height()<<bubble(photo)->height();
+        auto compact=[&] {
+            for (auto *row:bubbles()) {
+                const auto *label=row->findChild<QQuickItem *>("fileMeta");
+                if (!label || label->property("lineCount").toInt()!=1) return false;
+            }
+            return true;
+        };
+        const bool single=compact();
+        const auto high=bubble(one)->height();
+        const auto wide=bubble(photo)->width();
+        picture({235,0,156,312});
+        QTRY_VERIFY(bubble(photo) && fits());
+        shot("tall-photo");
+        const auto slim=bubble(photo)->width();
+        const bool tall=compact();
+        view->setProperty("night",true);
+        size(800,600);
+        QTRY_VERIFY(bubble(last) && fits());
+        shot("compact-files");
+        size(700,520);
+        p.history[1]["body"]="周末山行计划 - 北门集合时间与紧急联系人 - ScenicRoute202612240001.pdf";
+        p.history[2]["body"]="NorthGateToWestLakeWalkingDirectionsAndMeetingPoints-2026.pdf";
+        p.history[3]["bytes"]=12345678;
+        p.refresh();
+        QTRY_VERIFY(fits() && bubble(one) && bubble(two) && bubble(last));
+        shot("long-files");
+        QVERIFY(high<=60);
+        QVERIFY(slim<wide);
+        QVERIFY(single && tall && compact());
+        for (int i:{1,2}) {
+            auto *name=bubble(i==1 ? one : two)->findChild<QQuickItem *>("messageBody");
+            QVERIFY(name);
+            const auto text=p.history[i].value("body").toString();
+            QCOMPARE(name->property("text").toString(),text);
+            QRectF dot,end;
+            QVERIFY(QMetaObject::invokeMethod(name,"positionToRectangle",Q_RETURN_ARG(QRectF,dot),Q_ARG(int,int(text.size()-4))));
+            QVERIFY(QMetaObject::invokeMethod(name,"positionToRectangle",Q_RETURN_ARG(QRectF,end),Q_ARG(int,int(text.size()-1))));
+            QCOMPARE(dot.y(),end.y());
+        }
+        view->setProperty("night",false);
+        size(1280,720);
     }
 
     void previews() {

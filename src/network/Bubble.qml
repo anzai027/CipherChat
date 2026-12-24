@@ -24,19 +24,22 @@ Rectangle {
     readonly property real extent:width-padding*2
     readonly property real space:Math.ceil(stamp.implicitWidth)+11
     FontMetrics { id:measure; font:words.font }
-    FontMetrics { id:metadata; font:info.font }
     readonly property real natural:{
         if (file || words.text.length>256) return limit
         let width=0
         for (const line of words.text.split("\n")) width=Math.max(width,measure.advanceWidth(line))
         return Math.ceil(width)+4
     }
-    readonly property bool inlineTime:!file && words.text.indexOf("\n")===-1 &&
-        natural+space<=limit-2*padding
+    readonly property int meta:file ? Math.ceil(info.implicitWidth)+3 : 0
+    readonly property int filename:file ? Math.ceil(words.implicitWidth)+4 : 0
+    readonly property real thumbnail:photo && note.fileSize ?
+        Math.max(note.fileSize.width,Math.min(204,Math.max(meta,filename)),158) : 248
+    readonly property bool inlineTime:file ? meta+space<=extent-indent :
+        words.text.indexOf("\n")===-1 && natural+space<=limit-2*padding
     readonly property real preferred:Math.max(42,natural+(inlineTime ? space : 0),
         header ? Math.min(260,measure.advanceWidth(note.sender || "")+6) : 0,quote ? 246 : 0)
-    width:Math.min(limit,file ? (photo ? 272 : Math.min(328,Math.max(216,
-        Math.ceil(Math.max(measure.advanceWidth(words.text),metadata.advanceWidth(info.text)))+indent+2*padding+6))) : preferred+2*padding)
+    readonly property int documentWidth:Math.min(328,Math.max(216,Math.max(meta+space,filename)+indent+2*padding))
+    width:Math.min(limit,file ? (photo ? thumbnail+padding*2 : documentWidth) : preferred+2*padding)
     height:inside.implicitHeight+15
     color:mine ? t.sent : t.received
     radius:t.bubble
@@ -87,7 +90,8 @@ Rectangle {
             active:bubble.photo
             visible:active
             width:parent.width
-            height:active ? Math.round(width*156/248)+4 : 0
+            height:active ? Math.min(156,Math.round(width*(bubble.note.fileSize ?
+                bubble.note.fileSize.height/bubble.note.fileSize.width : 156/248)))+4 : 0
             sourceComponent:AbstractButton {
                 objectName:"openImage"
                 Accessible.name:"查看图片"
@@ -106,7 +110,8 @@ Rectangle {
         Item {
             id:main
             width:parent.width
-            height:Math.max(bubble.indent ? 40 : 0,words.height+(bubble.file ? info.height+3 : 0))
+            height:Math.max(bubble.indent ? 40 : 0,words.height+(bubble.file ?
+                Math.max(info.height,bubble.inlineTime ? stamp.height : 0)+3 : 0))
             Loader {
                 active:bubble.indent>0
                 width:37; height:37
@@ -135,13 +140,19 @@ Rectangle {
                 id:words
                 objectName:"messageBody"
                 x:bubble.indent
-                width:Math.max(1,parent.width-x-(bubble.inlineTime ? bubble.space : 0))
+                width:{
+                    const room=Math.max(1,parent.width-x)
+                    if (!bubble.file) return Math.max(1,room-(bubble.inlineTime ? bubble.space : 0))
+                    // 长文件名平均分行，给后缀留出位置。
+                    const lines=Math.max(1,Math.ceil(bubble.filename/room))
+                    return lines===1 ? room : Math.min(room,Math.ceil(bubble.filename/lines)+12)
+                }
                 readOnly:true
                 activeFocusOnTab:false
                 selectByMouse:true
                 text:bubble.note.body || ""
                 textFormat:TextEdit.PlainText
-                wrapMode:TextEdit.Wrap
+                wrapMode:bubble.file ? TextEdit.WrapAnywhere : TextEdit.Wrap
                 color:bubble.t.ink
                 selectionColor:bubble.t.accent
                 selectedTextColor:bubble.t.solidText
@@ -153,8 +164,8 @@ Rectangle {
                 id:info; objectName:"fileMeta"
                 visible:bubble.file
                 x:bubble.indent
-                y:words.height+3
-                width:words.width
+                y:words.height+3+(bubble.inlineTime ? Math.round((main.height-words.height-3-height)/2) : 0)
+                width:Math.max(1,parent.width-x-(bubble.file && bubble.inlineTime ? bubble.space : 0))
                 wrapMode:Text.Wrap
                 font.pixelSize:bubble.t.small
                 color:bubble.note.fileVerified ? bubble.t.accent : bubble.t.muted

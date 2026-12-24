@@ -1281,6 +1281,7 @@ void Panel::refresh(bool live) {
         row[u"fileLocal"_s]=!verified && !photo.source.isEmpty();
         row[u"filePreview"_s]=verified ? photo.data : QString{};
         row[u"fileSource"_s]=photo.source;
+        if (!photo.size.isEmpty()) row[u"fileSize"_s]=photo.size;
     }
     QList<QVariantMap> items;
     items.reserve(people.size()+rooms.size());

@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QSize>
 #include <memory>
 
 class QQmlEngine;
@@ -11,6 +12,7 @@ public:
     struct Link {
         QString data;
         QString source;
+        QSize size;
     };
     Previews();
     void mount(QQmlEngine &engine);

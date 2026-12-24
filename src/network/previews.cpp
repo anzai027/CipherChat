@@ -67,7 +67,7 @@ bool Previews::insert(const QString &key,const QByteArray &png) {
     }
     const auto serial=++store->last;
     Link link{QStringLiteral("data:image/png;base64,")+QString::fromLatin1(png.toBase64()),
-              QStringLiteral("image://saved/")+QString::number(serial)};
+              QStringLiteral("image://saved/")+QString::number(serial),size};
     photos.insert(key,Store::Picture{link,image,serial});
     return true;
 }
