@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlProperty>
 #include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -512,7 +513,128 @@ private slots:
         shown=0;
         QTest::failOnWarning(QRegularExpression("^DelegateModel::cancel: index out range"));
         QTest::failOnWarning(QRegularExpression("Binding loop detected"));
+        QTest::failOnWarning(QRegularExpression("^QQuickItem: Cannot set activeFocusOnTab"));
         QTest::failOnWarning(QRegularExpression(R"(^qrc:/.*\.qml:)"));
+    }
+    void options() {
+        seed();
+        size(1280,720);
+        view->setProperty("night",false);
+        view->setProperty("wallpaper",1);
+        view->setProperty("page","chat");
+        conversation(true,true);
+        QTRY_VERIFY(locate("nav-settings"));
+        QTRY_VERIFY(!find("nightSwitch") && !find("alertSelect"));
+        click(locate("nav-settings"));
+        QTRY_VERIFY(locate("nightSwitch") && locate("motionSwitch") && locate("wallpaper1"));
+        shot("options-start");
+        QPointer<QQuickItem> toggle=locate("nightSwitch");
+        auto *motion=locate("motionSwitch");
+        auto *sample=locate("wallpaper1");
+        auto *theme=find("chatColors");
+        QVERIFY(theme);
+        auto *plain=locate("paperEdge",locate("wallpaper0"));
+        auto *selected=locate("paperEdge",sample);
+        QVERIFY(plain && selected);
+        auto edges=[&] {
+            QCOMPARE(QQmlProperty::read(plain,"border.color").value<QColor>(),theme->property("line").value<QColor>());
+            QCOMPARE(QQmlProperty::read(selected,"border.color").value<QColor>(),theme->property("accent").value<QColor>());
+        };
+        edges();
+        const auto x=locate("wallpaper0")->mapToScene({65,0}).toPoint().x();
+        const QPoint pt(x,toggle->mapToScene(toggle->boundingRect().center()).toPoint().y());
+        QTest::mouseMove(view,pt);
+        QTRY_VERIFY(toggle->property("hovered").toBool());
+        record("01-hover",340);
+        shot("options-hover");
+        QTest::mouseClick(view,Qt::LeftButton,{},pt);
+        QTRY_VERIFY(view->property("night").toBool());
+        edges();
+        record("02-toggle",560);
+        shot("options-clicked");
+        const auto end=toggle->mapToScene({toggle->width()-30,toggle->height()/2}).toPoint();
+        QTest::mouseClick(view,Qt::LeftButton,{},end);
+        QTRY_VERIFY(!view->property("night").toBool());
+        edges();
+        QTest::mouseMove(view,{1,1});
+        QVERIFY(locate("editProfile"));
+        locate("editProfile")->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(view,Qt::Key_Tab);
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        QVERIFY(toggle->property("visualFocus").toBool());
+        QTest::keyClick(view,Qt::Key_Space);
+        QVERIFY(view->property("night").toBool());
+        shot("options-focus");
+        QTest::keyClick(view,Qt::Key_Space);
+        QVERIFY(!view->property("night").toBool());
+        QTest::keyClick(view,Qt::Key_Tab);
+        QTRY_VERIFY(motion->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_Backtab,Qt::ShiftModifier);
+        QTRY_VERIFY(toggle->hasActiveFocus());
+        const QPoint label(x,motion->mapToScene(motion->boundingRect().center()).toPoint().y());
+        QTest::mouseClick(view,Qt::LeftButton,{},label);
+        QVERIFY(view->property("simplified").toBool());
+        QTest::mouseClick(view,Qt::LeftButton,{},label);
+        QVERIFY(!view->property("simplified").toBool());
+        engine.rootContext()->setContextProperty("reducedMotion",true);
+        QTRY_VERIFY(!motion->isEnabled());
+        QTest::mouseClick(view,Qt::LeftButton,{},label);
+        QVERIFY(!find("localPreferences")->property("reduced").toBool());
+        toggle->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(view,Qt::Key_Tab);
+        QTRY_VERIFY(sample->hasActiveFocus());
+        engine.rootContext()->setContextProperty("reducedMotion",false);
+        QTRY_VERIFY(!view->property("simplified").toBool());
+        QTest::mouseMove(view,{1,1});
+        QTest::keyClick(view,Qt::Key_Backtab,Qt::ShiftModifier);
+        QTRY_VERIFY(motion->hasActiveFocus());
+        view->setProperty("wallpaper",0);
+        QTest::keyClick(view,Qt::Key_Tab);
+        QTRY_VERIFY(locate("wallpaper0")->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_Up);
+        QCOMPARE(view->property("wallpaper").toInt(),3);
+        QVERIFY(locate("wallpaper3")->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_Down);
+        QCOMPARE(view->property("wallpaper").toInt(),0);
+        QTest::keyClick(view,Qt::Key_Right);
+        QCOMPARE(view->property("wallpaper").toInt(),1);
+        QTest::keyClick(view,Qt::Key_Tab);
+        QVERIFY(view->activeFocusItem());
+        QVERIFY(!view->activeFocusItem()->objectName().startsWith("wallpaper"));
+        QTest::keyClick(view,Qt::Key_Backtab,Qt::ShiftModifier);
+        QTRY_VERIFY(sample->hasActiveFocus());
+        QTest::keyClick(view,Qt::Key_Right);
+        QTRY_COMPARE(view->property("wallpaper").toInt(),2);
+        QVERIFY(locate("wallpaper2")->hasActiveFocus());
+        QVERIFY(locate("wallpaper2")->property("checked").toBool());
+        record("03-pick",360);
+        shot("options-arrow");
+        QTest::keyClick(view,Qt::Key_Left);
+        QCOMPARE(view->property("wallpaper").toInt(),1);
+        QVERIFY(sample->hasActiveFocus());
+        view->setProperty("night",true);
+        size(800,600);
+        shot("options-narrow");
+        QVERIFY(!find("alertSelect"));
+        click(locate("privacyLink"));
+        QTRY_VERIFY(locate("alertSelect") && !toggle);
+        click(locate("securityLink"));
+        QTRY_VERIFY(!find("alertSelect") && locate("advancedLink"));
+        click(locate("advancedLink"));
+        QTRY_VERIFY(locate("revealDevice"));
+        click(locate("revealDevice"));
+        QVERIFY(find("settings")->property("reveal").toBool());
+        click(locate("nav-chat"));
+        QTRY_VERIFY(!find("revealDevice") && !find("nightSwitch"));
+        QVERIFY(!find("settings")->property("reveal").toBool());
+        click(locate("nav-settings"));
+        QTRY_VERIFY(locate("nightSwitch") && locate("wallpaper1"));
+        QVERIFY(locate("nightSwitch")->property("checked").toBool());
+        QVERIFY(locate("wallpaper1")->property("checked").toBool());
+        click(locate("nav-chat"));
+        QTRY_VERIFY(!find("nightSwitch"));
+        size(1280,720);
+        view->setProperty("night",false);
     }
     void art() {
         const auto path=temp.filePath("isolated");
@@ -1121,21 +1243,26 @@ private slots:
         const QString label=lock ? "interval" : "notification";
         QTRY_VERIFY(locate(menu));
         click(locate(menu));
-        auto *popup=find(menu+"Popup");
+        QPointer<QObject> popup=find(menu+"Popup");
         QTRY_VERIFY(contained(popup));
+        QSignalSpy hidden(popup,SIGNAL(closed()));
+        QVERIFY(hidden.isValid());
         shot(label+"-open");
         panel->state="offline";
         emit panel->changed();
-        const bool closed=!popup->property("visible").toBool() && !dialog->property("visible").toBool();
+        const bool closed=hidden.count()==1 && (!popup || !popup->property("visible").toBool()) &&
+                          !dialog->property("visible").toBool();
         record(lock ? "05-secret" : "04-alerts",440);
         shot(label+"-lost");
-        const bool active=popup->property("visible").toBool();
+        const bool active=popup && popup->property("visible").toBool();
         const bool editing=dialog->property("visible").toBool();
         if (active) escape(popup);
         if (editing) escape(dialog);
         QVERIFY(!active);
         QVERIFY(!editing);
+        QCOMPARE(hidden.count(),1);
         QVERIFY(closed);
+        if (!lock) QTRY_VERIFY(!popup && !find(menu+"Popup"));
         QVERIFY(find("newSecret")->property("text").toString().isEmpty());
         QVERIFY(!guard->enabled());
         QVERIFY(!locate("configureLock"));
