@@ -1,5 +1,6 @@
 #include <QInputMethodEvent>
 #include "guard.h"
+#include "frames.h"
 #include "panel.h"
 #include <QBuffer>
 #include <QPainter>
@@ -403,6 +404,9 @@ class VisualTest : public QObject {
         QCOMPARE(view->property("certificate").toString().isEmpty(),!ready);
     }
 
+public:
+    static void initMain() { configureFrames(); }
+
 private slots:
     void initTestCase() {
         QVERIFY(temp.isValid());
@@ -428,8 +432,7 @@ private slots:
         stream=view->findChild<QQuickItem *>("conversationMessages");
         QVERIFY(stream);
         QTest::mouseMove(view,QPoint(1,1));
-        if (!folder.isEmpty())
-            connect(view,&QQuickWindow::frameSwapped,this,[this]{ ++shown; });
+        connect(view,&QQuickWindow::frameSwapped,this,[this]{ ++shown; });
         qInfo()<<"platform"<<QGuiApplication::platformName()<<"renderer"<<view->rendererInterface()->graphicsApi()
                <<"scale"<<view->devicePixelRatio();
     }
@@ -442,6 +445,8 @@ private slots:
             qInfo()<<name<<popup->property("opened")<<popup->property("opacity")
                    <<popup->property("x")<<popup->property("y")<<popup->property("width")<<popup->property("height");
         }
+        if (!folder.isEmpty() && qstrcmp(QTest::currentTestFunction(),"privacy")==0)
+            view->grabWindow().save(folder+"/failure-"+QTest::currentDataTag()+".png");
     }
     void init() {
         shown=0;
@@ -526,7 +531,11 @@ private slots:
         shot("login");
         view->setProperty("signup",true);
         shot("register");
+        view->setProperty("night",true);
+        shot("register-night");
         view->setProperty("signup",false);
+        shot("login-night");
+        view->setProperty("night",false);
         seed();
         conversation(true);
         QTRY_COMPARE(stream->property("count").toInt(),8);
@@ -552,6 +561,9 @@ private slots:
         view->setProperty("night",false);
         conversation(false);
         shot("direct");
+        view->setProperty("night",true);
+        shot("direct-night");
+        view->setProperty("night",false);
         const auto image=temp.filePath("view.png");
         QVERIFY(landscape().save(image));
         QVERIFY(panel->images.replace("p/"+lin,QUrl::fromLocalFile(image)).isEmpty());
@@ -559,6 +571,9 @@ private slots:
         QVERIFY(panel->images.replace("p/"+lin,{}).isEmpty());
         conversation(true,true);
         shot("files");
+        view->setProperty("night",true);
+        shot("files-night");
+        view->setProperty("night",false);
         panel->quoteMessage("msg3",panel->groupRows.at(3).value("body").toString());
         find("composer")->setProperty("text","收到！我把路线存好了。");
         QTRY_VERIFY(stream->property("atYEnd").toBool());
@@ -618,13 +633,22 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(view,"showInfo"));
         QTRY_VERIFY(find("members")->property("opened").toBool());
         shot("members");
+        view->setProperty("night",true);
+        shot("members-night");
+        view->setProperty("night",false);
         QVERIFY(QMetaObject::invokeMethod(find("members"),"close"));
         QTRY_VERIFY(!find("members")->property("visible").toBool());
         view->setProperty("page","contacts");
         find("findFriend")->setProperty("text","dawn");
         shot("contacts");
+        view->setProperty("night",true);
+        shot("contacts-night");
+        view->setProperty("night",false);
         view->setProperty("page","settings");
         shot("settings");
+        view->setProperty("night",true);
+        shot("settings-night");
+        view->setProperty("night",false);
         view->setProperty("page","chat");
     }
     void layout() {

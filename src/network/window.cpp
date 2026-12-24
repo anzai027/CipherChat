@@ -2,6 +2,7 @@
 #include "desktop.h"
 #else
 #include "panel.h"
+#include "frames.h"
 #include "guard.h"
 #include <QWindow>
 #endif
@@ -16,6 +17,7 @@
 
 int main(int argc, char **argv) {
 #if defined(Q_OS_WIN) && !defined(CIPHERCHAT_LEGACY_TEST)
+    configureFrames();
     if (FAILED(SetCurrentProcessExplicitAppUserModelID(L"CipherChat.Desktop")))
         qWarning("Cannot set application ID");
 #endif
