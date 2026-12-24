@@ -1486,6 +1486,31 @@ private slots:
         QCOMPARE(added.size(),0);
         QCOMPARE(reset.size(),0);
         shot("latest");
+        const auto stamp=intake.addDays(2).toMSecsSinceEpoch();
+        for (const auto &id:{"demo68","demo69"}) {
+            auto entry=p.statistics.value(id).toMap();
+            entry["last"]=stamp;
+            entry["pinned"]=true;
+            p.statistics[id]=entry;
+        }
+        p.names["demo68"]="Zed";
+        p.names["demo69"]="Ann";
+        p.refresh();
+        auto account=[](Rows &model,int i) {
+            return model.data(model.index(i),Qt::UserRole).toMap().value("account").toString();
+        };
+        QCOMPARE(account(p.inbox,0),"demo68");
+        QCOMPARE(account(p.inbox,1),"demo69");
+        QCOMPARE(account(p.roster,0),"demo69");
+        QCOMPARE(account(p.roster,1),"demo68");
+        auto entry=p.statistics.value("demo68").toMap();
+        entry["last"]=stamp+1000;
+        entry["pinned"]=false;
+        p.statistics["demo68"]=entry;
+        p.refresh();
+        QCOMPARE(account(p.inbox,0),"demo69");
+        QCOMPARE(account(p.roster,0),"demo69");
+        QCOMPARE(account(p.roster,1),"demo68");
     }
 
     void catalogue() {
@@ -1745,6 +1770,26 @@ private slots:
         QTRY_COMPARE(view->property("wallpaper").toInt(),1);
         click(locate("motionSwitch"));
         QTRY_VERIFY(view->property("simplified").toBool());
+        click(locate("motionSwitch"));
+        QTRY_VERIFY(!view->property("simplified").toBool());
+        engine.rootContext()->setContextProperty("reducedMotion",true);
+        QTRY_VERIFY(view->property("simplified").toBool());
+        shot("system-motion");
+        QVERIFY(locate("motionSwitch")->property("checked").toBool());
+        QVERIFY(!locate("motionSwitch")->isEnabled());
+        QVERIFY(!find("localPreferences")->property("reduced").toBool());
+        engine.rootContext()->setContextProperty("reducedMotion",false);
+        QTRY_VERIFY(!view->property("simplified").toBool());
+        QVERIFY(locate("motionSwitch")->isEnabled());
+        QVERIFY(!locate("motionSwitch")->property("checked").toBool());
+        click(locate("motionSwitch"));
+        QTRY_VERIFY(find("localPreferences")->property("reduced").toBool());
+        engine.rootContext()->setContextProperty("reducedMotion",true);
+        QTRY_VERIFY(!locate("motionSwitch")->isEnabled());
+        engine.rootContext()->setContextProperty("reducedMotion",false);
+        QTRY_VERIFY(locate("motionSwitch")->isEnabled());
+        QVERIFY(locate("motionSwitch")->property("checked").toBool());
+        QCOMPARE(find("chatColors")->property("slide").toInt(),0);
         click(locate("motionSwitch"));
         QTRY_VERIFY(!view->property("simplified").toBool());
         click(locate("nightSwitch"));

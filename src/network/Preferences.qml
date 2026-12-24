@@ -11,6 +11,7 @@ RowLayout {
     required property var prefs
     required property var info
     property bool audit:false
+    property bool managed:false
     property string section:"general"
     property bool reveal:false
     readonly property bool tech:section==="advanced"
@@ -173,8 +174,15 @@ RowLayout {
                 }
                 Option {
                     label:"减少动画"; symbol:"motion"
-                    Toggle { t:page.t; objectName:"motionSwitch"; Accessible.name:"减少动画"
-                        checked:page.prefs.reduced; onToggled:page.prefs.reduced=checked }
+                    caption:!page.managed ? "" : Qt.application.arguments.includes("--reduce-motion") ?
+                        "本次启动已关闭动画" : "已跟随 Windows 设置"
+                    Toggle {
+                        t:page.t; objectName:"motionSwitch"; Accessible.name:"减少动画"
+                        Accessible.description:parent.caption
+                        enabled:!page.managed
+                        checked:page.managed || page.prefs.reduced
+                        onToggled:page.prefs.reduced=checked
+                    }
                 }
                 Label { visible:page.account; text:"聊天背景"; color:page.t.ink }
                 RowLayout {

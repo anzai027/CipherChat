@@ -256,16 +256,26 @@ private slots:
         QCoreApplication::sendEvent(a,&request);
         auto *menu=bubble->findChild<QObject*>("messageMenu");
         QVERIFY(menu);
-        QTRY_VERIFY(menu->property("visible").toBool());
+        QTRY_VERIFY(menu->property("opened").toBool());
         shot(a,"message-menu","V060_EVIDENCE");
         QTest::keyClick(a,Qt::Key_Escape);
         QTRY_VERIFY(!menu->property("visible").toBool());
+        a->requestActivate();
+        QTRY_VERIFY(a->isActive());
         rowItem()->forceActiveFocus();
+        QTRY_VERIFY(rowItem()->hasActiveFocus());
         QTest::keyClick(a,Qt::Key_F10,Qt::ShiftModifier);
-        QTRY_VERIFY(menu->property("visible").toBool());
-        QTest::keyClick(a,Qt::Key_Down);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *reply=menu->findChild<QQuickItem*>("chooseReply");
+        QVERIFY(reply && reply->isVisible() && reply->isEnabled());
+        // 悬停可能已选中菜单项，按实际位置用键盘回到第一项。
+        const int index=menu->property("currentIndex").toInt();
+        if (index<0) QTest::keyClick(a,Qt::Key_Down);
+        for (int i=0;i<index && !reply->hasActiveFocus();++i) QTest::keyClick(a,Qt::Key_Up);
+        QTRY_VERIFY(reply->hasActiveFocus());
+        QCOMPARE(menu->property("currentIndex").toInt(),0);
         QTest::keyClick(a,Qt::Key_Return);
-        QTRY_VERIFY(!alice.property("quote").toString().isEmpty());
+        QTRY_COMPARE(alice.property("quote").toString(),body.left(70));
         alice.quoteMessage({},{});
 
         auto *delivery=a->findChild<QObject *>("delivery");

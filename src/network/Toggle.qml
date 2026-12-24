@@ -13,7 +13,7 @@ Switch {
         anchors.centerIn:parent
         property real level:button.checked ? 1 : 0
         color:Qt.tint(button.t.muted,Qt.alpha(button.t.solid,level))
-        opacity:button.down ? 0.76 : button.hovered ? 0.9 : 1
+        opacity:!button.enabled ? 0.64 : button.down ? 0.76 : button.hovered ? 0.9 : 1
         border.color:button.visualFocus ? button.t.ink : "transparent"
         Behavior on level { NumberAnimation { duration:button.t.select; easing.type:button.t.curve } }
         Rectangle {

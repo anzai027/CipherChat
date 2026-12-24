@@ -26,13 +26,19 @@ int main(int argc, char **argv) {
     app.setWindowIcon(icon);
     app.setOrganizationName("CipherChat");
     app.setApplicationName("CipherChat Desktop");
-    const auto args = app.arguments();
+    auto args = app.arguments();
+    bool local=false, reduced=false;
+    while (args.size()>1) {
+        if (!local && args[1]=="--local") local=true;
+        else if (!reduced && args[1]=="--reduce-motion") reduced=true;
+        else break;
+        args.removeAt(1);
+    }
     bool ok;
     auto port = args.value(2).toUShort(&ok);
-    const bool local = args.value(1)=="--local";
-    const bool smoke = args.value(local ? 2 : 1)=="--smoke-test" && args.size()==(local ? 3 : 2);
-    if (!smoke && (local ? args.size()!=2 : args.size()!=1 && (!ok || args.size()!=5))) {
-        qCritical("Usage: chat_client host port ca.pem nickname");
+    const bool smoke = args.size() == 2 && args[1] == "--smoke-test";
+    if (!smoke && args.size()!=1 && (local || !ok || args.size()!=5)) {
+        qCritical("Usage: cipherchat [--reduce-motion] [--local | host port ca.pem nickname]");
         return 1;
     }
 #ifdef CIPHERCHAT_LEGACY_TEST
@@ -57,16 +63,26 @@ int main(int argc, char **argv) {
     }
     Guard guard(QDir(root).filePath("privacy.vault"));
     std::unique_ptr<Panel> panel;
-    std::unique_ptr<QQmlApplicationEngine> view;
     BOOL effects=TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
+    std::unique_ptr<QQmlApplicationEngine> view;
+    auto update=[&] {
+        BOOL current=TRUE;
+        if (!reduced && SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&current,0) && current!=effects) {
+            effects=current;
+            if (view) view->rootContext()->setContextProperty("reducedMotion",!effects);
+        }
+    };
     auto present=[&] {
         guard.watch(0);
         view.reset();
+        update();
         if (!guard.locked()) panel.reset();
         view=std::make_unique<QQmlApplicationEngine>();
+        QObject::connect(&app,&QGuiApplication::applicationStateChanged,view.get(),[update](Qt::ApplicationState state) {
+            if (state==Qt::ApplicationActive) update();
+        });
         view->rootContext()->setContextProperty("guard",&guard);
-        view->rootContext()->setContextProperty("reducedMotion",!effects);
+        view->rootContext()->setContextProperty("reducedMotion",reduced || !effects);
         if (!guard.locked()) {
             panel=std::make_unique<Panel>(QDir(root).filePath("device.vault"),true);
             panel->bind(*view);
@@ -89,6 +105,7 @@ int main(int argc, char **argv) {
 #ifdef CIPHERCHAT_LEGACY_TEST
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("chat",&client);
+    engine.rootContext()->setContextProperty("reducedMotion",reduced);
     engine.load(QUrl("qrc:/Chat.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     if (args.size()==5) client.login(args[1],port,args[3],args[4]);

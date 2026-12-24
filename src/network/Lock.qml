@@ -12,8 +12,7 @@ ApplicationWindow {
     property alias night:prefs.night
     Theme {
         id:theme; dark:prefs.night
-        reduced:prefs.reduced || (typeof reducedMotion!=="undefined" && reducedMotion) ||
-            Qt.application.arguments.includes("--reduce-motion")
+        reduced:prefs.reduced || (typeof reducedMotion!=="undefined" && reducedMotion)
     }
     background:Rectangle { color:theme.panel }
     Landscape {
