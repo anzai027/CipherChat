@@ -23,9 +23,10 @@ mkdir "%dest%" || exit /b 11
 for %%F in (cipherchat.exe chat_server.exe cipherchat_crypto.dll libsodium.dll) do copy "%out%\%%F" "%dest%\" >nul || exit /b 12
 "%CIPHERCHAT_DEPS%\sdk\bin\windeployqt.exe" --release --no-compiler-runtime --no-translations --qmldir src\network --include-plugins qsqlite,qschannelbackend "%dest%\cipherchat.exe" "%dest%\chat_server.exe" || exit /b 13
 for /d %%D in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do copy "%%~fD\*.dll" "%dest%\" >nul || exit /b 14
-for %%F in (tls\qschannelbackend.dll sqldrivers\qsqlite.dll platforms\qwindows.dll qml\QtQuick\qmldir msvcp140.dll vcruntime140.dll) do if not exist "%dest%\%%F" exit /b 15
-for %%F in (scripts\azure\local.cmd scripts\certs.py docs\azure-client.md docs\ui-review\Lucide-LICENSE.txt THIRD_PARTY_NOTICES.md) do copy "%%F" "%dest%\" >nul || exit /b 16
+for %%F in (tls\qschannelbackend.dll sqldrivers\qsqlite.dll platforms\qwindows.dll imageformats\qjpeg.dll qml\QtQuick\qmldir msvcp140.dll vcruntime140.dll) do if not exist "%dest%\%%F" exit /b 15
+for %%F in (scripts\azure\local.cmd scripts\certs.py docs\azure-client.md docs\USER_GUIDE.md docs\ui-review\Lucide-LICENSE.txt THIRD_PARTY_NOTICES.md) do copy "%%F" "%dest%\" >nul || exit /b 16
 xcopy LICENSES "%dest%\LICENSES\" /E /I /Q || exit /b 17
 copy "%CIPHERCHAT_SITE%\ca.pem" "%dest%\ca.pem" >nul || exit /b 18
 (echo [Paths]& echo Prefix=.& echo Plugins=.& echo QmlImports=qml)>"%dest%\qt.conf"
 python -m zipfile -c "%dest%.zip" "%dest%" || exit /b 19
+python -m zipfile -t "%dest%.zip" || exit /b 20

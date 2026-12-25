@@ -1,17 +1,24 @@
 #requires -Version 7.5
 using namespace System.Security.Cryptography
 param(
-    [Parameter(Mandatory)][ValidateSet('exchange','resume','restored','desktop')][string]$Phase,
+    [Parameter(Mandatory)][ValidateSet('exchange','resume','restored','desktop','chat')][string]$Phase,
     [ValidatePattern('^[a-f0-9]{12}$')][string]$Run,
-    [string]$Directory = "$env:LOCALAPPDATA\CipherChat-Azure"
+    [string]$Directory = "$env:LOCALAPPDATA\CipherChat-Azure",
+    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Candidate
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or !$env:CIPHERCHAT_DEPS) { throw 'Use Windows and set CIPHERCHAT_DEPS' }
 $folder = (Resolve-Path -LiteralPath $Directory).Path
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if ($folder.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) { throw 'Use a private directory outside Git' }
-$exe = Join-Path $folder 'release\remote_test.exe'
+$source = if ($Candidate) { Join-Path $folder $Candidate } else { $folder }
+$exe = Join-Path $source 'release\remote_test.exe'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Build remote_test first' }
+$trust = Join-Path $source 'release\src\network\trust'
+$address = (Get-Content -Raw -LiteralPath "$folder\azure.local.json" | ConvertFrom-Json).Address
+if ((Get-Content -LiteralPath "$trust\azure.txt" -Raw).Trim() -cne $address) { throw 'Preset address mismatch' }
+$ca = (Get-Content -LiteralPath "$folder\ca.pem" -Raw).Replace("`r","").Trim()
+if ((Get-Content -LiteralPath "$trust\ca.pem" -Raw).Replace("`r","").Trim() -cne $ca) { throw 'Preset CA mismatch' }
 & python.exe "$PSScriptRoot\probe.py" $folder
 if ($LASTEXITCODE) { throw 'TLS check failed' }
 if ($Phase -eq 'exchange') {
@@ -35,7 +42,7 @@ try {
         $bytes = [ProtectedData]::Unprotect([IO.File]::ReadAllBytes($save),$null,'CurrentUser')
     }
     $env:Path = "$env:CIPHERCHAT_DEPS\sdk\bin;$env:Path"
-    $env:QT_QPA_PLATFORM = 'offscreen'
+    $env:QT_QPA_PLATFORM = if ($Phase -in 'desktop','chat') { 'windows' } else { 'offscreen' }
     $env:QT_QUICK_BACKEND = 'software'
     $env:CIPHERCHAT_PUBLIC = '1'
     $env:CIPHERCHAT_RUN = $Run

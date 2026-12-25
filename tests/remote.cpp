@@ -2,6 +2,9 @@
 #include "panel.h"
 #include <QGuiApplication>
 #include <QImage>
+#include <QInputMethodEvent>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QSettings>
@@ -89,17 +92,118 @@ class Remote final : public QObject {
         QCOMPARE(stopped.first()[0].toString(),"closed");
     }
 
+    // 沿用旧测试资料，新账号按桌面程序的目录结构保存。
+    QString device(const QString &name) const {
+        const auto legacy=dir.filePath(name);
+        if (!cloud || QFileInfo(legacy).isFile()) return legacy;
+        return dir.filePath(name+"/azure/device.vault");
+    }
+
+    struct Window {
+        Panel client;
+        QQmlApplicationEngine engine;
+        QQuickWindow *view=nullptr;
+
+        explicit Window(const QString &file) : client(file,true) {
+            client.bind(engine);
+            engine.rootContext()->setContextProperty("reducedMotion",true);
+            engine.load(QUrl("qrc:/Chat.qml"));
+            view=qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
+        }
+
+        QString account() const { return client.property("profile").toMap()["account"].toString(); }
+        QQuickItem *item(const QString &name,const QString &key={},QQuickItem *parent=nullptr) const {
+            if (!parent) parent=view->contentItem();
+            for (auto *child:parent->childItems()) {
+                if (!child->isVisible()) continue;
+                if (child->objectName()==name) {
+                    const auto entry=child->property("entry").toMap();
+                    if (key.isEmpty() || entry.value(name=="conversationRow" ? "key" : "id")==key) return child;
+                }
+                if (auto *found=item(name,key,child)) return found;
+            }
+            return nullptr;
+        }
+
+        QVariantMap last() {
+            auto *rows=client.messages();
+            return rows->rowCount() ? rows->data(rows->index(rows->rowCount()-1),Qt::UserRole).toMap() : QVariantMap{};
+        }
+
+        QString mark(const QString &id) const {
+            auto *row=item("messageRow",id);
+            auto *tick=row ? item("receipt",{},row) : nullptr;
+            return tick ? tick->property("mark").toString() : QString{};
+        }
+    };
+
+    void click(Window &win,const QString &name,const QString &key={}) {
+        QTRY_VERIFY(win.item(name,key) && win.item(name,key)->isEnabled());
+        auto *button=win.item(name,key);
+        const auto point=button->mapToScene(button->boundingRect().center()).toPoint();
+        QVERIFY(win.view->contentItem()->contains(point));
+        QTest::mouseClick(win.view,Qt::LeftButton,{},point);
+    }
+
+    void signIn(Window &win,const QString &name) {
+        QVERIFY(win.view && win.view->title()=="CipherChat · Azure");
+        QVERIFY(QTest::qWaitForWindowExposed(win.view));
+        auto *settings=win.view->findChild<QObject *>("connectionPreferences");
+        QVERIFY(settings && settings->property("address").toString()==host);
+        QCOMPARE(settings->property("number").toInt(),18443);
+        QCOMPARE(win.view->property("certificate").toString(),":/trust/ca.pem");
+        auto *user=win.item("username"), *password=win.item("password");
+        QVERIFY(user && password && password->property("text").toString().isEmpty());
+        user->setProperty("text",name+run);
+        password->setProperty("text",secret);
+        click(win,"join");
+        QTRY_VERIFY_WITH_TIMEOUT(win.client.property("state")=="online" && !win.account().isEmpty(),10000);
+        QVERIFY(password->property("text").toString().isEmpty());
+    }
+
+    void write(Window &from,Window &to,const QString &body,bool enter) {
+        from.view->requestActivate();
+        QTRY_VERIFY(from.client.isReading() && !to.client.isReading());
+        const auto before=from.last()["id"];
+        click(from,"composer");
+        auto *edit=from.item("composer");
+        QVERIFY(edit && edit->hasActiveFocus());
+        QInputMethodEvent input;
+        input.setCommitString(body);
+        QCoreApplication::sendEvent(edit,&input);
+        QVERIFY(edit->property("text")==body);
+        if (enter) QTest::keyClick(from.view,Qt::Key_Return);
+        else click(from,"sendMessage");
+        QTRY_VERIFY(edit->property("text").toString().isEmpty() && from.last()["id"]!=before);
+        const auto id=from.last()["id"].toString();
+        QVERIFY(!id.isEmpty() && from.last()["mine"].toBool() && from.last()["body"]==body);
+        QTRY_VERIFY_WITH_TIMEOUT(to.last()["id"]==id && to.item("messageRow",id),10000);
+        QVERIFY(!to.last()["mine"].toBool() && to.last()["body"]==body);
+        QTRY_COMPARE_WITH_TIMEOUT(from.mark(id),"double",10000);
+        QVERIFY(from.last()["delivered"].toBool() && !from.last()["read"].toBool());
+        to.view->requestActivate();
+        QTRY_VERIFY(to.client.isReading() && !from.client.isReading());
+        QTRY_COMPARE_WITH_TIMEOUT(from.mark(id),"read",10000);
+        QVERIFY(from.last()["read"].toBool());
+        qInfo()<<(enter ? "Enter" : "Send button")<<"matched message and body, delivered then read";
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(!qEnvironmentVariableIsEmpty("CIPHERCHAT_CHECK") && dir.exists());
         QVERIFY(QRegularExpression("^[a-f0-9]{12}$").match(run).hasMatch());
         QVERIFY(secret.size()>=24 && QFile::exists(ca) && port>0);
         QVERIFY(cloud==qEnvironmentVariableIsSet("CIPHERCHAT_PUBLIC"));
+        QCoreApplication::setOrganizationName("CipherChatDeploymentTest");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
     }
 
     void exchange() {
         QVERIFY(!dir.exists("alice") && !dir.exists("bob") && !dir.exists("carol"));
-        Messenger a(dir.filePath("alice"),true), b(dir.filePath("bob"),true), c(dir.filePath("carol"),true);
+        if (cloud) for (const auto &name:QStringList{"alice","bob","carol"})
+            QVERIFY(dir.mkpath(name+"/azure"));
+        Messenger a(device("alice"),true), b(device("bob"),true), c(device("carol"),true);
         login(a,"alice",true);
         if (QTest::currentTestFailed()) return;
         login(b,"bob",true);
@@ -175,7 +279,7 @@ private slots:
 
     void resume() {
         QVERIFY(dir.exists("alice") && dir.exists("bob"));
-        Messenger b(dir.filePath("bob"),true);
+        Messenger b(device("bob"),true);
         QSignalSpy messages(&b,&Messenger::receivedMessage);
         login(b,"bob",false);
         if (QTest::currentTestFailed()) return;
@@ -189,7 +293,7 @@ private slots:
 
     void restored() {
         QVERIFY(dir.exists("alice") && dir.exists("bob"));
-        Messenger a(dir.filePath("alice"),true), b(dir.filePath("bob"),true);
+        Messenger a(device("alice"),true), b(device("bob"),true);
         login(b,"bob",false);
         if (QTest::currentTestFailed()) return;
         for (const auto &name:QStringList{"test.png","test.bin"}) {
@@ -201,13 +305,40 @@ private slots:
         leave(b);
     }
 
+    void chat() {
+        QVERIFY(cloud && QFile::exists(device("bob")) && QFile::exists(device("carol")));
+        Window bob(device("bob")), carol(device("carol"));
+        signIn(bob,"bob");
+        if (QTest::currentTestFailed()) return;
+        signIn(carol,"carol");
+        if (QTest::currentTestFailed()) return;
+        QVERIFY(bob.account()!=carol.account());
+        for (auto *win:{&bob,&carol}) {
+            const auto peer=win==&bob ? carol.account() : bob.account();
+            click(*win,"conversationRow","p/"+peer);
+            if (QTest::currentTestFailed()) return;
+            QTRY_VERIFY(win->client.property("peer")==peer && win->client.property("trust")=="verified");
+            QVERIFY(!win->client.property("groupSelected").toBool());
+        }
+        write(bob,carol,"晚上一起去图书馆吗？",true);
+        if (QTest::currentTestFailed()) return;
+        write(carol,bob,"好呀！\n我们七点在门口见。",false);
+        if (QTest::currentTestFailed()) return;
+        const auto time=QDateTime::currentDateTimeUtc().toString("yyyyMMdd-hhmmss-zzz");
+        for (auto *win:{&bob,&carol}) {
+            QVERIFY(win->client.property("state")=="online" && !win->item("password"));
+            const auto name=win==&bob ? "bob-" : "carol-";
+            QVERIFY(win->view->grabWindow().save(dir.filePath(name+time+".png")));
+        }
+        bob.client.logout();
+        carol.client.logout();
+        QTRY_VERIFY(bob.client.property("state")=="offline" && carol.client.property("state")=="offline");
+    }
+
     void desktop() {
         QVERIFY(cloud && dir.exists("alice"));
-        QCoreApplication::setOrganizationName("CipherChatDeploymentTest");
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,dir.path());
-        const bool restored=dir.exists("alice.connection.ini");
-        Panel client(dir.filePath("alice"),true);
+        const bool restored=QFile::exists(device("alice")+".connection.ini");
+        Panel client(device("alice"),true);
         QQmlApplicationEngine engine;
         client.bind(engine);
         engine.rootContext()->setContextProperty("reducedMotion",true);
@@ -220,6 +351,25 @@ private slots:
         QVERIFY(find("connectionPreferences")->property("address").toString()==host);
         QCOMPARE(find("connectionPreferences")->property("number").toInt(),18443);
         QVERIFY(find("password")->property("text").toString().isEmpty());
+        auto *settings=find("connectionPreferences");
+        QCOMPARE(view->property("title").toString(),"CipherChat · Azure");
+        settings->setProperty("address","127.0.0.1");
+        QCOMPARE(view->property("title").toString(),"CipherChat · 自定义连接");
+        settings->setProperty("address",host);
+        settings->setProperty("number",8443);
+        QVERIFY(!view->property("preset").toBool());
+        settings->setProperty("number",18443);
+        settings->setProperty("mode","custom");
+        QVERIFY(!view->property("preset").toBool());
+        QVERIFY(QMetaObject::invokeMethod(view,"advanced"));
+        QTRY_VERIFY(find("connection")->property("opened").toBool());
+        QVERIFY(find("defaults")->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(find("defaults"),"clicked"));
+        QTRY_VERIFY(find("apply")->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(find("apply"),"clicked"));
+        QTRY_VERIFY(!find("connection")->property("visible").toBool());
+        QVERIFY(view->property("preset").toBool() && settings->property("address")==host);
+        QCOMPARE(view->property("certificate").toString(),":/trust/ca.pem");
         const auto user="alice"+run;
         if (restored) QVERIFY(find("username")->property("text").toString()==user);
         qInfo()<<"restored preferences"<<restored;
@@ -234,7 +384,7 @@ private slots:
         QVERIFY(client.property("security").toMap()["archive"].toBool());
         client.logout();
         QTRY_COMPARE(client.property("state").toString(),"offline");
-        QFile ini(dir.filePath("alice.connection.ini"));
+        QFile ini(device("alice")+".connection.ini");
         QVERIFY(ini.open(QIODevice::ReadOnly));
         const auto bytes=ini.readAll();
         QVERIFY(bytes.contains(user.toUtf8()) && !bytes.contains(secret.toUtf8()));

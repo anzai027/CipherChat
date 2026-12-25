@@ -14,7 +14,9 @@ ApplicationWindow {
     minimumWidth: 700; minimumHeight: 520
     readonly property string azure:chat.accounts && chat.azure ? chat.azure : ""
     readonly property bool localMode:Qt.application.arguments.indexOf("--local")>=0
-    title:azure ? "CipherChat · Azure" : localMode ? "CipherChat · 本地测试" : "CipherChat"
+    readonly property bool preset:!!azure && prefsNet.mode==="builtin" && prefsNet.address===azure && prefsNet.number===18443
+    title:preset ? "CipherChat · Azure" : localMode ? "CipherChat · 本地测试" :
+          azure ? "CipherChat · 自定义连接" : "CipherChat"
     readonly property var gate:typeof guard==="undefined" ? null : guard
     readonly property bool openSession:!gate || !gate.locked
     readonly property bool online:openSession && chat.state==="online"
@@ -159,7 +161,7 @@ ApplicationWindow {
                 text:custom.checked ? "请向管理员核对地址和证书，切勿使用来源不明的文件。" :
                      win.bundled ? "连接时会自动核对服务器名称和证书。" : "恢复默认后，需要重新选择管理员提供的公开证书。" }
             RowLayout {
-                Action { objectName:"defaults"; visible:!!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:win.azure?"恢复 Azure":"恢复默认"; onClicked:{
+                Action { objectName:"defaults"; visible:!!win.azure || !!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:win.azure?"恢复 Azure":"恢复默认"; onClicked:{
                     host.text=win.azure || "127.0.0.1"; port.text=win.azure || win.localMode ? "18443" : "8443"
                     built.checked=true
                     ca.clear()

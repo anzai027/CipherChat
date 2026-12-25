@@ -201,7 +201,7 @@ RENEW
 
 ## Windows 打包与测试
 
-准备[Windows 构建依赖](BUILD_GUIDE.md)，使用已初始化的 Visual Studio x64 环境，或默认安装路径下的 Visual Studio 2026 Community。真实配置和包含预设的 CMake 缓存、程序、压缩包始终留在仓库外。若目标目录或 ZIP 已存在，先保留旧包并使用空的输出位置。下列命令在部署分支根目录执行。
+准备[Windows 构建依赖](BUILD_GUIDE.md)，使用已初始化的 Visual Studio x64 环境，或默认安装路径下的 Visual Studio 2026 Community。真实配置和包含预设的 CMake 缓存、程序、压缩包始终留在仓库外。若目标目录或 ZIP 已存在，先保留旧包并使用空的输出位置。下列命令在整合分支或独立候选工作树根目录执行。
 
 ~~~powershell
 $site = "$env:LOCALAPPDATA\CipherChat-Azure"
@@ -227,6 +227,10 @@ $run = '<上一步的十二位运行编号>'
 .\scripts\azure\accept.ps1 -Phase desktop -Run $run
 .\scripts\azure\accept.ps1 -Phase desktop -Run $run
 ~~~
+
+如需同时保留旧包，将 `CIPHERCHAT_SITE` 指向上述私有目录下全新的子目录，仅将 `azure.txt`、`ca.pem`、`server.pem` 放入子目录。仍用父目录保存管理配置。执行 `accept.ps1` 时加上 `-Candidate 子目录名`，脚本会先核对构建目录中的地址、根证书和当前服务器证书。
+
+在同一批账号完成 `exchange` 和 `resume` 后，可运行 `./scripts/azure/accept.ps1 -Phase chat -Run $run`。程序打开两个 Windows 窗口，分别用回车和发送按钮发出合成消息，核对消息编号、正文、送达与已读图标，截图只存到私有检查目录。请勿在执行时切走焦点。新建的云端测试账号按桌面资料目录保存，老的单文件测试资料仍可使用。日常测试不需要重启服务器。
 
 `resume` 只消费一次离线消息。测试口令只以当前用户 DPAPI 保护的临时文件保存，用于跨进程验证。完成所有阶段后可删除对应 `checks\<编号>\synthetic.dpapi`。不要删除真实用户的资料。该程序使用隔离进程或同进程的多个客户端对象，无法代表多地网络和人工核验。
 

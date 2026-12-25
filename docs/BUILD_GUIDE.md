@@ -22,6 +22,6 @@ scripts\portable.cmd
 
 ## 私有部署的可选 CA
 
-正式部署未确定。默认 CIPHERCHAT_CA 为空，不自动信任本地测试证书。为不同环境使用独立构建目录。配置 CMake 时在原参数后附加 `"-DCIPHERCHAT_CA:FILEPATH=$env:CLIENT_CA"`，其中 CLIENT_CA 由本机提供，指向已核对指纹的单张标准 PEM 格式公开 CA 证书。用 `-DCIPHERCHAT_CA:FILEPATH=` 清除缓存选项。不要把环境值、证书或私有地址写入版本控制。生产构建不能使用 scripts/certs.py 生成的临时根。
+已有 Azure 小范围课程部署。需要新版桌面直连云端时，请使用[私有打包流程](AZURE.md#windows-打包与测试)，将实际地址、证书和成品放在仓库外。常规源码构建默认 CIPHERCHAT_CA 为空，不自动信任本地测试证书。为不同环境使用独立构建目录。配置 CMake 时在原参数后附加 `"-DCIPHERCHAT_CA:FILEPATH=$env:CLIENT_CA"`，其中 CLIENT_CA 由本机提供，指向已核对指纹的单张标准 PEM 格式公开 CA 证书。用 `-DCIPHERCHAT_CA:FILEPATH=` 清除缓存选项。不要把环境值、证书或私有地址写入版本控制。生产构建不能使用 scripts/certs.py 生成的临时根。
 
 配置时 OpenSSL 检查基本约束并输出单张证书，Qt 资源路径为 `:/trust/ca.pem`。构建参数仍会保留在本地 CMake 缓存。详情见 [Qt 资源](https://doc.qt.io/qt-6/qt-add-resources.html) 和 [Qt TLS](https://doc.qt.io/qt-6/qsslsocket.html)。

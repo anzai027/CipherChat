@@ -1,3 +1,18 @@
+# 新版桌面直连 Azure · 2026-12-25
+
+本地分支 `release/desktop-azure`，整合提交 `574c4db` 的两个父提交是桌面 `aa79405` 和云端部署 `53f042f`。服务器和访问规则均未变更。以下为 Windows 11 x64、Qt 6.12.1、MSVC、Ninja 的 Release 定向验收。按负责人要求尽快交付，不做压力测试，未执行完整发布回归，未发布正式版本。
+
+- 北京时间 08:18 起，`python scripts/azure/probe.py $site` 通过。TLS 1.3，证书链、服务器地址和部署记录中的叶证书一致。
+- 已部署版的 `scripts/azure/accept.ps1 -Phase exchange` 通过，21.868 秒。3 个合成账号添加好友、核对安全号码、收发私聊及回执、三人群消息、图片和 70,000 字节文件，核对内容，收件人离线时入队。相同运行编号执行 `resume` 和 `restored`，分别 7.460 和 3.642 秒，离线补收及附件重新下载比对通过。
+- 合并源码运行 `scripts\azure\client.cmd`，另用 `cmake --build "$env:CIPHERCHAT_SITE\release" -j 6 --target cipherchat_test panel_test journey_test network_test desktop_test visual_test`。用 `ctest --test-dir "$env:CIPHERCHAT_SITE\release" -j 1 -R '^cipherchat\.(startup|network|desktop|visual|ui_exit|ui_files|journey|panel)$'` 通过 8/8，204.50 秒。修正标题及恢复预设后，重跑 startup、journey、panel 通过 3/3，85.47 秒。
+- 合并版 `accept.ps1 -Candidate <私有子目录> -Phase desktop -Run <同一编号>` 及 `-Phase chat` 在 Windows 原生窗口通过，分别 3.311 和 39.731 秒。用之前合成账号验证预设恢复、登录及用户名恢复、密码清空和设置中不保存密码。两个加载正式 Chat.qml 的测试窗口分别用回车和发送按钮互发单行、多行中文，核对本次双方消息编号、正文一致、后台送达和切回已读。两端已有核验状态均保留。
+- 最初离屏测试通过功能断言，但字体缺失，截图显示方框。桌面和聊天检查已切换到 Windows 原生窗口。复查两端实图，中文和双勾可读。双窗口测试记录一条 Qt 动画驱动停止警告。截图留在本机 `build/azure-review/native`。同一台电脑连接真实云端，未覆盖异地双机。
+- 仅使用隔离合成资料。测试账号仍在服务端。公开证书、真实地址、构建缓存和私有成品均留在 Git 外。访问仍受网络出口限制。未签名，未经独立安全审计。
+- 用 `scripts\azure\client.cmd pack` 打包，重新链接后测试程序再次登录通过，8.307 秒。ZIP 共 41,884,184 字节，SHA-256 为 `22CB31B067DF926A77F9F6D3C0C9DF6DE839C4224EF11B13689DEB6E3D8BF562`。检查 1,570 个文件。初筛命中 Qt 网络库中的五个密钥格式字样，均为以零字节结尾的常量，两个库与原 Qt 套件逐字节一致。未检出私钥、用户库和测试程序。解压后主程序、服务器、两个核心动态库和公开根证书均与打包输入匹配。
+- 移除开发工具路径后，解压的 `cipherchat.exe --smoke-test`、附加 `--local`、本机加 `--reduce-motion` 的两种参数顺序均退出 0，资料子目录正确。首轮脚本用 PowerShell 7.6 将 `CIPHERCHAT_LOCAL_CA` 设成空字符串，本机模式退出 1。对照实验证实，显式空值会拒绝启动，正确移除变量后正常。私有包的 local.cmd 提供具体文件。程序本体测独立启动，云端聊天使用同源码的 Qt 测试窗口，未在解压程序中手动互发。新增测试资料目录格式尚未重新注册验证。
+
+---
+
 # Azure 小范围部署验收 · 2026-12-24
 
 本节仅记录 `deployment/azure` 的部署验收。稳定标签 `v1.0.0` 和 `main` 指向 `3919635`。新分支基于原桌面重构历史，保留到 `8d7e141` 的界面改动。构建和验收在独立 Git 工作树进行。没有合入主分支、重新发布标签或推送。具体操作见[运维文档](AZURE.md)。
