@@ -34,5 +34,16 @@ __pycache__/
 
 # Local deployment settings
 *.connection.ini
+*.dpapi
+*.csr
+*.crt
+*.srl
+*.blob
+*.part
+known_hosts
+ssh.config
+azure.local.*
+azure.txt
+CipherChat-Windows-x64.zip
 /deploy-local/
 CMakeUserPresets.json

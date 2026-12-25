@@ -13,6 +13,18 @@ int main(int argc, char **argv) {
     const auto args = app.arguments();
     bool ok = false;
     auto port = args.value(3).toUShort(&ok);
+    QHostAddress address(QHostAddress::LocalHost);
+#if !defined(CIPHERCHAT_LEGACY_TEST) && !defined(CIPHERCHAT_SIGNAL_TEST)
+    if (qEnvironmentVariableIsSet("CIPHERCHAT_BIND")) {
+        const auto ip=qEnvironmentVariable("CIPHERCHAT_BIND");
+        if (!address.setAddress(ip) || address.protocol()!=QAbstractSocket::IPv4Protocol ||
+            address.toString()!=ip || address==QHostAddress::AnyIPv4 ||
+            address==QHostAddress::Broadcast || address.isMulticast()) {
+            fputs("Invalid CIPHERCHAT_BIND: expected one IPv4 interface address\n",stderr);
+            return 1;
+        }
+    }
+#endif
 #ifdef CIPHERCHAT_LEGACY_TEST
     ChatServer server;
 #else
@@ -51,7 +63,7 @@ int main(int argc, char **argv) {
         fputs("Usage: chat_server server.pem server.key port\n", stderr);
         return 1;
     }
-    const auto reason = server.start(args[1], args[2], port);
+    const auto reason = server.start(args[1], args[2], port, address);
     if (!reason.isEmpty()) {
         fprintf(stderr, "%s\n", qPrintable(reason));
         return 1;

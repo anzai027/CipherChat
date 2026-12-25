@@ -1,0 +1,6 @@
+{
+    "Address": "<server-public-ipv4>",
+    "Interface": "<vm-private-ipv4>",
+    "Admin": "<approved-public-ipv4>",
+    "Port": 18443
+}

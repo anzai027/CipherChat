@@ -184,7 +184,7 @@ RowLayout {
                     }
                     Toggle {
                         t:page.t; objectName:"motionSwitch"; text:"减少动画"; symbol:"motion"
-                        hint:!page.managed ? "" : Qt.application.arguments[1]==="--reduce-motion" ?
+                        hint:!page.managed ? "" : Qt.application.arguments.includes("--reduce-motion") ?
                             "本次启动已关闭动画" : "已跟随 Windows 设置"
                         enabled:!page.managed
                         checked:page.managed || page.prefs.reduced

@@ -12,6 +12,7 @@ class Panel final : public QObject {
     Q_PROPERTY(Art* art READ artwork CONSTANT)
     Q_PROPERTY(QUrl preferences MEMBER preferences CONSTANT)
     Q_PROPERTY(bool bundled READ bundled CONSTANT)
+    Q_PROPERTY(QString azure READ azure CONSTANT)
     Q_PROPERTY(bool accounts READ accounts CONSTANT)
     Q_PROPERTY(QVariantMap security MEMBER security NOTIFY changed)
     Q_PROPERTY(int notification MEMBER notification)
@@ -66,6 +67,7 @@ public:
     bool secure() const { return true; }
     bool bundled() const;
     Q_INVOKABLE QVariantMap address(QString text) const;
+    static QString azure();
     Q_INVOKABLE QString local(QUrl url) const { return url.toLocalFile(); }
     bool accounts() const { return accountMode; }
     QString keyword() const { return completed || looking || searchFailed ? term : QString{}; }

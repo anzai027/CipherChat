@@ -12,7 +12,9 @@ ApplicationWindow {
     readonly property int railWidth: compact ? 54 : 66
     readonly property int rosterWidth: compact ? Math.max(216,Math.round(width*0.283)) : Math.max(280,Math.min(360,Math.round(width*0.254)))
     minimumWidth: 700; minimumHeight: 520
-    title:"CipherChat"
+    readonly property string azure:chat.accounts && chat.azure ? chat.azure : ""
+    readonly property bool localMode:Qt.application.arguments.indexOf("--local")>=0
+    title:azure ? "CipherChat · Azure" : localMode ? "CipherChat · 本地测试" : "CipherChat"
     readonly property var gate:typeof guard==="undefined" ? null : guard
     readonly property bool openSession:!gate || !gate.locked
     readonly property bool online:openSession && chat.state==="online"
@@ -58,8 +60,8 @@ ApplicationWindow {
         id: prefsNet; objectName:"connectionPreferences"
         location:chat.accounts ? chat.preferences : ""
         category:"connection"
-        property string address:"127.0.0.1"
-        property int number:8443
+        property string address:win.azure || "127.0.0.1"
+        property int number:win.azure || win.localMode ? 18443 : 8443
         property string mode:"builtin"
         property string path:""
         property string username:""
@@ -157,7 +159,11 @@ ApplicationWindow {
                 text:custom.checked ? "请向管理员核对地址和证书，切勿使用来源不明的文件。" :
                      win.bundled ? "连接时会自动核对服务器名称和证书。" : "恢复默认后，需要重新选择管理员提供的公开证书。" }
             RowLayout {
-                Action { objectName:"defaults"; visible:!!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:"恢复默认"; onClicked:{host.text="127.0.0.1";port.text="8443";built.checked=true;ca.clear()} }
+                Action { objectName:"defaults"; visible:!!win.certificate || !chat.accounts; quiet:true; horizontalPadding:0; text:win.azure?"恢复 Azure":"恢复默认"; onClicked:{
+                    host.text=win.azure || "127.0.0.1"; port.text=win.azure || win.localMode ? "18443" : "8443"
+                    built.checked=true
+                    ca.clear()
+                } }
                 Item { Layout.fillWidth:true }
                 Action { text:"取消"; quiet:true; onClicked:connection.reject() }
                 Action {

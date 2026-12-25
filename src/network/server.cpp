@@ -98,7 +98,7 @@ ChatServer::ChatServer(MessageRouter *routes) : router(routes ? routes : &legacy
     });
 }
 
-QString ChatServer::start(const QString &cert, const QString &key, quint16 port) {
+QString ChatServer::start(const QString &cert, const QString &key, quint16 port, QHostAddress address) {
     auto chain = QSslCertificate::fromPath(cert);
     QFile file(key);
     if (chain.isEmpty()) return QStringLiteral("Cannot load server certificate");
@@ -111,7 +111,7 @@ QString ChatServer::start(const QString &cert, const QString &key, quint16 port)
     config.setPrivateKey(secret);
     listener.setSslConfiguration(config);
     listener.setHandshakeTimeout(5000);
-    if (listener.listen(QHostAddress::LocalHost, port)) return {};
+    if (listener.listen(address, port)) return {};
     const auto reason = listener.serverError() == QAbstractSocket::AddressInUseError
         ? QStringLiteral("address in use") : QStringLiteral("listen failed");
     return QStringLiteral("Port %1: %2 (%3)").arg(port).arg(reason, listener.errorString());
