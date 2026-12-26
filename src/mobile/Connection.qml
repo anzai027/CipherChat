@@ -24,7 +24,7 @@ ColumnLayout {
                 delegate: ChoiceRow {
                     required property int index
                     required property var modelData
-                    visible:Qt.platform.os==="ios" ? index===2 : index!==1 || !!chat.azure
+                    visible:index===2 || (index===0 && phone.local) || (index===1 && !!chat.azure)
                     Layout.fillWidth:true;text:modelData[0];detail:modelData[1]
                     symbol:index===page.mode ? "tick":"server";arrow:false
                     background: Rectangle { radius:16;color:index===page.mode ? page.t.wash:page.t.panel }

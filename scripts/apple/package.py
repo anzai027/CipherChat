@@ -23,18 +23,24 @@ def verify(info, code):
     require(info["CFBundlePackageType"] == "APPL" and info.get("CFBundleVersion"), "version")
     require(not any(info.get(k) for k in ("UIBackgroundModes", "UIFileSharingEnabled", "UIRequiresFullScreen",
                                           "NSAppTransportSecurity", "LSSupportsOpeningDocumentsInPlace")), "capabilities")
+    require(info.get("MinimumOSVersion") in ("18.0", "18.0.0"), "deployment target")
+    require(len(code) >= 32, "incomplete header")
+    require(b"CIPHERCHAT_CASE" not in code and b"SIMULATOR1.org.cipherchat" not in code, "simulator hooks")
     magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", code)
     require((magic, cpu, kind) == (0xfeedfacf, 0x100000c, 2), "arm64 executable required")
     require(0 < count <= 4096 and 32+size <= len(code), "header")
     pos = 32
     platforms = []
     for _ in range(count):
+        require(pos+8 <= 32+size, "incomplete command")
         cmd, span = struct.unpack_from("<II", code, pos)
         require(span >= 8 and span % 8 == 0 and pos+span <= 32+size, "command")
         require(cmd != 0x1d, "existing signature")
         if cmd == 0x32:
             require(span >= 24, "LC_BUILD_VERSION")
-            platforms.append(struct.unpack_from("<I", code, pos+8)[0])
+            platform, minimum, sdk, tools = struct.unpack_from("<4I", code, pos+8)
+            require(minimum == 18 << 16 and sdk >= minimum and span == 24+8*tools, "build metadata")
+            platforms.append(platform)
         if cmd in (0x21, 0x2c):
             require(span >= 20 and struct.unpack_from("<I", code, pos+16)[0] == 0, "encrypted binary")
         pos += span
@@ -42,10 +48,13 @@ def verify(info, code):
 
 
 def allowed(name):
+    if any(part in ("", ".", "..") or ":" in part for part in name.split("/")):
+        return False
     path = Path(name)
     return (name.startswith(prefix) and ".." not in path.parts and "\\" not in name
-            and not any(item in ("_CodeSignature", "PlugIns", "Frameworks", "embedded.mobileprovision",
-                                 "Watch", "SC_Info") for item in path.parts)
+            and not any(item.lower() in ("_codesignature", "plugins", "frameworks", "embedded.mobileprovision",
+                                         "watch", "sc_info") for item in path.parts)
+            and not any(item.lower().endswith((".app", ".appex", ".framework")) for item in path.parts[2:])
             and path.suffix.lower() not in {".key", ".pem", ".p12", ".pfx", ".entitlements", ".mobileprovision",
                                             ".sqlite", ".dylib", ".vault", ".ini", ".cer", ".crt"})
 
@@ -53,10 +62,12 @@ def allowed(name):
 def check(file):
     with zipfile.ZipFile(file) as archive:
         names = archive.namelist()
-        require(len(names) == len(set(names)) and all(map(allowed, names)), "package contents")
+        require(len(names) == len(set(x.casefold() for x in names)) and all(map(allowed, names)), "package contents")
+        require(all(not stat.S_ISLNK(item.external_attr >> 16) for item in archive.infolist()), "link")
+        require(sum(item.file_size for item in archive.infolist()) <= 512*1024*1024, "package too large")
+        require({prefix+name for name in ("Info.plist", "Assets.car", "CipherChat")} <= set(names), "resources")
         require(not archive.testzip(), "crc")
         require(archive.getinfo(prefix+"CipherChat").external_attr >> 16 & stat.S_IXUSR, "permissions")
-        require(prefix+"Assets.car" in names, "icons")
         verify(plistlib.loads(archive.read(prefix+"Info.plist")), archive.read(prefix+"CipherChat"))
     print("PASS iphoneos arm64, iPhone + iPad, unsigned, stable identifier, Payload and CRC")
 

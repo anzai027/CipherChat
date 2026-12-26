@@ -58,6 +58,7 @@ qreal Phone::scale() const {
 }
 
 bool Phone::reduced() const { return UIAccessibilityIsReduceMotionEnabled(); }
+int Phone::available() const { return 0; }
 bool Phone::notifications() const { return false; }
 void Phone::request() { emit toast("此版本仅在应用内提醒，回到前台后收取离线消息"); }
 void Phone::minimize() {}
@@ -132,6 +133,20 @@ void Guard::authenticate(bool enroll) {
         });
     }];
 }
+
+#ifdef CIPHERCHAT_SIMULATOR
+void rotate(bool wide) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] ||
+            scene.activationState!=UISceneActivationStateForegroundActive) continue;
+        auto mask=wide ? UIInterfaceOrientationMaskLandscapeRight : UIInterfaceOrientationMaskPortrait;
+        auto *prefs=[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+        [(UIWindowScene *)scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+            qWarning("Orientation request failed (%ld)",long(error.code));
+        }];
+    }
+}
+#endif
 
 void Phone::attach() {}
 void Phone::alert(const QString &) {}

@@ -13,6 +13,7 @@ bundle = "org.cipherchat.mobile"
 app = Path(sys.argv[1]).resolve()
 evidence = Path("evidence").resolve()
 records = []
+active = {}
 
 
 def sim(*args):
@@ -34,6 +35,7 @@ class Client:
         sim("boot", device)
         sim("bootstatus", device, "-b")
         sim("install", device, str(app))
+        active[role] = device
         root = Path(sim("get_app_container", device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         self.path.mkdir(parents=True, exist_ok=True)
@@ -43,6 +45,8 @@ class Client:
         self.wait(lambda row: row["state"] == "offline")
         require((self.path/"storage").is_file(), role+" Keychain / vault tamper / SQLite")
         self.shot("login")
+        size = self.wait(lambda row: row["width"] > 0 and row["height"] > 0)
+        print(role, size["width"], size["height"])
 
     def launch(self, case):
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
@@ -81,6 +85,19 @@ class Client:
 
     def shot(self, name):
         sim("io", self.device, "screenshot", str(evidence/f"{self.role}-{name}.png"))
+
+    def landscape(self):
+        size = self.order("rotate", "wide")
+        if size["width"] <= size["height"]:
+            try:
+                size = self.wait(lambda x: x["width"] > x["height"])
+            except RuntimeError:
+                if self.proc.poll() is not None or (self.path/"failed").exists():
+                    raise
+                print("SKIP iPad landscape not granted by this runtime")
+                return
+        print("iPad landscape", size["width"], size["height"])
+        self.shot("landscape")
 
     def login(self, port):
         data = self.order("login", port, lambda x: x["state"] == "online" and x["id"])
@@ -121,6 +138,7 @@ def run(cert):
     pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone")],
               [d for d in runtimes[r] if d["name"].startswith("iPad Pro")]) for r in reversed(ios)]
     runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
+    tablets.sort(key=lambda d: "13-inch" not in d["name"])
     print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
     a = Client("phone", phones[0]["udid"], cert)
     b = Client("tablet", tablets[0]["udid"], cert)
@@ -146,6 +164,8 @@ def run(cert):
     b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
     for client in (a,b):
         client.shot("chat")
+        if client.role == "tablet" and getattr(client, "device", None):
+            client.landscape()
         client.order("page","info", lambda x: x["page"]=="info")
         client.shot("details")
         client.order("page","", lambda x: not x["page"])
@@ -174,8 +194,15 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run([sys.executable, "scripts/certs.py", cert], check=True)
     try:
         run(cert)
+    except Exception:
+        for role, device in active.items():
+            try:
+                sim("io", device, "screenshot", str(evidence/f"{role}-failure.png"))
+            except subprocess.SubprocessError:
+                pass
+        raise
     finally:
         for path in set(records):
             for line in path.read_text(errors="replace").splitlines():
-                if any(t in line for t in ("qml:", "qrc:/", "QQml", "qt.", "dyld", "failed", "Error", "error:", "QSql")):
+                if any(t in line for t in ("qml:", "qrc:/", "QQml", "qt.", "dyld", "failed", "Error", "error:", "QSql", "Simulator startup", "Orientation request")):
                     print(path.stem, line[:350], flush=True)

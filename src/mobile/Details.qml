@@ -123,10 +123,12 @@ Rectangle {
         property string name
         property string badge
         property bool group:false
+        property string subtitle
         Layout.fillWidth:true;spacing:12
-        Avatar { visible:!photo.group;Layout.alignment:Qt.AlignHCenter;t:details.t;implicitWidth:92;name:photo.name;glyph:photo.badge;key:photo.key }
+        Avatar { visible:!photo.group;Layout.alignment:Qt.AlignHCenter;t:details.t;implicitWidth:92;name:photo.name;glyph:photo.badge;key:photo.key;online:details.page==="info" && !!chat.contact.online;rim:details.t.canvas }
         GroupAvatar { visible:photo.group;Layout.alignment:Qt.AlignHCenter;t:details.t;implicitWidth:92;name:photo.name;glyph:photo.badge;key:photo.key;faces:chat.group.faces||[] }
         Title { text:photo.name;horizontalAlignment:Text.AlignHCenter }
+        Paragraph { visible:!!text;horizontalAlignment:Text.AlignHCenter;text:photo.subtitle }
         Hit {
             Layout.alignment:Qt.AlignHCenter;soft:true;text:"本机头像";symbol:"photo"
             onClicked:{
@@ -139,9 +141,12 @@ Rectangle {
         id:info
         ColumnLayout {
             spacing:8
-            Portrait { name:chat.title;key:details.identity;badge:details.peer.avatar||"";group:details.group }
-            Paragraph { horizontalAlignment:Text.AlignHCenter;text:details.group?(chat.group.members||[]).length+" 位成员":"@"+(chat.contact.username||"") }
+            Portrait {
+                name:chat.title;key:details.identity;badge:details.peer.avatar||"";group:details.group
+                subtitle:details.group?(chat.group.members||[]).length+" 位成员":"@"+(chat.contact.username||"")+"  ·  "+(chat.contact.online?"在线":"离线")
+            }
             Paragraph { visible:!!text && !details.group;text:chat.contact.bio||"";horizontalAlignment:Text.AlignHCenter }
+            Rectangle { color:details.t.line;implicitHeight:1;Layout.fillWidth:true;Layout.topMargin:6 }
             MenuRow { symbol:"search";text:"查找聊天记录";onClicked:details.ui.navigate("search") }
             MenuRow { visible:!details.group;symbol:"shield-check";text:chat.trust==="changed"?"设备身份已变化":"安全号码与二维码";danger:chat.trust==="changed";tail:chat.trust==="verified"?"已核验":"待确认";onClicked:details.ui.navigate("verify") }
             MenuRow { symbol:details.peer.pinned?"unpin":"pin";text:details.peer.pinned?"取消置顶":"置顶";onClicked:chat.settings(!details.peer.pinned,!!details.peer.muted) }
@@ -159,6 +164,7 @@ Rectangle {
                     onClicked:details.memberAction(modelData)
                 }
             }
+            Rectangle { color:details.t.line;implicitHeight:1;Layout.fillWidth:true }
             MenuRow { danger:true;symbol:"trash";text:"清空本机聊天记录";onClicked:details.ui.ask("清空聊天记录？","待发送的消息仍会保留。","清空",()=>chat.clearHistory()) }
             MenuRow { visible:!details.group;danger:true;symbol:"minus";text:"移除好友";onClicked:details.contactAction("remove",text) }
             MenuRow { visible:!details.group;danger:true;symbol:"invalid";text:"加入黑名单";onClicked:details.contactAction("block",text) }
@@ -306,7 +312,7 @@ Rectangle {
             MenuRow { symbol:"shield-check";text:"服务器身份";tail:chat.security.tls && chat.security.certificate?"TLS 1.3 已验证":"待核对";arrow:false }
             MenuRow { symbol:"lock-keyhole";text:"本机身份与历史";tail:chat.security.identity && chat.security.archive?"已保护":"请检查";arrow:false }
             MenuRow { symbol:"sync";text:"一次性预密钥";tail:chat.security.stock>=0 ? "剩余 "+chat.security.stock : "检查中";arrow:false }
-            Paragraph { text:chat.security.signedAt?"签名预密钥更新于 "+Qt.formatDateTime(new Date(Number(chat.security.signedAt)*1000),"yyyy-MM-dd hh:mm"):"签名预密钥状态待同步" }
+            Paragraph { text:chat.security.signedAt?"签名预密钥更新于 "+Qt.formatDateTime(new Date(Number(chat.security.signedAt)),"yyyy-MM-dd hh:mm"):"签名预密钥状态待同步" }
             Hit { text:"刷新";onClicked:chat.audit() }
             Title { text:"联系人身份" }
             Repeater {

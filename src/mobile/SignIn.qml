@@ -24,7 +24,7 @@ Flickable {
         Image {
             anchors.fill:parent
             source:chat.art.wallpaper(1,gate.t.dark)
-            fillMode:Image.Tile;opacity:0.46
+            fillMode:Image.Tile;opacity:0.20
         }
         Rectangle {
             anchors.fill:parent

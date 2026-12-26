@@ -17,20 +17,24 @@ class Phone final : public QObject {
     Q_PROPERTY(QString host READ host CONSTANT)
     Q_PROPERTY(int port READ port CONSTANT)
     Q_PROPERTY(int mode READ mode CONSTANT)
+    Q_PROPERTY(bool local READ local CONSTANT)
     Q_PROPERTY(QString username READ username CONSTANT)
     Q_PROPERTY(QString fingerprint READ fingerprint NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(int available READ available NOTIFY resized)
 public:
     Phone(const QString &root,Guard &guard);
     QString profile() const;
     QString host() const;
     int port() const;
     int mode() const;
+    bool local() const;
     QString username() const;
     QString fingerprint() const;
     qreal scale() const;
     bool reduced() const;
     bool notifications() const;
+    int available() const;
     bool busy() const { return !task.isEmpty(); }
     void bind(Panel *panel);
     Q_INVOKABLE void minimize();
@@ -48,6 +52,7 @@ public:
     void selected(const QString &uri);
 signals:
     void changed();
+    void resized();
     void reload();
     void display(QUrl source);
     void toast(QString text);

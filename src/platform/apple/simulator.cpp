@@ -145,6 +145,12 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
                 else write("failed","theme");
             }
             else if (op=="audit") panel->audit();
+#ifdef Q_OS_IOS
+            else if (op=="rotate") {
+                extern void rotate(bool wide);
+                rotate(arg=="wide");
+            }
+#endif
             else write("failed","operation");
         }
         const auto row=panel->groups().value(0).toMap();
@@ -152,6 +158,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
         const auto security=panel->property("security").toMap();
         const auto current=panel->property("profile").toMap();
         QJsonObject result{{"seq",seq},{"wide",window->property("wide").toBool()},
+            {"width",window->width()},{"height",window->height()},
             {"state",panel->property("state").toString()},{"id",current.value("account").toString()},
             {"requests",int(panel->property("requests").toList().size())},{"friends",int(panel->groupFriends().size())},
             {"trust",panel->property("trust").toString()},{"number",number.isEmpty() ? QString{} : QString::fromLatin1(hash(number.toUtf8()))},

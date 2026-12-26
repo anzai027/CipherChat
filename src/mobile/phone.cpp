@@ -53,11 +53,12 @@ Phone::Phone(const QString &root,Guard &guard)
     });
 }
 
+bool Phone::local() const { return QFile::exists(":/trust/local.pem"); }
 int Phone::mode() const {
 #ifdef Q_OS_IOS
     return 2;
 #else
-    return settings.value("mode",0).toInt();
+    return settings.value("mode",local() ? 0 : 2).toInt();
 #endif
 }
 QString Phone::host() const {
@@ -101,6 +102,7 @@ void Phone::configure(int type,QString address,int number) {
 #ifdef Q_OS_IOS
     if (type!=2) return;
 #endif
+    if (type==0 && !local()) return emit toast("此版本未预置开发证书，请使用自定义连接");
     if (type==1 && (Panel::azure().isEmpty() || !QFile::exists(":/trust/ca.pem")))
         return emit toast("当前安装包没有预设远程服务器，请使用自定义连接");
     if (type==2) {

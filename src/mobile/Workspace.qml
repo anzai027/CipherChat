@@ -13,7 +13,7 @@ Item {
     readonly property real side: inspector ? Math.min(390,width*0.3) : 0
     Rectangle {
         id: list
-        visible: view.mainVisible
+        visible: view.mainVisible && !view.ui.page
         color:view.t.panel;height:parent.height
         width:view.split ? Math.max(292,Math.min(380,view.width*(view.inspector ? 0.26 : 0.34))) : view.width
         ColumnLayout {
@@ -60,7 +60,7 @@ Item {
         transform:Translate { x:!view.split && !view.ui.page ? view.ui.slide : 0 }
         clip:true
         color:view.t.canvas
-        visible: view.ui.talking || view.split
+        visible: (view.ui.talking || view.split) && !view.ui.page
         Column {
             visible:!view.ui.talking
             anchors.centerIn:parent;spacing:18

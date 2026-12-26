@@ -8,6 +8,7 @@ ApplicationWindow {
     visible: true
     title: "CipherChat"
     color: colors.canvas
+    bottomPadding: Math.max(SafeArea.margins.bottom,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
     property alias colors: colors
     property alias prefs: prefs
     property string section: "chats"

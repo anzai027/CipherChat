@@ -18,7 +18,12 @@ int main(int argc,char **argv) {
     if (root.isEmpty() || !QDir().mkpath(root+"/scratch")) return 1;
 #ifdef Q_OS_IOS
     Apple::shield();
-    if (!Apple::activate() || !Apple::prepare(root) || !Apple::protect(root+"/scratch")) {
+    const bool tls=Apple::activate();
+    const bool ready=tls && Apple::prepare(root);
+    if (!ready || !Apple::protect(root+"/scratch")) {
+#ifdef CIPHERCHAT_SIMULATOR
+        qWarning("Simulator startup failed: TLS=%d storage=%d",int(tls),int(ready));
+#endif
         QQmlApplicationEngine warning;
         warning.load(QUrl("qrc:/Unavailable.qml"));
         return warning.rootObjects().isEmpty() ? 1 : app.exec();

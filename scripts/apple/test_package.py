@@ -1,0 +1,76 @@
+"""检验打包器的拒绝条件，测试只使用内存中的头部字段。"""
+import struct
+import unittest
+
+from links import check
+from package import allowed, bundle, prefix, verify
+
+
+def binary(platform=2, cpu=0x100000c, signature=False, crypt=0, minimum=18):
+    version = struct.pack("<6I", 0x32, 24, platform, minimum << 16, 26 << 16, 0)
+    flags = struct.pack("<6I", 0x2c, 24, 0, 0, crypt, 0)
+    sign = struct.pack("<4I", 0x1d, 16, 0, 0) if signature else b""
+    body = version + flags + sign
+    return struct.pack("<8I", 0xfeedfacf, cpu, 0, 2, 2+int(signature), len(body), 0, 0) + body
+
+
+info = dict(CFBundleIdentifier=bundle, CFBundleExecutable="CipherChat", CFBundleSupportedPlatforms=["iPhoneOS"],
+            DTPlatformName="iphoneos", UIDeviceFamily=[1, 2], CFBundlePackageType="APPL", CFBundleVersion="1",
+            MinimumOSVersion="18.0")
+
+
+class Package(unittest.TestCase):
+    def test_libraries(self):
+        title = "/Users/runner/work/CipherChat.app/CipherChat:\n"
+        line = " (compatibility version 1.0.0, current version 1.0.0)"
+        self.assertEqual(check(title+"/usr/lib/libSystem.B.dylib"+line), 1)
+        for path in ("@rpath/libQt", "/Users/runner/kit", "/opt/homebrew/library", "/usr/lib/../fake"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                check(title+path+line)
+
+    def test_device_header(self):
+        verify(info, binary())
+        self.assertTrue(allowed(prefix+"Info.plist"))
+
+    def test_arm_simulator(self):
+        with self.assertRaisesRegex(ValueError, "PLATFORM_IOS"):
+            verify(info, binary(platform=7))
+
+    def test_other_targets(self):
+        for code in (binary(cpu=0x1000007), binary(platform=1), binary(platform=6), binary(minimum=17)):
+            with self.subTest(header=code[:16]), self.assertRaises(ValueError):
+                verify(info, code)
+
+    def test_signed_or_encrypted(self):
+        for code in (binary(signature=True), binary(crypt=1)):
+            with self.assertRaises(ValueError):
+                verify(info, code)
+
+    def test_metadata(self):
+        for key, value in dict(CFBundleIdentifier="org.changed", CFBundleSupportedPlatforms=["iPhoneSimulator"],
+                               DTPlatformName="iphonesimulator", UIDeviceFamily=[1], UIBackgroundModes=["remote-notification"],
+                               UIFileSharingEnabled=True, UIRequiresFullScreen=True, CFBundleVersion="",
+                               NSAppTransportSecurity={"NSAllowsArbitraryLoads": True}).items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(info | {key: value}, binary())
+
+    def test_truncation(self):
+        for end in (0, 8, 31, 32, -8, -1):
+            with self.subTest(end=end), self.assertRaises(ValueError):
+                verify(info, binary()[:end])
+
+    def test_test_hooks(self):
+        with self.assertRaisesRegex(ValueError, "simulator hooks"):
+            verify(info, binary()+b"CIPHERCHAT_CASE")
+
+    def test_files(self):
+        for path in ("_CodeSignature/CodeResources", "embedded.mobileprovision", "PlugIns/Service.appex",
+                     "Frameworks/Kit", "signing.key", "user.vault", "a/../cert", "a\\file", "/absolute",
+                     "shadow.app/file", "Keys.p12", "vault.sqlite", "test.entitlements", "keys.pem"):
+            with self.subTest(path=path):
+                self.assertFalse(allowed(prefix+path))
+        self.assertFalse(allowed("Payload/Other.app/CipherChat"))
+
+
+if __name__ == "__main__":
+    unittest.main()
