@@ -26,11 +26,11 @@ def sim(*args):
     return result
 
 
-def boot(device, first):
+def boot(device):
     # 首次开机要迁移系统资料，单独记录进度和用时。
     start = time.monotonic()
-    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=360 if first else 160)
-    print("Booted", "initial" if first else "warm", round(time.monotonic()-start,1), "s", flush=True)
+    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=360)
+    print("Booted", round(time.monotonic()-start,1), "s", flush=True)
 
 
 def require(test, label):
@@ -50,7 +50,7 @@ class Client:
         self.device = device
         self.seq = 0
         print("Waiting for", role, flush=True)
-        boot(device, True)
+        boot(device)
         print("Installing", role, flush=True)
         sim("install", device, str(app))
         active[role] = device
@@ -74,22 +74,7 @@ class Client:
         sim("shutdown", self.device)
         del active[self.role]
 
-    def wake(self):
-        boot(self.device, False)
-        active[self.role] = self.device
-
-    def reopen(self):
-        # 合并开机、找容器和派发的用时，避免资源紧张时把系统延迟算成应用超时。
-        deadline = time.monotonic()+320
-        self.wake()
-        # 启动后从系统重新取得当前沙箱，不能继续轮询旧路径。
-        self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
-        require((self.path/"storage").is_file(), self.role+" persistent sandbox after boot")
-        self.launch(self.role, deadline)
-        self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0 and row["configured"])
-        require(True, self.role+" returned after isolated first boot")
-
-    def launch(self, case, deadline=None):
+    def launch(self, case):
         # 限制在模拟器进程，减少并行渲染线程对云端机器的占用。
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case, SIMCTL_CHILD_QSG_RENDER_LOOP="basic")
         print("Launching", self.role, case, flush=True)
@@ -104,7 +89,7 @@ class Client:
         # 系统派发用 simctl 的时限，应用响应从进程出现时另计。
         try:
             start = time.monotonic()
-            end = start+160 if deadline is None else deadline
+            end = start+160
             while request.poll() is None and not progress.is_file():
                 if time.monotonic() >= end:
                     raise RuntimeError(self.role+" launch was not dispatched")
@@ -311,42 +296,72 @@ def diagnosis(role, device):
                 print("Could not parse diagnostic")
 
 
-def devices():
-    runtimes = json.loads(sim("list", "devices", "available", "-j"))["devices"]
+def devices(compact=False):
+    table = json.loads(sim("list", "-j"))
+    runtimes = table["devices"]
     ios = sorted((r for r in runtimes if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))))
-    pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone")],
-              [d for d in runtimes[r] if d["name"].startswith("iPad Pro")]) for r in reversed(ios)]
+    pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone") and d["isAvailable"]],
+              [d for d in runtimes[r] if d["name"].startswith("iPad Pro") and d["isAvailable"]]) for r in reversed(ios)]
     runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
-    # 两台同时启动时优先选择较小的屏幕，减少模拟器帧缓冲区占用。
     phones.sort(key=lambda d: ("SE" not in d["name"], not d["name"].endswith("e"), "Pro" in d["name"]))
     tablets.sort(key=lambda d: "11-inch" not in d["name"])
+    # 只在当前运行时支持时选用像素较少的手机，降低双机帧缓冲区开销。
+    if compact and "SE" not in phones[0]["name"]:
+        system = next(r for r in table["runtimes"] if r["identifier"]==runtime)
+        types = system.get("supportedDeviceTypes", table.get("devicetypes", []))
+        small = next((d for d in types if d.get("name")=="iPhone SE (3rd generation)"),None)
+        if small:
+            try:
+                uid = sim("create", "CipherChat SE", small["identifier"], runtime)
+                phones.insert(0,dict(name=small["name"],udid=uid))
+            except subprocess.CalledProcessError:
+                print("SE not available for this runtime, retaining",phones[0]["name"],flush=True)
     print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
     return phones, tablets
 
 
+def prepare(b, port):
+    b.configure(port)
+    b.login(port)
+    b.wait(lambda r:r["inboxView"] and r["wide"] and r["state"]=="online")
+    b.shot("initial")
+
+
 def run(cert):
-    phones, tablets = devices()
-    # 分开进行两套系统的首次启动，减少有限内存下的资源争用。
+    from rotate import turn
+    phones, tablets = devices(compact=True)
+    # 每台只开机一次，先在平板完成独立登录，保留原进程和服务端。
     b = Client("tablet", tablets[0]["udid"], cert)
     port = (b.path/"port").read_text()
-    b.configure(port)
-    b.stop()
-    b.pause()
-    a = Client("phone", phones[0]["udid"], cert)
-    a.configure(port)
-    b.reopen()
-    require((b.path/"port").read_text()==port, "tablet server retained after isolated setup")
-    exercise(a,b,prepared=True)
-    from rotate import turn
+    prepare(b, port)
+    try:
+        a = Client("phone", phones[0]["udid"], cert)
+        a.configure(port)
+        row = b.order("audit",until=lambda r:r["tls"] and r["certificate"] and r["state"]=="online")
+        require(row["pid"]==b.pid and row["id"]==b.id and (b.path/"port").read_text()==port,
+                "tablet process, account and server retained during phone startup")
+        exercise(a,b,prepared=True)
+    except Exception:
+        # 双端失败时只保留独立横屏诊断，仍然上报原失败。
+        try:
+            if "phone" in active:
+                diagnosis("phone", active["phone"])
+                sim("shutdown", active["phone"])
+                del active["phone"]
+            row = json.loads(b.latest().read_text())
+            if row["pid"]==b.pid and row["state"]=="online" and row["inboxView"] and not row["locked"]:
+                turn(b, overview=True)
+        except Exception as error:
+            print("iPad orientation diagnostic unavailable",type(error).__name__,flush=True)
+        raise
     turn(b)
 
 
 def exercise(a,b, prepared=False):
     port = (b.path/"port").read_text()
     if not prepared:
-        b.configure(port)
+        prepare(b, port)
         a.configure(port)
-    b.login(port)
     a.login(port)
     require(a.id != b.id, "independent accounts")
     a.order("request", b.id)

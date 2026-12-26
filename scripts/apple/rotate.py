@@ -19,10 +19,12 @@ def prepare():
                        stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=180)
 
 
-def check(client, tag, details):
+def check(client, tag, details=None):
     row = client.wait(lambda r: r["width"] > r["height"] and r["width"] >= 1130 and
-                      r["roomView"] and r["inboxView"] and r["detailsView"] == details and r["writable"])
-    if row["pid"] != client.pid or row["state"] != "online" or row["trust"] != "verified":
+                      r["inboxView"] and not r["locked"] and
+                      (details is None or (r["roomView"] and r["detailsView"] == details and r["writable"])))
+    if (row["pid"] != client.pid or row["state"] != "online" or row["id"] != client.id or
+            (details is not None and row["trust"] != "verified")):
         raise RuntimeError("iPad account or connection changed on rotation")
     client.shot(tag)
     with (log.parent / ("tablet-" + tag + ".png")).open("rb") as file:
@@ -32,7 +34,7 @@ def check(client, tag, details):
     print("PASS iPad", tag, row["width"], row["height"], "points,", width, height, "pixels", flush=True)
 
 
-def turn(client):
+def turn(client, overview=False):
     plans = list((derived / "Build/Products").glob("Turn*.xctestrun"))
     if len(plans) != 1:
         print("SKIP iPad landscape check, simulator test bundle unavailable. See turn.log")
@@ -50,13 +52,16 @@ def turn(client):
                 time.sleep(0.25)
             else:
                 raise RuntimeError("Simulator rotation did not reach the app. See turn.log")
-            check(client, "landscape", False)
-            client.order("page", "info", lambda r: r["page"] == "info")
-            check(client, "columns", True)
+            if overview:
+                check(client, "overview")
+            else:
+                check(client, "landscape", False)
+                client.order("page", "info", lambda r: r["page"] == "info")
+                check(client, "columns", True)
             client.stop()
             if test.wait(timeout=90):
                 raise RuntimeError("XCTest reported a failure. See turn.log")
-            print("PASS iPad XCTest landscape", flush=True)
+            print("PASS iPad XCTest", "orientation diagnostic" if overview else "landscape", flush=True)
         finally:
             if test.poll() is None:
                 test.terminate()
