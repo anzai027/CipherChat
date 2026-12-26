@@ -9,14 +9,15 @@ Flickable {
     property int mode: 0
     readonly property bool busy: chat.state==="connecting" || phone.busy
     readonly property bool shortView: height<520
+    readonly property bool split:ui.apple && width>=800 && height>=520 && phone.scale<1.55
     contentWidth: width
     contentHeight: Math.max(height,box.implicitHeight+48)
     boundsBehavior: Flickable.StopAtBounds
     clip: true
 
     Rectangle {
-        width:gate.width
-        height:Math.max(0,box.y+88)
+        width:gate.split ? gate.width*0.43 : gate.width
+        height:gate.split ? gate.contentHeight : Math.max(0,box.y+88)
         clip:true
         gradient:Gradient {
             GradientStop {position:0;color:gate.t.wash}
@@ -62,20 +63,21 @@ Flickable {
         else if (y<contentY) contentY=Math.max(0,y-12)
     }
     onHeightChanged:Qt.callLater(()=>reveal(ui.activeFocusItem))
+    WelcomeSide { visible:gate.split;width:gate.width*0.43;height:gate.contentHeight }
     ColumnLayout {
         id:box
-        anchors.horizontalCenter:parent.horizontalCenter
+        x:(gate.width*(gate.split ? 1.43 : 1)-width)/2
         y:Math.max(18,(gate.height-implicitHeight)*0.42)
-        width:Math.min(410,gate.width-(gate.width<355 ? 32 : 48))
+        width:Math.min(410,gate.width*(gate.split ? 0.57 : 1)-(gate.width<355 ? 32 : 48))
         spacing:gate.shortView?10:14
         RowLayout {
-            spacing:12;Layout.fillWidth:true;visible:!gate.shortView
+            spacing:12;Layout.fillWidth:true;visible:!gate.shortView && !gate.split
             Brand { t:gate.t;implicitWidth:50 }
             Ink { text:"CipherChat";bold:true;size:23;color:gate.t.accent;Layout.fillWidth:true }
         }
         ColumnLayout {
             spacing:6;Layout.fillWidth:true;Layout.topMargin:gate.shortView?0:13;Layout.bottomMargin:5
-            Ink { Layout.fillWidth:true;size:gate.shortView?22:29;bold:true;text:["欢迎回来","创建账号","恢复设备"][gate.mode] }
+            Ink { Layout.fillWidth:true;size:gate.shortView?22:29;bold:true;text:[gate.ui.apple && !phone.username ? "登录账号" : "欢迎回来","创建账号","恢复设备"][gate.mode] }
             Ink {
                 Layout.fillWidth:true;wrapMode:Text.Wrap;color:gate.t.muted;size:15
                 text:gate.mode===2 ? "请输入管理员提供的一次性恢复码。恢复后，旧设备将失去访问权限。" :
@@ -86,7 +88,7 @@ Flickable {
             id:user
             Layout.fillWidth:true;placeholderText:"用户名";symbol:"user-round"
             text:phone.username; maximumLength:24
-            inputMethodHints:Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText | Qt.ImhLatinOnly
+            inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText | Qt.ImhLatinOnly
             onActiveFocusChanged:gate.reveal(this)
             onAccepted: (name.visible ? name : password).forceActiveFocus()
         }

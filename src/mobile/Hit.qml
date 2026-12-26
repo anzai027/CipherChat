@@ -5,7 +5,7 @@ import QtQuick.Layouts
 Button {
     id: hit
     readonly property var ui: ApplicationWindow.window
-    readonly property var tone: ui.colors
+    property var tone: ui.colors
     property string symbol: ""
     property bool solid: false
     property bool soft: false

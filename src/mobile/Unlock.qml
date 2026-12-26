@@ -36,7 +36,7 @@ Rectangle {
                 placeholderText:"应用锁口令";placeholderTextColor:"#57706a";maximumLength:256
                 Accessible.name:placeholderText
                 echoMode:TextInput.Password
-                inputMethodHints:Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
+                inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText
                 onAccepted:unlock.clicked()
                 background:Rectangle { radius:16;color:"#f5fffd" }
             }

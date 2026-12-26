@@ -80,10 +80,12 @@ ColumnLayout {
             required property var entry
             required property int index
             readonly property bool selected:inbox.ui.wide && inbox.ui.talking && !!entry.selected
+            readonly property string handle:entry.group?"":inbox.ui.handle(entry)
+            readonly property string title:entry.name+(handle?"  "+handle:"")
             width:ListView.view.width
             leftPadding:16;rightPadding:16
             implicitHeight:Math.max(80,contentItem.implicitHeight+22)
-            Accessible.name:entry.name+(entry.unread?"，"+entry.unread+" 条未读":"")
+            Accessible.name:title+(entry.unread?"，"+entry.unread+" 条未读":"")
             background: Rectangle {
                 color:card.down ? inbox.t.pressed : card.selected ? inbox.t.wash : card.hovered || card.entry.pinned ? inbox.t.over : inbox.t.panel
                 Rectangle { width:3;height:parent.height-18;anchors.verticalCenter:parent.verticalCenter
@@ -108,6 +110,7 @@ ColumnLayout {
                         MessageStatus { visible:!!card.entry.mark;mark:card.entry.mark||"";t:inbox.t;interactive:false;implicitWidth:18;implicitHeight:16 }
                         Ink { text:inbox.recent(card.entry.last);size:12;color:card.entry.unread && !card.entry.muted ? inbox.t.accent:inbox.t.muted }
                     }
+                    Ink { visible:!!text;text:card.handle;size:12;color:inbox.t.accent;Layout.fillWidth:true;elide:Text.ElideMiddle }
                     RowLayout {
                         Layout.fillWidth:true
                         Ink { Layout.fillWidth:true;size:14;color:card.entry.unread?inbox.t.ink:inbox.t.muted;text:inbox.preview(card.entry);maximumLineCount:1 }
@@ -119,16 +122,23 @@ ColumnLayout {
                     }
                 }
             }
-            onClicked:inbox.ui.talk(entry.group ? entry.room : entry.account,!!entry.group)
+            property bool held:false
+            onPressed:held=false
+            onClicked:if (!held) inbox.ui.talk(entry.group ? entry.room : entry.account,!!entry.group)
             TapHandler { acceptedDevices:PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus;acceptedButtons:Qt.RightButton; onTapped:card.actions() }
-            onPressAndHold:actions()
-            function actions(){
+            TapHandler {
+                longPressThreshold:0.48
+                onLongPressed:card.actions()
+            }
+            function actions() {
                 const item=entry
+                const contact=title
                 if (item.invited) return
+                held=true
                 inbox.ui.menu([[item.pinned?"unpin":"pin",item.pinned?"取消置顶":"置顶",()=>chat.configure(item.key,!item.pinned,!!item.muted)],
                     ["bell-off",item.muted?"取消静音":"静音",()=>chat.configure(item.key,!!item.pinned,!item.muted)],
                     ["ticks","标为已读",()=>chat.markRead(item.key)],
-                    ["trash","清空本机记录",()=>inbox.ui.ask("清空聊天记录？","只清空本机与「"+item.name+"」的聊天记录，保留待发送消息。","清空",()=>chat.clearConversation(item.key)),true]],item.name)
+                    ["trash","清空本机记录",()=>inbox.ui.ask("清空聊天记录？","只清空本机与「"+contact+"」的聊天记录，保留待发送消息。","清空",()=>chat.clearConversation(item.key)),true]],contact)
             }
         }
         Column {

@@ -72,6 +72,14 @@ int main(int argc,char **argv) {
         view->rootContext()->setContextProperty("guard",&guard);
         view->rootContext()->setContextProperty("phone",phone.get());
         if (!guard.locked()) {
+            if (!phone->prepare()) {
+#ifdef Q_OS_IOS
+                view->load(QUrl("qrc:/Unavailable.qml"));
+                return !view->rootObjects().isEmpty();
+#else
+                return false;
+#endif
+            }
             const auto path=phone->profile();
             if (!QDir().mkpath(path)) return false;
 #ifdef Q_OS_IOS

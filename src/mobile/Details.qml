@@ -45,7 +45,12 @@ Rectangle {
         scroll.contentY=0
     }
     function code() {
-        if (target!==chat.peer || !chat.number || number===chat.number || chat.trust==="changed") return
+        if (target!==chat.peer || !chat.number || chat.trust==="changed") {
+            picture="";number="";result=""
+            return
+        }
+        if (number===chat.number) return
+        picture="";result=""
         number=chat.number
         chat.fingerprint(target,number)
     }
@@ -195,6 +200,7 @@ Rectangle {
         ColumnLayout {
             spacing:16
             Title { text:"与 "+chat.title+" 核对身份" }
+            Paragraph { visible:!!text;text:details.ui.handle(chat.contact);horizontalAlignment:Text.AlignHCenter }
             Paragraph { text:"请当面或通过其他可信渠道逐组核对号码。不要把本次聊天收到的截图当作独立凭据。" }
             Paragraph { visible:chat.trust==="changed";text:"对方的设备身份发生变化，发送已暂停。确认是本人更换设备后才能更新。";color:details.t.danger }
             Hit { visible:chat.trust==="changed";text:"检查设备更换";Layout.fillWidth:true;onClicked:{
@@ -229,8 +235,32 @@ Rectangle {
     Component {
         id:receipt
         ColumnLayout {
-            Title { text:chat.messageInfo.sent||"消息状态" }
-            Paragraph { text:chat.messageInfo.read?"已读":chat.messageInfo.delivered?"已送达":chat.messageInfo.mark==="saved"?"服务器已接收":"等待确认" }
+            spacing:14
+            Rectangle {
+                Layout.fillWidth:true;implicitHeight:summary.implicitHeight+36;radius:22;color:details.t.wash
+                RowLayout {
+                    id:summary;anchors.fill:parent;anchors.margins:18;spacing:14
+                    Avatar { visible:!details.group;implicitWidth:50;t:details.t;key:details.identity;name:chat.title;glyph:details.peer.avatar||"";rim:details.t.wash }
+                    GroupAvatar { visible:details.group;implicitWidth:50;t:details.t;key:details.identity;name:chat.title;glyph:details.peer.avatar||"";faces:chat.group.faces||[] }
+                    ColumnLayout {
+                        Layout.fillWidth:true;spacing:3
+                        Ink { text:chat.title;Layout.fillWidth:true;size:18;bold:true }
+                        Ink { text:details.group?"群聊":"@"+(chat.contact.username||"");Layout.fillWidth:true;size:13;color:details.t.accent }
+                    }
+                }
+            }
+            MenuRow {
+                text:chat.messageInfo.file?"附件消息":"消息";detail:chat.messageInfo.sent||""
+                symbol:chat.messageInfo.file?"paperclip":"message-circle";arrow:false
+            }
+            RowLayout {
+                Layout.fillWidth:true;Layout.leftMargin:8;spacing:12
+                MessageStatus {
+                    id:indicator;t:details.t;mark:chat.messageInfo.mark||"unknown";interactive:false;group:details.group
+                }
+                Title { text:indicator.mark==="saved"?"服务器已接收":indicator.label;color:indicator.trouble?details.t.danger:details.t.accent }
+            }
+            Rectangle { Layout.fillWidth:true;implicitHeight:1;color:details.t.line;visible:details.group }
             Repeater {
                 model:chat.targetDetails
                 delegate:MenuRow {
@@ -292,6 +322,7 @@ Rectangle {
                     readonly property bool picked:details.chosen.includes(account)
                     visible:!form.adding || (!(chat.group.members||[]).some(p=>p.account===account) && !(chat.group.offers||[]).includes(account))
                     text:modelData.name||"";face:"p/"+account;badge:modelData.avatar||""
+                    detail:details.ui.handle(modelData)
                     tail:trusted ? picked?"已选择":"选择":"去核验"
                     onClicked:{
                         if (!trusted) { details.ui.talk(account,false); details.ui.navigate("verify");return }

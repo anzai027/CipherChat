@@ -9,6 +9,8 @@
 #include "phone.h"
 #include "secure.h"
 #include "spool.h"
+#include "vault.h"
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -36,6 +38,50 @@ void write(const QString &name,const QByteArray &bytes) {
 }
 QByteArray hash(const QByteArray &data) {
     return QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
+}
+
+// 两个测试根证书轮换，原身份只能跟随原地址和原证书。
+bool migration(const QString &root) {
+    QTemporaryDir work(root+"/trial-XXXXXX");
+    if (!work.isValid()) return false;
+    const auto base=work.path();
+    const auto old=base+"/profiles/"+QString::fromLatin1(hash("2/127.0.0.1/18443"));
+    if (!QDir().mkpath(old) || !QDir().mkpath(base+"/trust")) return false;
+    const auto file=old+"/device.vault";
+    {
+        Vault device(file);
+        if (device.save("retained")!=Vault::Status::Ok) return false;
+    }
+    auto install=[&](const QString &name) {
+        const auto ca=QSslCertificate(read(name)).toPem();
+        const auto id=QString::fromLatin1(hash(ca));
+        QFile pem(base+"/trust/"+id+".pem");
+        if (ca.isEmpty() || !pem.open(QIODevice::WriteOnly|QIODevice::NewOnly) || pem.write(ca)!=ca.size()) return QString{};
+        return id;
+    };
+    const auto a=install("ca.pem"),b=install("other.pem");
+    if (a.isEmpty() || b.isEmpty() || a==b) return false;
+    Guard guard(base+"/privacy.vault");
+    auto use=[&](const QString &id,int port) {
+        QSettings config(base+"/phone.ini",QSettings::IniFormat);
+        config.setValue("mode",2);
+        config.setValue("host","127.0.0.1");
+        config.setValue("port",port);
+        config.setValue("certificate",id);
+        config.sync();
+        Phone phone(base,guard);
+        return phone.prepare() && !phone.prints().at(2).isEmpty() ? phone.profile() : QString{};
+    };
+    if (use(a,18443)!=old) return false;
+    const auto other=use(b,18443),port=use(a,18444);
+    if (other.isEmpty() || other==old || port.isEmpty() || port==old || use(a,18443)!=old) return false;
+    QByteArray value;
+    Vault original(file);
+    if (original.load(value)!=Vault::Status::Ok || value!="retained") return false;
+    QFile seal(base+"/binding.vault");
+    if (!seal.open(QIODevice::WriteOnly|QIODevice::Truncate) || seal.write("changed")!=7) return false;
+    seal.close();
+    return use(a,18443).isEmpty();
 }
 
 class Service final : public QObject {
@@ -71,6 +117,8 @@ void checkpoint(const QByteArray &step) {
 bool validate(const QString &root) {
     if (!qEnvironmentVariableIsSet("CIPHERCHAT_CASE")) return true;
     if (!QDir().mkpath(folder())) return false;
+    if (!migration(root)) { write("failed","profile"); return false; }
+    write("binding","ok");
     const auto prefix=root+"/checks";
     if (!QDir().mkpath(prefix)) return false;
     const auto id=QStringLiteral("baeedf12-abbc-4889-a553-6b1ab37895e4");
@@ -106,7 +154,7 @@ bool validate(const QString &root) {
     return true;
 }
 
-void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
+void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
     if (!qEnvironmentVariableIsSet("CIPHERCHAT_CASE") || !panel) return;
     auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (!window) return;
@@ -115,12 +163,19 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
     QObject::connect(gate,&Guard::switched,window,[gate] {
         if (gate->locked()) write("locked","yes");
     });
+    QObject::connect(phone,&Phone::reload,window,[] { write("configured","yes"); });
+    QObject::connect(phone,&Phone::tested,window,[](bool ok,const QString &) {
+        write(ok ? "verified" : "failed",ok ? "yes" : "connection test");
+    });
     const auto role=qEnvironmentVariable("CIPHERCHAT_CASE").section('-',0,0);
-    if (role=="phone") {
+    static QPointer<Service> local;
+    if (role=="phone" && !local) {
         auto *service=new Service(folder());
-        service->setParent(&engine);
+        local=service;
+        service->setParent(qApp);
+        const auto port=read("port").toUShort();
         if (!service->router.ready() ||
-            !service->server.start(folder()+"server.pem",folder()+"server.key",0).isEmpty()) {
+            !service->server.start(folder()+"server.pem",folder()+"server.key",port).isEmpty()) {
             write("failed","server");
             return;
         }
@@ -139,7 +194,14 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
             if (!QFile::remove(folder()+"order")) return;
             seq=order.value("id").toInt();
             const auto op=order.value("op").toString(),arg=order.value("arg").toString();
-            if (op=="login" || op=="restore") {
+            if (op=="configure") {
+                if (!phone->trust(folder()+"ca.pem") || phone->prints().value(2).isEmpty())
+                    return write("failed","root import");
+                phone->configure(2,"127.0.0.1",arg.toInt());
+                return;
+            }
+            if (op=="probe") phone->probe();
+            else if (op=="login" || op=="restore") {
                 // 仅模拟器测试账号在升级后复用随机口令。
                 Vault login(root+"test-account.vault");
                 QByteArray password;
@@ -147,8 +209,8 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
                     password=QUuid::createUuid().toByteArray();
                     if (login.save(password)!=Vault::Status::Ok) return write("failed","save login");
                 } else if (login.load(password)!=Vault::Status::Ok) return write("failed","restore login");
-                panel->loginAccount("127.0.0.1",arg.toInt(),folder()+"ca.pem",
-                    role=="phone" ? "林夏" : "周然",role,QString::fromLatin1(password),op=="login");
+                if (phone->host()!="127.0.0.1" || phone->port()!=arg.toInt()) return write("failed","saved server");
+                phone->login(role,QString::fromLatin1(password),role=="phone" ? "林夏" : "周然",op=="login" ? 1 : 0,{});
                 password.fill(0);
             } else if (op=="request" || op=="accept") panel->relate(arg,op);
             else if (op=="peer" || op=="room") {
@@ -204,7 +266,8 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
             const auto *item=window->findChild<QQuickItem *>(name);
             return item && item->isVisible() && item->width()>0 && item->height()>0;
         };
-        QJsonObject result{{"locked",gate->locked()},{"enabled",gate->enabled()},
+        QJsonObject result{{"pid",QCoreApplication::applicationPid()},{"configured",!phone->host().isEmpty()},
+            {"locked",gate->locked()},{"enabled",gate->enabled()},
             {"lockView",visible("mobileUnlock")},{"roomView",visible("mobileRoom")},{"inboxView",visible("mobileInbox")},
             {"detailsView",visible("mobileDetails")},{"seq",seq},{"wide",window->property("wide").toBool()},
             {"width",window->width()},{"height",window->height()},

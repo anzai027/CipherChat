@@ -64,7 +64,7 @@ Popup {
             anchors.centerIn:parent;spacing:12
             visible:viewer.loading
             Ink { text:chat.fileStatus || "正在读取图片…";color:"white";size:14;anchors.horizontalCenter:parent.horizontalCenter }
-            Hit { text:"重试";visible:chat.fileRetry;enabled:viewer.ui.online;solid:true;anchors.horizontalCenter:parent.horizontalCenter;onClicked:chat.retryFile() }
+            Hit { tone:viewer.ui.colors;text:"重试";visible:chat.fileRetry;enabled:viewer.ui.online;solid:true;anchors.horizontalCenter:parent.horizontalCenter;onClicked:chat.retryFile() }
         }
         Image {
             id:picture
@@ -126,9 +126,9 @@ Popup {
             }
             RowLayout {
                 x:6;y:viewer.ui.topPadding+6;width:parent.width-12
-                Hit { symbol:"x";label:"关闭图片";tint:"white";onClicked:viewer.close() }
+                Hit { tone:viewer.ui.colors;symbol:"x";label:"关闭图片";tint:"white";onClicked:viewer.close() }
                 Ink { Layout.fillWidth:true;text:viewer.title;size:15;bold:true;color:"white";horizontalAlignment:Text.AlignHCenter;elide:Text.ElideMiddle }
-                Hit { symbol:"download";label:"保存图片";tint:"white";enabled:!viewer.loading;onClicked:{phone.savePreview();viewer.close()} }
+                Hit { tone:viewer.ui.colors;symbol:"download";label:"保存图片";tint:"white";enabled:!viewer.loading;onClicked:{phone.savePreview();viewer.close()} }
             }
         }
         Rectangle {
@@ -139,10 +139,10 @@ Popup {
             height:Math.max(48,controls.implicitHeight);radius:height/2;color:"#be12191e"
             RowLayout {
                 id:controls;anchors.fill:parent;spacing:5
-                Hit { symbol:"back";label:"上一张";tint:"white";enabled:viewer.previous;onClicked:viewer.turn(-1) }
+                Hit { tone:viewer.ui.colors;symbol:"back";label:"上一张";tint:"white";enabled:viewer.previous;onClicked:viewer.turn(-1) }
                 Ink { Layout.fillWidth:true;color:"white";size:13;horizontalAlignment:Text.AlignHCenter
                     text:viewer.zoom>1 ? Math.round(viewer.zoom*100)+"%" : "双击放大" }
-                Hit { symbol:"back";rotation:180;label:"下一张";tint:"white";enabled:viewer.next;onClicked:viewer.turn(1) }
+                Hit { tone:viewer.ui.colors;symbol:"back";rotation:180;label:"下一张";tint:"white";enabled:viewer.next;onClicked:viewer.turn(1) }
             }
         }
     }

@@ -17,7 +17,7 @@ TextField {
     selectionColor: tone.accent
     selectedTextColor: tone.solidText
     echoMode: secret ? TextInput.Password : TextInput.Normal
-    inputMethodHints: secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText : Qt.ImhNoAutoUppercase
+    inputMethodHints: Qt.ImhNoFullscreen | (secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhHiddenText : Qt.ImhNoAutoUppercase)
     selectByMouse: !secret
     maximumLength: secret ? 256 : 512
     Accessible.name: placeholderText

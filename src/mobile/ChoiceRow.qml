@@ -5,7 +5,7 @@ import QtQuick.Layouts
 ItemDelegate {
     id: row
     readonly property var ui: ApplicationWindow.window
-    readonly property var tone: ui.colors
+    property var tone: ui.colors
     property string symbol: ""
     property string detail: ""
     property string tail: ""

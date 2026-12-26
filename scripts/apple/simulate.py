@@ -17,7 +17,12 @@ active = {}
 
 
 def sim(*args):
-    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=160).strip()
+    start = time.monotonic()
+    result = subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=160).strip()
+    elapsed = time.monotonic()-start
+    if elapsed>4:
+        print("simctl",args[0],round(elapsed,1),"s, load",round(os.getloadavg()[0],1),flush=True)
+    return result
 
 
 def boot(device, first):
@@ -46,23 +51,24 @@ class Client:
         root = Path(sim("get_app_container", device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         self.path.mkdir(parents=True, exist_ok=True)
-        for name in (["ca.pem", "server.pem", "server.key"] if role == "phone" else ["ca.pem"]):
+        for name in (["ca.pem", "other.pem", "server.pem", "server.key"] if role == "phone" else ["ca.pem", "other.pem"]):
             shutil.copyfile(cert/name, self.path/name)
         installed = sim("get_app_container", device, bundle, "app")
         require(installed.endswith("CipherChat.app"), role+" installation")
         self.launch(role)
         self.wait(lambda row: row["state"] == "offline")
+        require((self.path/"binding").is_file(), role+" original profile retained, different root/port isolated, tamper rejected")
         require((self.path/"storage").is_file(), role+" Keychain / vault tamper / SQLite")
         print((self.path/"progress").read_text()[:600], flush=True)
-        self.shot("login")
+        self.shot("setup")
         size = self.wait(lambda row: row["width"] > 0 and row["height"] > 0)
         print(role, size["width"], size["height"])
 
     def reopen(self):
         boot(self.device, False)
         active[self.role] = self.device
-        self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
-        (self.path/"result").unlink(missing_ok=True)
+        if not self.path.is_dir():
+            self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
         self.launch(self.role)
         self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0)
         require(True, self.role+" returned after isolated first boot")
@@ -72,19 +78,49 @@ class Client:
         print("Launching", self.role, case, flush=True)
         self.proc = None
         cmd = ["xcrun", "simctl", "launch", self.device, bundle]
-        run = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=75)
-        if run.returncode:
-            print(run.stderr[:2000], flush=True)
+        for name in ("result", "progress", "restored", "failed"):
+            (self.path/name).unlink(missing_ok=True)
+        request = subprocess.Popen(cmd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.launcher = request
+        self.pid = 0
+        progress = self.path/"progress"
+        # 只等待启动命令或本次进程发出的首个启动记录。
+        try:
+            end = time.monotonic()+75
+            while request.poll() is None and not progress.is_file():
+                if time.monotonic() >= end:
+                    raise RuntimeError(self.role+" neither simctl nor the app acknowledged launch")
+                time.sleep(0.15)
+            row = self.wait(lambda x: x.get("pid",0)>1 and x["width"]>0 and x["height"]>0)
+            if self.pid and self.pid != row["pid"]:
+                raise RuntimeError(self.role+" process id mismatch")
+            self.pid = row["pid"]
+            print("Started", self.role, self.pid, flush=True)
+        except Exception:
+            if request.poll() is None:
+                request.kill()
+                request.wait()
+            raise
+
+    def acknowledge(self, finish=False):
+        request = getattr(self, "launcher", None)
+        if not request or (request.poll() is None and not finish):
+            return
+        output, error = request.communicate(timeout=10)
+        if request.returncode or not output.startswith(bundle+": "):
+            print(error[:1000], flush=True)
             raise RuntimeError(self.role+" launch denied")
-        require(run.stdout.startswith(bundle+": "), self.role+" process id assigned")
-        self.pid = int(run.stdout.strip().rsplit(": ", 1)[1])
-        print("Started", self.role, self.pid, flush=True)
+        pid = int(output.strip().rsplit(": ",1)[1])
+        require(pid>1 and self.pid in (0,pid), self.role+" simctl process id confirmed")
+        self.pid = pid
+        self.launcher = None
 
     def wait(self, predicate):
         end = time.monotonic()+40
         status = {}
         progress = self.path/"progress"
         while time.monotonic() < end:
+            self.acknowledge()
             if not self.proc and progress.is_file():
                 steps = progress.read_text().splitlines()
                 if steps and steps[-1].endswith(" failure"):
@@ -129,7 +165,19 @@ class Client:
         print("iPad landscape", size["width"], size["height"])
         self.shot("landscape")
 
+    def configure(self, port):
+        self.seq = 0
+        order = self.path/"next"
+        order.write_text(json.dumps(dict(id=1, op="configure", arg=port)))
+        order.replace(self.path/"order")
+        self.wait(lambda x: (self.path/"configured").exists() and x["configured"] and x["state"]=="offline")
+        self.shot("login")
+        require(True, self.role+" saved certificate and reopened login")
+
     def login(self, port, restore=False):
+        (self.path/"verified").unlink(missing_ok=True)
+        self.order("probe", until=lambda x: (self.path/"verified").exists() and not x["busy"])
+        require(True, self.role+" connection settings and TLS probe")
         data = self.order("restore" if restore else "login", port, lambda x: x["state"] == "online" and x["id"])
         if restore:
             require(self.id == data["id"], self.role+" retained original account")
@@ -165,6 +213,9 @@ class Client:
         require(True, self.role+" lock hides chat, rejects wrong passphrase and restores chat")
 
     def stop(self):
+        self.acknowledge(True)
+        progress = (self.path/"progress").read_text()
+        require("QML " not in progress.replace("QML OK",""), self.role+" initial app without QML warnings")
         sim("terminate", self.device, bundle)
 
     def update(self):
@@ -242,7 +293,9 @@ def devices():
     pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone")],
               [d for d in runtimes[r] if d["name"].startswith("iPad Pro")]) for r in reversed(ios)]
     runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
-    tablets.sort(key=lambda d: "13-inch" not in d["name"])
+    # 两台同时启动时优先选择较小的屏幕，减少模拟器帧缓冲区占用。
+    phones.sort(key=lambda d: ("SE" not in d["name"], not d["name"].endswith("e"), "Pro" in d["name"]))
+    tablets.sort(key=lambda d: "11-inch" not in d["name"])
     print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
     return phones, tablets
 
@@ -261,6 +314,8 @@ def run(cert):
 
 def exercise(a,b):
     port = (a.path/"port").read_text()
+    a.configure(port)
+    b.configure(port)
     a.login(port)
     b.login(port)
     require(a.id != b.id, "independent accounts")
@@ -331,6 +386,11 @@ def exercise(a,b):
     b.message(a, "路线图已保存，明早见。")
     b.privacy()
     a.privacy()
+    if getattr(a,"device",None):
+        for client in (b,a):
+            client.acknowledge(True)
+            require("QML " not in (client.path/"progress").read_text().replace("QML OK",""),
+                    client.role+" updated app without QML warnings")
 
 
 if __name__ == "__main__":
@@ -346,6 +406,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         cert = Path(work)/"cert"
         subprocess.run([sys.executable, "scripts/certs.py", cert], check=True, capture_output=True)
+        other = Path(work)/"other"
+        subprocess.run([sys.executable, "scripts/certs.py", other], check=True, capture_output=True)
+        shutil.copyfile(other/"ca.pem",cert/"other.pem")
         try:
             run(cert)
         except Exception:

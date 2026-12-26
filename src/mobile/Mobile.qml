@@ -8,8 +8,9 @@ ApplicationWindow {
     visible: true
     title: "CipherChat"
     color: guard.locked ? "#103f36" : session ? colors.panel : colors.canvas
-    readonly property int appearance: guard.locked ? 2 : prefs.theme
-    onAppearanceChanged:if(ready && Qt.platform.os==="ios") phone.appearance(appearance)
+    readonly property int appearance: guard.locked ? 2 : apple ? prefs.theme : colors.dark ? 2 : 1
+    onAppearanceChanged:if(ready) phone.appearance(appearance)
+    onActiveChanged:if(active && ready) phone.appearance(appearance)
     readonly property real sill: SafeArea.margins.bottom
     bottomPadding: Math.max(sill,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
     property alias colors: colors
@@ -19,7 +20,7 @@ ApplicationWindow {
     property var trail: []
     property bool talking: false
     readonly property bool apple: phone.apple
-    readonly property bool wide: width>=760 && (!apple || height>=520)
+    readonly property bool wide: width>=760 && (apple ? height>=520 : phone.available<=0 || phone.available/Screen.devicePixelRatio>=280)
     readonly property bool controls: session && !guard.locked && !sheet.visible && !confirm.visible && !viewer.visible
     readonly property rect keyboard: Qt.inputMethod.keyboardRectangle
     readonly property real inset: apple && Qt.inputMethod.visible && keyboard.width>=width*0.8
@@ -44,6 +45,20 @@ ApplicationWindow {
         ["info","verify","receipt","search"].includes(page)
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
     property string current: chat.peer ? (chat.groupSelected ? "g/" : "p/")+chat.peer : ""
+    readonly property var duplicates: {
+        const seen=new Set()
+        const repeated=new Set()
+        for (const person of chat.groupFriends) {
+            const name=(person.name||"").trim().toLowerCase()
+            if (seen.has(name)) repeated.add(name)
+            seen.add(name)
+        }
+        return repeated
+    }
+    function handle(person) {
+        if (!person?.username || !duplicates.has((person.name||"").trim().toLowerCase())) return ""
+        return "@"+person.username
+    }
     property var options: []
     property string heading
     property string snippet
@@ -136,7 +151,7 @@ ApplicationWindow {
         if (viewer.visible) viewer.close()
         else if (confirm.visible) confirm.close()
         else if (sheet.visible) sheet.close()
-        else if (Qt.inputMethod.visible) Qt.inputMethod.hide()
+        else if (Qt.inputMethod.visible || phone.available>0) blur()
         else if (guard.locked) phone.minimize()
         else if (page) pop()
         else if (!session && surface.item && surface.item.mode) surface.item.mode=0
@@ -160,9 +175,9 @@ ApplicationWindow {
     }
     Connections {
         target: phone
+        function onBack() { app.back() }
         function onToast(text) { app.hint(text) }
         function onDisplay(source,name,previous,next) { viewer.show(source,name,previous,next) }
-        function onTested(ok) { app.hint(ok ? "连接成功，已核对服务器身份" : "连接失败，请检查地址和证书") }
     }
     Connections {
         target: chat
@@ -187,7 +202,8 @@ ApplicationWindow {
         anchors.bottomMargin: app.inset
         swipe:app.page==="connection" ? app.slide : 0
         active: !guard.locked
-        source: app.page==="connection" ? "Connection.qml" : app.session ? "Workspace.qml" : "SignIn.qml"
+        source: app.page==="connection" ? "Connection.qml" : app.session ? "Workspace.qml" :
+                app.apple && !phone.host ? "Welcome.qml" : "SignIn.qml"
     }
     Item {
         width:24;height:parent.height
@@ -213,8 +229,8 @@ ApplicationWindow {
         id: sheet
         parent: Overlay.overlay
         edge: Qt.BottomEdge
-        width: Math.min(parent.width,560)
-        x: (parent.width-width)/2
+        width: parent.width
+        readonly property real side: Math.max(0,(width-560)/2)
         height: Math.min(content.implicitHeight+30+app.sill,parent.height*0.8)
         dragMargin: 0
         modal:true
@@ -227,37 +243,47 @@ ApplicationWindow {
             app.selection=null;app.heading="";app.snippet="";app.options=[]
             if (fn && !guard.locked && app.session) fn()
         }
-        onAboutToShow: choices.contentY=0
-        padding: 8
-        bottomPadding: app.sill+10
-        background: Rectangle { color:colors.panel; topLeftRadius:26; topRightRadius:26 }
-        contentItem: Flickable {
-            id:choices
-            contentHeight:content.implicitHeight; clip:true
-            Column {
-                id:content
-                width:parent.width
-                Item { width:parent.width;height:20
-                    Rectangle { width:40;height:4;radius:2;color:colors.line;anchors.centerIn:parent }
-                }
+        onAboutToShow: scroll.contentY=0
+        padding:0
+        background: Item {
+            Rectangle {
+                x:sheet.side;width:parent.width-2*sheet.side;height:parent.height
+                color:colors.panel;topLeftRadius:26;topRightRadius:26
+            }
+        }
+        contentItem: Item {
+            MouseArea { width:sheet.side;height:parent.height;onClicked:sheet.close() }
+            MouseArea { anchors.right:parent.right;width:sheet.side;height:parent.height;onClicked:sheet.close() }
+            Flickable {
+                id:scroll
+                x:sheet.side+8;y:8;width:parent.width-2*x;height:Math.max(0,parent.height-app.sill-18)
+                contentHeight:content.implicitHeight; clip:true
                 Column {
-                    visible:!!app.heading
-                    width:parent.width;spacing:6;topPadding:5;bottomPadding:6
-                    Ink { x:16;width:parent.width-32;text:app.heading;bold:true;size:17;color:colors.accent }
-                    Ink {
-                        visible:!!text;x:16;width:parent.width-32;text:app.snippet
-                        size:14;color:colors.muted;wrapMode:Text.Wrap;maximumLineCount:2
+                    id:content
+                    width:parent.width
+                    Item { width:parent.width;height:20
+                        Rectangle { width:40;height:4;radius:2;color:colors.line;anchors.centerIn:parent }
                     }
-                    Item { height:2;width:1 }
-                    Rectangle { width:parent.width-28;x:14;height:1;color:colors.line }
-                }
-                Repeater {
-                    model:app.options
-                    delegate: ChoiceRow {
-                        required property var modelData
-                        width: parent.width
-                        text: modelData[1]; symbol: modelData[0]; danger: !!modelData[3]; arrow:false
-                        onClicked: { app.selection=modelData[2];sheet.close() }
+                    Column {
+                        visible:!!app.heading
+                        width:parent.width;spacing:6;topPadding:5;bottomPadding:6
+                        Ink { x:16;width:parent.width-32;text:app.heading;bold:true;size:17;color:colors.accent }
+                        Ink {
+                            visible:!!text;x:16;width:parent.width-32;text:app.snippet
+                            size:14;color:colors.muted;wrapMode:Text.Wrap;maximumLineCount:2
+                        }
+                        Item { height:2;width:1 }
+                        Rectangle { width:parent.width-28;x:14;height:1;color:colors.line }
+                    }
+                    Repeater {
+                        model:app.options
+                        delegate: ChoiceRow {
+                            required property var modelData
+                            tone:app.colors
+                            width: parent.width
+                            text: modelData[1]; symbol: modelData[0]; danger: !!modelData[3]; arrow:false
+                            onClicked: { app.selection=modelData[2];sheet.close() }
+                        }
                     }
                 }
             }
@@ -268,6 +294,7 @@ ApplicationWindow {
         parent:Overlay.overlay
         anchors.centerIn:parent
         width:Math.min(parent.width-40,390)
+        height:Math.min(dialog.implicitHeight+44,parent.height-32)
         modal:true;focus:true;padding:22
         enter: Transition {
             NumberAnimation { property:"scale";from:0.94;to:1;duration:app.colors.appear;easing.type:Easing.OutCubic }
@@ -276,14 +303,19 @@ ApplicationWindow {
         exit: Transition { NumberAnimation { property:"opacity";to:0;duration:app.colors.press } }
         onClosed: app.callback=null
         background: Rectangle { color:colors.panel;radius:26 }
-        contentItem:ColumnLayout {
-            spacing:16
-            Ink { text:app.question;size:20;bold:true;wrapMode:Text.Wrap;Layout.fillWidth:true }
-            Ink { text:app.prompt;wrapMode:Text.Wrap;Layout.fillWidth:true;color:colors.muted }
-            Flow {
-                Layout.fillWidth:true;layoutDirection:Qt.RightToLeft;spacing:6
-                Hit { text:app.action;danger:app.destructive;soft:true;onClicked:{const fn=app.callback;confirm.close();if (fn) fn()} }
-                Hit { text:"取消";onClicked:confirm.close() }
+        onAboutToShow:contentItem.contentY=0
+        contentItem:Flickable {
+            clip:true;contentHeight:dialog.implicitHeight;boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:ScrollBar {}
+            ColumnLayout {
+                id:dialog;width:parent.width;spacing:16
+                Ink { text:app.question;size:20;bold:true;wrapMode:Text.Wrap;Layout.fillWidth:true }
+                Ink { text:app.prompt;wrapMode:Text.Wrap;Layout.fillWidth:true;color:colors.muted }
+                Flow {
+                    Layout.fillWidth:true;layoutDirection:Qt.RightToLeft;spacing:6
+                    Hit { tone:app.colors;text:app.action;danger:app.destructive;soft:true;onClicked:{const fn=app.callback;confirm.close();if (fn) fn()} }
+                    Hit { tone:app.colors;text:"取消";onClicked:confirm.close() }
+                }
             }
         }
     }
@@ -308,7 +340,7 @@ ApplicationWindow {
     }
     Component.onCompleted: {
         ready=true
-        if (Qt.platform.os==="ios") phone.appearance(appearance)
+        phone.appearance(appearance)
         see()
     }
 }

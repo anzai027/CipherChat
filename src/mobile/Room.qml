@@ -8,7 +8,9 @@ Rectangle {
     readonly property var ui:ApplicationWindow.window
     readonly property var t:ui.colors
     readonly property bool group:chat.groupSelected
+    readonly property bool compact:height<220 && phone.available>0
     readonly property var person:group ? chat.group : chat.contact
+    readonly property string handle:group?"":ui.handle(person)
     readonly property bool invited:group && !!chat.group.invited
     readonly property bool alone:group && !!chat.group.joined && (chat.group.members||[]).length<2
     readonly property bool limited:group && !invited && !alone && !chat.group.canSend
@@ -73,6 +75,7 @@ Rectangle {
         anchors.fill:parent;spacing:0
         Rectangle {
             Layout.fillWidth:true;implicitHeight:Math.max(64,bar.implicitHeight+8);color:room.t.panel
+            visible:!room.compact
             RowLayout {
                 id:bar;anchors.fill:parent;anchors.margins:4;spacing:6
                 Hit { visible:!room.ui.wide;symbol:"back";label:"返回消息";onClicked:room.ui.home("chats") }
@@ -83,7 +86,8 @@ Rectangle {
                     Ink { text:chat.title;size:17;bold:true;Layout.fillWidth:true }
                     Ink {
                         text:!room.ui.online ? "重新连接中" : room.group ? (chat.group.members||[]).length+" 位成员" :
-                              chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线"
+                              (chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线")+(room.handle?"  ·  "+room.handle:"")
+                        elide:Text.ElideMiddle
                         color:chat.trust==="changed"?room.t.danger:(!room.group && chat.contact.online ? room.t.accent:room.t.muted);size:12;Layout.fillWidth:true
                     }
                     TapHandler { onTapped:room.ui.navigate("info") }
@@ -107,7 +111,7 @@ Rectangle {
         ListView {
             id:stream
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-            topMargin:8;bottomMargin:10;spacing:3;model:chat.messages
+            topMargin:room.compact?2:8;bottomMargin:room.compact?3:10;spacing:3;model:chat.messages
             boundsBehavior:Flickable.StopAtBounds
             add: Transition {
                 enabled: !room.t.reduced && !chat.detached
@@ -195,14 +199,14 @@ Rectangle {
         }
         Rectangle {
             visible:!room.invited && !room.alone && !room.limited
-            Layout.fillWidth:true;implicitHeight:input.implicitHeight+12;color:room.t.panel
+            Layout.fillWidth:true;implicitHeight:input.implicitHeight+(room.compact?4:12);color:room.t.panel
             Rectangle { width:parent.width;height:1/Screen.devicePixelRatio;color:room.t.line }
             RowLayout {
                 id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
                 Hit { symbol:"paperclip";label:"附件";Layout.alignment:Qt.AlignBottom;enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
-                    onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]],"发送给 "+chat.title) }
+                    onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]],"发送给 "+chat.title,room.handle) }
                 ScrollView {
-                    Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+23,Math.max(62,Math.min(128,room.height*0.33))))
+                    Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+23,Math.max(room.compact?46:62,Math.min(128,room.height*0.33))))
                     clip:true
                     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                     ScrollBar.vertical.policy:ScrollBar.AlwaysOff
@@ -219,7 +223,7 @@ Rectangle {
                         color:room.t.ink;placeholderTextColor:room.t.muted
                         font.pixelSize:16*phone.scale;wrapMode:TextEdit.Wrap;leftPadding:14;rightPadding:14;topPadding:11;bottomPadding:11
                         background:null
-                        inputMethodHints:Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                        inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                         Accessible.name:"输入消息"
                     }
                 }

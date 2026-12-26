@@ -3,6 +3,7 @@
 #include "panel.h"
 #include "attachment.h"
 #include "privacy.h"
+#include "vault.h"
 #ifdef Q_OS_IOS
 #include "apple.h"
 #endif
@@ -16,6 +17,7 @@ QByteArray digest(const QByteArray &data) {
 }
 
 QByteArray rootCertificate(const QString &path) {
+    if (path.isEmpty()) return {};
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return {};
     auto bytes=file.read(1024*1024+1);
@@ -70,19 +72,56 @@ int Phone::port() const { return mode()==2 ? settings.value("port",18443).toInt(
 QString Phone::certificate() const {
     if (mode()==0) return ":/trust/local.pem";
     if (mode()==1) return ":/trust/ca.pem";
-    return root+"/trust/"+settings.value("certificate").toString()+".pem";
+    const auto id=settings.value("certificate").toString();
+    if (id.size()!=64 || QByteArray::fromHex(id.toLatin1()).toHex()!=id.toLatin1()) return {};
+    const auto file=root+"/trust/"+id+".pem";
+    const auto bytes=rootCertificate(file);
+    return !bytes.isEmpty() && digest(bytes)==id.toLatin1() ? file : QString{};
 }
-QString Phone::profile() const {
-    const auto key=QString::number(mode())+"/"+host().toLower()+"/"+QString::number(port());
+QString Phone::location(bool bound) const {
+    auto key=QString::number(mode())+"/"+host().toLower()+"/"+QString::number(port());
+    if (mode()==2 && bound) key+="/"+settings.value("certificate").toString();
     return root+"/profiles/"+QString::fromLatin1(digest(key.toUtf8()));
+}
+
+bool Phone::prepare() {
+    if (guard.locked() || settings.status()!=QSettings::NoError) return false;
+    Vault binding(root+"/binding.vault");
+    const auto status=binding.load(previous);
+    if (status==Vault::Status::Missing) {
+        if (settings.contains("bound")) return false;
+        previous="none";
+        // 旧版本的密钥绑定相对路径，只为升级前正在使用的连接保留原目录。
+        if (mode()==2 && !host().isEmpty() && !certificate().isEmpty() &&
+            QFile::exists(location(false)+"/device.vault") && !QFile::exists(location(true)+"/device.vault"))
+            previous=QFileInfo(location(true)).fileName().toLatin1();
+        if (binding.save(previous)!=Vault::Status::Ok) return false;
+    } else if (status!=Vault::Status::Ok) return false;
+    if (previous!="none" && (previous.size()!=64 || QByteArray::fromHex(previous).toHex()!=previous)) return false;
+    if (!settings.contains("bound")) {
+        settings.setValue("bound",true);
+        settings.sync();
+    }
+    return settings.status()==QSettings::NoError;
+}
+
+QString Phone::profile() const {
+    const auto path=location(true);
+    if (mode()==2 && previous==QFileInfo(path).fileName().toLatin1()) return location(false);
+    return path;
 }
 QString Phone::username() const {
     return settings.value("users/"+QFileInfo(profile()).fileName()).toString();
 }
-QString Phone::fingerprint() const {
-    const auto cert=rootCertificate(chosen.isEmpty() ? certificate() : chosen);
-    if (cert.isEmpty()) return {};
-    return QString::fromLatin1(QSslCertificate(cert).digest(QCryptographicHash::Sha256).toHex(':').toUpper());
+QStringList Phone::prints() const {
+    const auto fingerprint=[](const QString &path) {
+        if (path.isEmpty()) return QString{};
+        const auto cert=rootCertificate(path);
+        if (cert.isEmpty()) return QString{};
+        return QString::fromLatin1(QSslCertificate(cert).digest(QCryptographicHash::Sha256).toHex(':').toUpper());
+    };
+    const auto custom=chosen.isEmpty() && mode()==2 ? certificate() : chosen;
+    return {fingerprint(":/trust/local.pem"),fingerprint(":/trust/ca.pem"),fingerprint(custom)};
 }
 void Phone::protect() { guard.lock(); }
 
@@ -100,6 +139,17 @@ void Phone::bind(Panel *client) {
         if (pending() && key!=panel->property("peer").toString()) reset();
         if (panel->property("state")=="offline" && busy() && task!="certificate" && task!="probe") reset();
     });
+}
+
+bool Phone::trust(const QString &source) {
+    if (guard.locked() || !panel || panel->property("state")!="offline") return false;
+    const auto bytes=rootCertificate(source);
+    if (bytes.isEmpty() || !QDir().mkpath(root+"/trust")) return false;
+    const auto file=root+"/trust/"+QString::fromLatin1(digest(bytes))+".pem";
+    if (!writeFile(file,bytes)) return false;
+    chosen=file;
+    emit changed();
+    return true;
 }
 
 void Phone::configure(int type,QString address,int number) {
@@ -134,7 +184,7 @@ void Phone::configure(int type,QString address,int number) {
 
 void Phone::login(QString user,QString password,QString name,int action,QString code) {
     if (!panel || guard.locked() || busy()) return;
-    if (host().isEmpty() || !QFile::exists(certificate())) return emit toast("请先在连接设置中选择服务器和证书");
+    if (host().isEmpty() || certificate().isEmpty() || !QFile::exists(certificate())) return emit toast("请先在连接设置中选择服务器和证书");
     if (action==2) panel->recoverAccount(host(),port(),certificate(),user,password,code);
     else panel->loginAccount(host(),port(),certificate(),name,user,password,action==1);
 }
@@ -152,17 +202,37 @@ void Phone::probe() {
     emit changed();
     auto done=[this,socket](bool success) {
         if (task!="probe") return;
+        const auto issue=socket->property("issue").toString();
         socket->disconnect(this);
         socket->abort();
         socket->deleteLater();
         reset();
-        emit tested(success);
+        emit tested(success,issue);
     };
+    connect(socket,&QSslSocket::sslErrors,this,[socket](const QList<QSslError> &errors) {
+        QString issue="服务器证书未通过验证";
+        for (const auto &error:errors) {
+            if (error.error()==QSslError::HostNameMismatch) issue="证书与服务器地址不匹配";
+            else if (error.error()==QSslError::CertificateExpired) issue="服务器证书已过期";
+        }
+        socket->setProperty("issue",issue);
+    });
     connect(socket,&QSslSocket::encrypted,this,[done,socket]{
         done(socket->sessionProtocol()==QSsl::TlsV1_3 && !socket->peerCertificate().isNull());
     });
-    connect(socket,&QSslSocket::errorOccurred,this,[done]{done(false);});
-    QTimer::singleShot(5000,socket,[done]{done(false);});
+    connect(socket,&QSslSocket::errorOccurred,this,[socket,done](QAbstractSocket::SocketError error) {
+        if (socket->property("issue").isNull()) {
+            QString issue="未能连接，请检查网络和服务器地址";
+            if (error==QAbstractSocket::RemoteHostClosedError) issue="对端在身份验证前断开了连接";
+            if (error==QAbstractSocket::SslHandshakeFailedError) issue="未能完成安全连接，请检查网络和证书";
+            socket->setProperty("issue",issue);
+        }
+        done(false);
+    });
+    QTimer::singleShot(5000,socket,[socket,done]{
+        socket->setProperty("issue",QStringLiteral("连接超时，请检查网络或服务器状态"));
+        done(false);
+    });
     socket->connectToHostEncrypted(host(),quint16(port()));
 }
 
@@ -201,15 +271,8 @@ void Phone::imported(bool ok,bool save) {
     const auto url=QUrl::fromLocalFile(path);
     if (save) emit toast("已保存到所选位置");
     else if (task=="certificate") {
-        const auto bytes=rootCertificate(path);
-        if (bytes.isEmpty() || !QDir().mkpath(root+"/trust")) {
-            reset();
-            return emit toast("请选择单张 PEM 格式的公开根证书");
-        }
-        const auto file=root+"/trust/"+QString::fromLatin1(digest(bytes))+".pem";
-        if (!writeFile(file,bytes)) { reset(); return emit toast("证书未保存"); }
-        chosen=file;
-        emit toast("已读取证书，请核对指纹后保存");
+        if (trust(path)) emit toast("已读取证书，请核对指纹后保存");
+        else emit toast("无法保存证书，请选择单张 PEM 格式的公开根证书");
     } else if (task=="portrait") {
         auto issue=panel->artwork()->replace(key,url);
         emit toast(issue.isEmpty() ? QStringLiteral("已更新本机头像") : issue);

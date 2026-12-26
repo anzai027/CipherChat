@@ -30,6 +30,7 @@ jobs:
           {
             uname -m
             sw_vers
+            sysctl hw.memsize hw.ncpu
             xcodebuild -version
             xcrun --sdk iphoneos --show-sdk-version
             xcrun --sdk iphonesimulator --show-sdk-version

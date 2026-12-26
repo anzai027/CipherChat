@@ -9,6 +9,9 @@ import zipfile
 
 bundle = "org.cipherchat.mobile"
 prefix = "Payload/CipherChat.app/"
+resources = {"CipherChat", "Info.plist", "PkgInfo", "Assets.car", "AppIcon60x60@2x.png", "AppIcon76x76@2x~ipad.png"}
+orientations = {"UIInterfaceOrientation"+mode for mode in ("Portrait", "PortraitUpsideDown",
+                                                           "LandscapeLeft", "LandscapeRight")}
 
 
 def require(condition, message):
@@ -23,6 +26,13 @@ def verify(info, code):
     require(info["CFBundlePackageType"] == "APPL" and info.get("CFBundleVersion"), "version")
     require(not any(info.get(k) for k in ("UIBackgroundModes", "UIFileSharingEnabled", "UIRequiresFullScreen",
                                           "NSAppTransportSecurity", "LSSupportsOpeningDocumentsInPlace")), "capabilities")
+    require(info.get("UIRequiredDeviceCapabilities") == ["arm64"], "unexpected device capability")
+    require(set(info.get("UISupportedInterfaceOrientations", [])) == orientations, "tablet orientations")
+    require("UILaunchScreen" in info and info.get("LSRequiresIPhoneOS") is True, "launch")
+    require(info.get("NSFaceIDUsageDescription") and info.get("NSLocalNetworkUsageDescription"), "privacy prompt")
+    for name in ("CFBundleIcons", "CFBundleIcons~ipad"):
+        icon = info.get(name, {}).get("CFBundlePrimaryIcon", {})
+        require(icon.get("CFBundleIconName") == "AppIcon" and icon.get("CFBundleIconFiles"), "missing icon")
     require(info.get("MinimumOSVersion") in ("18.0", "18.0.0"), "deployment target")
     require(len(code) >= 32, "incomplete header")
     require(b"CIPHERCHAT_CASE" not in code and b"SIMULATOR1.org.cipherchat" not in code, "simulator hooks")
@@ -48,15 +58,8 @@ def verify(info, code):
 
 
 def allowed(name):
-    if any(part in ("", ".", "..") or ":" in part for part in name.split("/")):
-        return False
-    path = Path(name)
-    return (name.startswith(prefix) and ".." not in path.parts and "\\" not in name
-            and not any(item.lower() in ("_codesignature", "plugins", "frameworks", "embedded.mobileprovision",
-                                         "watch", "sc_info") for item in path.parts)
-            and not any(item.lower().endswith((".app", ".appex", ".framework")) for item in path.parts[2:])
-            and path.suffix.lower() not in {".key", ".pem", ".p12", ".pfx", ".entitlements", ".mobileprovision",
-                                            ".sqlite", ".dylib", ".vault", ".ini", ".cer", ".crt"})
+    # 每次新增资源时都要复核个人版归档清单。
+    return name.startswith(prefix) and name[len(prefix):] in resources
 
 
 def check(file):
@@ -65,7 +68,7 @@ def check(file):
         require(len(names) == len(set(x.casefold() for x in names)) and all(map(allowed, names)), "package contents")
         require(all(not stat.S_ISLNK(item.external_attr >> 16) for item in archive.infolist()), "link")
         require(sum(item.file_size for item in archive.infolist()) <= 512*1024*1024, "package too large")
-        require({prefix+name for name in ("Info.plist", "Assets.car", "CipherChat")} <= set(names), "resources")
+        require({prefix+name for name in resources} == set(names), "resources")
         require(not archive.testzip(), "crc")
         require(archive.getinfo(prefix+"CipherChat").external_attr >> 16 & stat.S_IXUSR, "permissions")
         verify(plistlib.loads(archive.read(prefix+"Info.plist")), archive.read(prefix+"CipherChat"))

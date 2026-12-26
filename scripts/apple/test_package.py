@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from links import check
-from package import allowed, bundle, prefix, verify
+from package import allowed, bundle, orientations, prefix, resources, verify
 
 
 def binary(platform=2, cpu=0x100000c, signature=False, crypt=0, minimum=18):
@@ -16,7 +16,11 @@ def binary(platform=2, cpu=0x100000c, signature=False, crypt=0, minimum=18):
 
 info = dict(CFBundleIdentifier=bundle, CFBundleExecutable="CipherChat", CFBundleSupportedPlatforms=["iPhoneOS"],
             DTPlatformName="iphoneos", UIDeviceFamily=[1, 2], CFBundlePackageType="APPL", CFBundleVersion="1",
-            MinimumOSVersion="18.0")
+            MinimumOSVersion="18.0", UIRequiredDeviceCapabilities=["arm64"],
+            UISupportedInterfaceOrientations=sorted(orientations), UILaunchScreen={}, LSRequiresIPhoneOS=True,
+            NSFaceIDUsageDescription="test", NSLocalNetworkUsageDescription="test")
+for key in ("CFBundleIcons", "CFBundleIcons~ipad"):
+    info[key] = {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon", "CFBundleIconFiles": ["AppIcon"]}}
 
 
 class Package(unittest.TestCase):
@@ -62,6 +66,20 @@ class Package(unittest.TestCase):
     def test_test_hooks(self):
         with self.assertRaisesRegex(ValueError, "simulator hooks"):
             verify(info, binary()+b"CIPHERCHAT_CASE")
+
+    def test_capabilities(self):
+        for key, bad in [("UIRequiredDeviceCapabilities", ["arm64", "telephony"]),
+                         ("UISupportedInterfaceOrientations", ["UIInterfaceOrientationPortrait"]),
+                         ("CFBundleIcons~ipad", {}), ("CFBundleIcons", {}), ("NSFaceIDUsageDescription", ""),
+                         ("NSLocalNetworkUsageDescription", ""), ("LSRequiresIPhoneOS", False)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(info | {key: bad}, binary())
+
+    def test_resources(self):
+        for path in resources:
+            self.assertTrue(allowed(prefix+path))
+        for path in ["Identity", ".env", "Documents/history", "Info.Plist", "Provisioning.profile", "test.log"]:
+            self.assertFalse(allowed(prefix+path))
 
     def test_files(self):
         for path in ("_CodeSignature/CodeResources", "embedded.mobileprovision", "PlugIns/Service.appex",

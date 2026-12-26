@@ -20,20 +20,24 @@ class Phone final : public QObject {
     Q_PROPERTY(int mode READ mode CONSTANT)
     Q_PROPERTY(bool local READ local CONSTANT)
     Q_PROPERTY(QString username READ username CONSTANT)
-    Q_PROPERTY(QString fingerprint READ fingerprint NOTIFY changed)
+    Q_PROPERTY(QStringList prints READ prints NOTIFY changed)
+    Q_PROPERTY(bool selectedRoot READ selectedRoot NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool pending READ pending NOTIFY changed)
     Q_PROPERTY(int available READ available NOTIFY resized)
 public:
     Phone(const QString &root,Guard &guard);
+    bool prepare();
+    bool trust(const QString &source);
     QString profile() const;
     QString host() const;
     int port() const;
     int mode() const;
     bool local() const;
     QString username() const;
-    QString fingerprint() const;
     bool apple() const;
+    QStringList prints() const;
+    bool selectedRoot() const { return !chosen.isEmpty() && chosen!=certificate(); }
     qreal scale() const;
     bool reduced() const;
     bool notifications() const;
@@ -41,9 +45,7 @@ public:
     bool busy() const { return !task.isEmpty(); }
     bool pending() const { return task=="pending"; }
     void bind(Panel *panel);
-#ifdef Q_OS_IOS
     Q_INVOKABLE void appearance(int mode);
-#endif
     Q_INVOKABLE void minimize();
     Q_INVOKABLE void request();
     Q_INVOKABLE void copy(const QString &text);
@@ -62,12 +64,15 @@ public:
 signals:
     void changed();
     void resized();
+    void back();
     void reload();
     void display(QUrl source,QString name,bool previous,bool next);
     void toast(QString text);
-    void tested(bool ok);
+    void tested(bool ok,QString issue);
 private:
     QString certificate() const;
+    QString location(bool bound) const;
+    QByteArray previous;
     void attach();
     void alert(const QString &text);
     void dismiss();
