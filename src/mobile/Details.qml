@@ -29,9 +29,10 @@ Rectangle {
             scroll.contentY=Math.max(0,Math.min(scroll.contentHeight-scroll.height,y+item.height+18-scroll.height))
         else if(y<scroll.contentY) scroll.contentY=Math.max(0,y-10)
     }
+    Timer { id:adjust;interval:0;onTriggered:details.reveal(details.ui.activeFocusItem) }
     Connections {
         target:details.ui
-        function onActiveFocusItemChanged() { Qt.callLater(()=>details.reveal(details.ui.activeFocusItem)) }
+        function onActiveFocusItemChanged() { adjust.restart() }
     }
     color:t.canvas
     function open() {
@@ -45,7 +46,7 @@ Rectangle {
         scroll.contentY=0
     }
     function code() {
-        if (target!==chat.peer || !chat.number || chat.trust==="changed") {
+        if (!chat.contactsReady || ui.archived || target!==chat.peer || !chat.number || chat.trust==="changed") {
             picture="";number="";result=""
             return
         }
@@ -110,7 +111,7 @@ Rectangle {
         }
         Flickable {
             id:scroll
-            onHeightChanged:Qt.callLater(()=>details.reveal(details.ui.activeFocusItem))
+            onHeightChanged:adjust.restart()
             Layout.fillWidth:true;Layout.fillHeight:true
             clip:true;contentHeight:body.implicitHeight+52
             boundsBehavior:Flickable.StopAtBounds
@@ -160,13 +161,13 @@ Rectangle {
         ColumnLayout {
             spacing:8
             Portrait {
-                name:chat.title;key:details.identity;badge:details.peer.avatar||"";group:details.group
-                subtitle:details.group?(chat.group.members||[]).length+" 位成员":"@"+(chat.contact.username||"")+"  ·  "+(chat.contact.online?"在线":"离线")
+                name:details.ui.recipient;key:details.identity;badge:details.peer.avatar||"";group:details.group
+                subtitle:details.group?(chat.group.members||[]).length+" 位成员":details.ui.archived?"已非好友，仅显示本机记录":"@"+(chat.contact.username||"")+"  ·  "+(chat.contact.online?"在线":"离线")
             }
             Paragraph { visible:!!text && !details.group;text:chat.contact.bio||"";horizontalAlignment:Text.AlignHCenter }
             Rectangle { color:details.t.line;implicitHeight:1;Layout.fillWidth:true;Layout.topMargin:6 }
             MenuRow { symbol:"search";text:"查找聊天记录";onClicked:details.ui.navigate("search") }
-            MenuRow { visible:!details.group;symbol:"shield-check";text:chat.trust==="changed"?"设备身份已变化":"安全号码与二维码";danger:chat.trust==="changed";tail:chat.trust==="verified"?"已核验":"待确认";onClicked:details.ui.navigate("verify") }
+            MenuRow { visible:!details.group && !details.ui.archived;symbol:"shield-check";text:chat.trust==="changed"?"设备身份已变化":"安全号码与二维码";danger:chat.trust==="changed";tail:chat.trust==="verified"?"已核验":"待确认";onClicked:details.ui.navigate("verify") }
             MenuRow { symbol:details.peer.pinned?"unpin":"pin";text:details.peer.pinned?"取消置顶":"置顶";onClicked:chat.settings(!details.peer.pinned,!!details.peer.muted) }
             MenuRow { symbol:"bell-off";text:details.peer.muted?"取消静音":"静音";onClicked:chat.settings(!!details.peer.pinned,!details.peer.muted) }
             MenuRow { visible:details.editor;symbol:"square-pen";text:"编辑群资料";onClicked:details.ui.navigate("edit") }
@@ -184,8 +185,8 @@ Rectangle {
             }
             Rectangle { color:details.t.line;implicitHeight:1;Layout.fillWidth:true }
             MenuRow { danger:true;symbol:"trash";text:"清空本机聊天记录";onClicked:details.ui.ask("清空聊天记录？","待发送的消息仍会保留。","清空",()=>chat.clearHistory()) }
-            MenuRow { visible:!details.group;danger:true;symbol:"minus";text:"移除好友";onClicked:details.contactAction("remove",text) }
-            MenuRow { visible:!details.group;danger:true;symbol:"invalid";text:"加入黑名单";onClicked:details.contactAction("block",text) }
+            MenuRow { visible:!details.group && !details.ui.archived;danger:true;symbol:"minus";text:"移除好友";onClicked:details.contactAction("remove",text) }
+            MenuRow { visible:!details.group && !details.ui.archived;danger:true;symbol:"invalid";text:"加入黑名单";onClicked:details.contactAction("block",text) }
             MenuRow { visible:details.group && !!chat.group.joined;danger:true;symbol:"exit";text:details.owner?"解散群聊":"退出群聊"
                 onClicked:{
                     const op=details.owner?"dissolve":"leave"
@@ -199,7 +200,7 @@ Rectangle {
         id:verify
         ColumnLayout {
             spacing:16
-            Title { text:"与 "+chat.title+" 核对身份" }
+            Title { text:"与 "+details.ui.recipient+" 核对身份" }
             Paragraph { visible:!!text;text:details.ui.handle(chat.contact);horizontalAlignment:Text.AlignHCenter }
             Paragraph { text:"请当面或通过其他可信渠道逐组核对号码。不要把本次聊天收到的截图当作独立凭据。" }
             Paragraph { visible:chat.trust==="changed";text:"对方的设备身份发生变化，发送已暂停。确认是本人更换设备后才能更新。";color:details.t.danger }
@@ -240,12 +241,12 @@ Rectangle {
                 Layout.fillWidth:true;implicitHeight:summary.implicitHeight+36;radius:22;color:details.t.wash
                 RowLayout {
                     id:summary;anchors.fill:parent;anchors.margins:18;spacing:14
-                    Avatar { visible:!details.group;implicitWidth:50;t:details.t;key:details.identity;name:chat.title;glyph:details.peer.avatar||"";rim:details.t.wash }
-                    GroupAvatar { visible:details.group;implicitWidth:50;t:details.t;key:details.identity;name:chat.title;glyph:details.peer.avatar||"";faces:chat.group.faces||[] }
+                    Avatar { visible:!details.group;implicitWidth:50;t:details.t;key:details.identity;name:details.ui.recipient;glyph:details.peer.avatar||"";rim:details.t.wash }
+                    GroupAvatar { visible:details.group;implicitWidth:50;t:details.t;key:details.identity;name:details.ui.recipient;glyph:details.peer.avatar||"";faces:chat.group.faces||[] }
                     ColumnLayout {
                         Layout.fillWidth:true;spacing:3
-                        Ink { text:chat.title;Layout.fillWidth:true;size:18;bold:true }
-                        Ink { text:details.group?"群聊":"@"+(chat.contact.username||"");Layout.fillWidth:true;size:13;color:details.t.accent }
+                        Ink { text:details.ui.recipient;Layout.fillWidth:true;size:18;bold:true }
+                        Ink { text:details.group?"群聊":details.ui.archived?"已非好友":"@"+(chat.contact.username||"");Layout.fillWidth:true;size:13;color:details.t.accent }
                     }
                 }
             }

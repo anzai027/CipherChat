@@ -27,14 +27,16 @@ Column {
         const entry=row
         const app=ui
         const peer=app.current
-        let items=[["reply","回复",()=>{if (peer===app.current) { chat.quoteMessage(entry.id,entry.body||"");app.compose() }}],
-                   ["copy","复制",()=>phone.copy(entry.body||"")]]
+        let items=[]
+        if (!app.archived) items.push(["reply","回复",()=>{if (peer===app.current && !app.archived) { chat.quoteMessage(entry.id,entry.body||"");app.compose() }}])
+        items.push(["copy","复制",()=>phone.copy(entry.body||"")])
         if (entry.file) items.push(["download","保存文件",()=>{if(peer===app.current)phone.receive(entry.id,entry.body,false)}])
-        if (entry.retry) items.push(["sync","重试",()=>{if (peer===app.current) chat.retry(entry.id)}])
+        if (!app.archived && entry.retry) items.push(["sync","重试",()=>{if (peer===app.current && !app.archived) chat.retry(entry.id)}])
         if (entry.resend) items.push(["send","重新发送",()=>{if (peer===app.current) chat.resend(entry.id,entry.version||0)}])
         if (entry.mine) items.push(["info","消息详情",()=>{if (peer===app.current) {chat.groupDetails(entry.id);app.navigate("receipt")}}])
         const stamp=entry.stamp ? Qt.formatTime(new Date(Number(entry.stamp)),"hh:mm") : entry.time||""
-        app.menu(items,(mine?"我":entry.sender||chat.title)+"  ·  "+stamp,entry.body||"")
+        const sender=app.archived && entry.sender===chat.peer ? app.recipient : entry.sender||app.recipient
+        app.menu(items,(mine?"我":sender)+"  ·  "+stamp,entry.body||"")
     }
     Rectangle {
         visible:!!row.divider

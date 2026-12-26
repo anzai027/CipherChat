@@ -45,6 +45,9 @@ ApplicationWindow {
         ["info","verify","receipt","search"].includes(page)
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
     property string current: chat.peer ? (chat.groupSelected ? "g/" : "p/")+chat.peer : ""
+    readonly property bool archived:!!chat.peer && chat.contactsReady && !chat.groupSelected && !chat.contact.username
+    readonly property string recipient:!chat.groupSelected && (!chat.title || chat.title===chat.peer) ?
+        (archived ? "旧会话" : "正在同步…") : chat.title
     readonly property var duplicates: {
         const seen=new Set()
         const repeated=new Set()

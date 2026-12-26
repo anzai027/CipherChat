@@ -67,8 +67,9 @@ class Client:
     def reopen(self):
         boot(self.device, False)
         active[self.role] = self.device
-        if not self.path.is_dir():
-            self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
+        # 启动后从系统重新取得当前沙箱，不能继续轮询旧路径。
+        self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
+        require((self.path/"storage").is_file(), self.role+" persistent sandbox after boot")
         self.launch(self.role)
         self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0)
         require(True, self.role+" returned after isolated first boot")
@@ -84,13 +85,15 @@ class Client:
         self.launcher = request
         self.pid = 0
         progress = self.path/"progress"
-        # 只等待启动命令或本次进程发出的首个启动记录。
+        # 系统派发用 simctl 的时限，应用响应从进程出现时另计。
         try:
-            end = time.monotonic()+75
+            start = time.monotonic()
+            end = start+160
             while request.poll() is None and not progress.is_file():
                 if time.monotonic() >= end:
-                    raise RuntimeError(self.role+" neither simctl nor the app acknowledged launch")
+                    raise RuntimeError(self.role+" launch was not dispatched")
                 time.sleep(0.15)
+            print("Dispatch", self.role, round(time.monotonic()-start,1), "s, load", round(os.getloadavg()[0],1), flush=True)
             row = self.wait(lambda x: x.get("pid",0)>1 and x["width"]>0 and x["height"]>0)
             if self.pid and self.pid != row["pid"]:
                 raise RuntimeError(self.role+" process id mismatch")
@@ -115,6 +118,9 @@ class Client:
         self.pid = pid
         self.launcher = None
 
+    def latest(self):
+        return self.path/"result"
+
     def wait(self, predicate):
         end = time.monotonic()+40
         status = {}
@@ -128,10 +134,11 @@ class Client:
             if (self.path/"failed").exists():
                 raise RuntimeError(self.role+" failed "+(self.path/"failed").read_text()[:32])
             if self.proc and self.proc.poll() is not None:
-                raise RuntimeError(self.role+" exited on "+str(self.seq))
-            if (self.path/"result").exists():
+                raise RuntimeError(f"{self.role} exited on {self.seq}, code {self.proc.returncode:#x}")
+            latest = self.latest()
+            if latest and latest.is_file():
                 try:
-                    status = json.loads((self.path/"result").read_text())
+                    status = json.loads(latest.read_text(encoding="utf8"))
                 except (PermissionError, FileNotFoundError):
                     time.sleep(0.05)
                     continue
@@ -196,7 +203,7 @@ class Client:
         other.order("expect", name, lambda x: x["found"])
         other.order("download", name, lambda x: x.get("digest") == hashlib.sha256(data).hexdigest())
         self.wait(lambda x: not x["busy"])
-        require(True, name+" authenticated and byte identical")
+        require(True, name+" authenticated and byte identical, "+str(len(data))+" bytes, SHA256 "+hashlib.sha256(data).hexdigest())
 
     def privacy(self):
         self.order("secure", until=lambda x: x["enabled"] and not x["locked"])
@@ -308,15 +315,16 @@ def run(cert):
     sim("shutdown", b.device)
     del active[b.role]
     a = Client("phone", phones[0]["udid"], cert)
-    b.reopen()
-    exercise(a,b)
+    exercise(a,b, b.reopen)
 
 
-def exercise(a,b):
+def exercise(a,b, resume=None):
     port = (a.path/"port").read_text()
     a.configure(port)
-    b.configure(port)
     a.login(port)
+    if resume:
+        resume()
+    b.configure(port)
     b.login(port)
     require(a.id != b.id, "independent accounts")
     a.order("request", b.id)
@@ -356,6 +364,8 @@ def exercise(a,b):
     b.wait(lambda x: x["send"])
     a.message(b, "徒步路线已经确认，记得带水。")
     b.message(a, "收到，我带上相机。")
+    a.file(b, "badge.png", Path("src/network/brand.png").read_bytes())
+    b.file(a, "kit.bin", os.urandom(65539))
     for client in (a,b):
         client.wait(lambda x: x["roomView"])
         client.shot("group")
@@ -365,10 +375,10 @@ def exercise(a,b):
     b.stop()
     a.stop()
     a.update()
-    b.update()
     port = (a.path/"port").read_text()
-    for client in (a, b):
-        client.login(port, restore=True)
+    a.login(port, restore=True)
+    b.update()
+    b.login(port, restore=True)
     for client, other in ((a,b),(b,a)):
         client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room)
         data = client.order("peer", other.id, lambda x: x["peer"] == other.id and x["trust"] == "verified")
@@ -386,6 +396,15 @@ def exercise(a,b):
     b.message(a, "路线图已保存，明早见。")
     b.privacy()
     a.privacy()
+    for client, other in ((a,b),(b,a)):
+        client.order("peer", other.id, lambda x: x["peer"]==other.id and x["writable"])
+    a.order("remove", b.id)
+    for client, other in ((a,b),(b,a)):
+        client.wait(lambda x: x["friends"]==0)
+        client.order("peer", other.id, lambda x: x["peer"]==other.id and x["roomView"] and x["archived"] and not x["writable"])
+        client.order("expect", "周六去湖边走走？", lambda x: x["found"] and x["archived"] and not x["writable"])
+        require(True,client.role+" former contact history readable, composer disabled")
+        client.shot("archived")
     if getattr(a,"device",None):
         for client in (b,a):
             client.acknowledge(True)

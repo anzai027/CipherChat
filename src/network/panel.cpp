@@ -149,7 +149,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             state=why=="reconnecting" ? "connecting" : "offline";
             notice=why=="closed" ? QString{} : why;
             if (why=="closed") warnings.clear();
-            online.clear(); details.clear();
+            online.clear(); details.clear(); listed=false;
             pendingRoom.clear(); cachedRoom.clear(); pages={};
             resetMatches();
             if (accountMode && state=="offline") {
@@ -234,7 +234,7 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
             filePreviews.insert(fileMessage,image);
         });
         connect(wire,&Messenger::roster,this,[this](QJsonArray list){
-            online.clear(); details.clear();
+            online.clear(); details.clear(); listed=true;
             for (const auto &v : list) {
                 auto f=v.toObject(); auto id=f.value("account").toString();
                 names.insert(id,f.value("name").toString());

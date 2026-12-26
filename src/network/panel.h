@@ -23,6 +23,7 @@ class Panel final : public QObject {
     Q_PROPERTY(bool looking MEMBER looking NOTIFY changed)
     Q_PROPERTY(bool searchFailed MEMBER searchFailed NOTIFY changed)
     Q_PROPERTY(QVariantMap contact READ contact NOTIFY changed)
+    Q_PROPERTY(bool contactsReady MEMBER listed NOTIFY changed)
     Q_PROPERTY(QVariantList requests MEMBER requests NOTIFY changed)
     Q_PROPERTY(QVariantList blocks MEMBER blocks NOTIFY changed)
     Q_PROPERTY(QVariantList matches MEMBER matches NOTIFY changed)
@@ -213,6 +214,7 @@ private:
     QList<QVariantMap> history;
     QMap<QString,QString> names;
     QMap<QString,QVariantMap> details;
+    bool listed=false;
     QMap<QString,QVariantMap> rooms;
     void decorate(QVariantMap &row) const;
     QString pendingRoom,cachedRoom;

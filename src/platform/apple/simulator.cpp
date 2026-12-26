@@ -212,7 +212,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
                 if (phone->host()!="127.0.0.1" || phone->port()!=arg.toInt()) return write("failed","saved server");
                 phone->login(role,QString::fromLatin1(password),role=="phone" ? "林夏" : "周然",op=="login" ? 1 : 0,{});
                 password.fill(0);
-            } else if (op=="request" || op=="accept") panel->relate(arg,op);
+            } else if (op=="request" || op=="accept" || op=="remove") panel->relate(arg,op);
             else if (op=="peer" || op=="room") {
                 QMetaObject::invokeMethod(window,"talk",Q_ARG(QVariant,QVariant(arg)),Q_ARG(QVariant,QVariant(op=="room")));
             } else if (op=="identity") panel->accept();
@@ -266,7 +266,9 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
             const auto *item=window->findChild<QQuickItem *>(name);
             return item && item->isVisible() && item->width()>0 && item->height()>0;
         };
-        QJsonObject result{{"pid",QCoreApplication::applicationPid()},{"configured",!phone->host().isEmpty()},
+        const auto *room=window->findChild<QQuickItem *>("mobileRoom");
+        QJsonObject result{{"archived",window->property("archived").toBool()},
+            {"writable",room && room->property("writable").toBool()},{"pid",QCoreApplication::applicationPid()},{"configured",!phone->host().isEmpty()},
             {"locked",gate->locked()},{"enabled",gate->enabled()},
             {"lockView",visible("mobileUnlock")},{"roomView",visible("mobileRoom")},{"inboxView",visible("mobileInbox")},
             {"detailsView",visible("mobileDetails")},{"seq",seq},{"wide",window->property("wide").toBool()},
@@ -280,13 +282,21 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
             {"send",panel->group().value("canSend").toBool()},{"page",window->property("page").toString()},
             {"tls",security.value("tls").toBool()},{"certificate",security.value("certificate").toBool()},
             {"notice",panel->property("notice").toString()}};
-        if (expected=="trail.txt" || expected=="lake.png") {
+        if (expected=="trail.txt" || expected=="lake.png" || expected=="kit.bin" || expected=="badge.png") {
             QFile file(root+"received-"+expected);
             if (file.open(QIODevice::ReadOnly)) result.insert("digest",QString::fromLatin1(hash(file.readAll())));
         }
         const auto bytes=QJsonDocument(result).toJson(QJsonDocument::Compact);
         if (bytes!=last) {
+#ifdef Q_OS_WIN
+            // Windows 下正在读取的文件不能被原子替换。
+            static quint64 serial=0;
+            const auto name=QStringLiteral("result-%1-%2.json").arg(QCoreApplication::applicationPid())
+                .arg(++serial,8,10,QLatin1Char('0'));
+            write(name,bytes);
+#else
             write("result",bytes);
+#endif
             last=bytes;
         }
     });

@@ -80,8 +80,11 @@ ColumnLayout {
             required property var entry
             required property int index
             readonly property bool selected:inbox.ui.wide && inbox.ui.talking && !!entry.selected
-            readonly property string handle:entry.group?"":inbox.ui.handle(entry)
-            readonly property string title:entry.name+(handle?"  "+handle:"")
+            readonly property bool archived:chat.contactsReady && !entry.group && !entry.username
+            readonly property string name:!entry.group && (!entry.name || entry.name===entry.account) ?
+                (archived ? "旧会话" : "正在同步…") : entry.name||""
+            readonly property string handle:archived ? "已非好友" : entry.group?"":inbox.ui.handle(entry)
+            readonly property string title:name+(handle?"  "+handle:"")
             width:ListView.view.width
             leftPadding:16;rightPadding:16
             implicitHeight:Math.max(80,contentItem.implicitHeight+22)
@@ -98,13 +101,13 @@ ColumnLayout {
             }
             contentItem:RowLayout {
                 spacing:13
-                Avatar { t:inbox.t;visible:!card.entry.group;name:card.entry.name||"";glyph:card.entry.avatar||"";key:card.entry.key;online:!!card.entry.online;implicitWidth:52 }
+                Avatar { t:inbox.t;visible:!card.entry.group;name:card.name;glyph:card.entry.avatar||"";key:card.entry.key;online:!!card.entry.online;implicitWidth:52 }
                 GroupAvatar { t:inbox.t;visible:!!card.entry.group;faces:card.entry.faces||[];key:card.entry.key;name:card.entry.name||"";glyph:card.entry.avatar||"";implicitWidth:52 }
                 ColumnLayout {
                     Layout.fillWidth:true;spacing:4
                     RowLayout {
                         Layout.fillWidth:true
-                        Ink { Layout.fillWidth:true;bold:true;size:17;text:card.entry.name||"" }
+                        Ink { Layout.fillWidth:true;bold:true;size:17;text:card.name }
                         Glyph { symbol:"pin";tint:inbox.t.muted;visible:!!card.entry.pinned }
                         Glyph { symbol:"bell-off";tint:inbox.t.muted;visible:!!card.entry.muted }
                         MessageStatus { visible:!!card.entry.mark;mark:card.entry.mark||"";t:inbox.t;interactive:false;implicitWidth:18;implicitHeight:16 }

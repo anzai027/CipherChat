@@ -14,7 +14,8 @@ Rectangle {
     readonly property bool invited:group && !!chat.group.invited
     readonly property bool alone:group && !!chat.group.joined && (chat.group.members||[]).length<2
     readonly property bool limited:group && !invited && !alone && !chat.group.canSend
-    readonly property bool writable:ui.online && (group ? !!chat.group.canSend : ["verified","unverified"].includes(chat.trust))
+    readonly property bool writable:ui.online && (group ? !!chat.group.canSend :
+        chat.contactsReady && !ui.archived && ["verified","unverified"].includes(chat.trust))
     property string draftKey: ""
     property bool follow:true
     color:t.paper
@@ -79,14 +80,14 @@ Rectangle {
             RowLayout {
                 id:bar;anchors.fill:parent;anchors.margins:4;spacing:6
                 Hit { visible:!room.ui.wide;symbol:"back";label:"返回消息";onClicked:room.ui.home("chats") }
-                Avatar { t:room.t;visible:!room.group;key:room.ui.current;name:chat.title;glyph:room.person.avatar||"";implicitWidth:40;online:!!room.person.online;TapHandler { onTapped:room.ui.navigate("info") } }
+                Avatar { t:room.t;visible:!room.group;key:room.ui.current;name:room.ui.recipient;glyph:room.person.avatar||"";implicitWidth:40;online:!!room.person.online;TapHandler { onTapped:room.ui.navigate("info") } }
                 GroupAvatar { t:room.t;visible:room.group;name:chat.title;key:room.ui.current;faces:chat.group.faces||[];glyph:room.person.avatar||"";implicitWidth:40;TapHandler { onTapped:room.ui.navigate("info") } }
                 ColumnLayout {
                     Layout.fillWidth:true;spacing:1
-                    Ink { text:chat.title;size:17;bold:true;Layout.fillWidth:true }
+                    Ink { text:room.ui.recipient;size:17;bold:true;Layout.fillWidth:true }
                     Ink {
                         text:!room.ui.online ? "重新连接中" : room.group ? (chat.group.members||[]).length+" 位成员" :
-                              (chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线")+(room.handle?"  ·  "+room.handle:"")
+                              room.ui.archived ? "已非好友" : (chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线")+(room.handle?"  ·  "+room.handle:"")
                         elide:Text.ElideMiddle
                         color:chat.trust==="changed"?room.t.danger:(!room.group && chat.contact.online ? room.t.accent:room.t.muted);size:12;Layout.fillWidth:true
                     }
@@ -96,7 +97,7 @@ Rectangle {
             }
         }
         Hit {
-            visible:!room.group && ["changed","new","unverified"].includes(chat.trust);Layout.fillWidth:true
+            visible:!room.group && !room.ui.archived && ["changed","new","unverified"].includes(chat.trust);Layout.fillWidth:true
             rounding:0;soft:true;danger:chat.trust==="changed";symbol:"shield-check"
             text:chat.trust==="changed" ? "身份已变化，暂停发送" : chat.trust==="new" ? "首次聊天，请先确认对方设备" : "核对安全号码"
             onClicked:room.ui.navigate("verify")
@@ -153,14 +154,14 @@ Rectangle {
                         }
                         Avatar {
                             visible:!room.group && stream.height>265;Layout.alignment:Qt.AlignHCenter;t:room.t
-                            key:room.ui.current;name:chat.title;glyph:room.person.avatar||"";implicitWidth:66
+                            key:room.ui.current;name:room.ui.recipient;glyph:room.person.avatar||"";implicitWidth:66
                         }
-                        Ink { Layout.fillWidth:true;text:chat.title;bold:true;size:19;horizontalAlignment:Text.AlignHCenter }
+                        Ink { Layout.fillWidth:true;text:room.ui.recipient;bold:true;size:19;horizontalAlignment:Text.AlignHCenter }
                         Ink {
                             Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter
                             text:room.invited ? "邀请你加入群聊。加入后可以收到新消息。" :
                                 room.alone ? ((chat.group.offers||[]).length ? "正在等待好友接受邀请" : "邀请好友加入群聊") :
-                                !room.group && !room.writable ? "发送消息前，请先确认对方的设备。" : "还没有消息，打个招呼吧。"
+                                room.ui.archived ? "本机暂无聊天记录" : !room.group && !room.writable ? "发送消息前，请先确认对方的设备。" : "还没有消息，打个招呼吧。"
                             size:14;color:room.t.muted;wrapMode:Text.Wrap
                         }
                         Flow {
@@ -190,15 +191,21 @@ Rectangle {
             Rectangle { anchors.bottom:parent.bottom;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
         }
         Rectangle {
-            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote;color:room.t.panel
+            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote && !room.ui.archived;color:room.t.panel
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:14
                 Ink { id:quote;Layout.fillWidth:true;text:chat.recipientName+"  "+chat.quote;maximumLineCount:2;wrapMode:Text.Wrap;color:room.t.accent;size:14 }
                 Hit { symbol:"x";label:"取消回复";onClicked:chat.quoteMessage("","") }
             }
         }
+        Ink {
+            visible:room.ui.archived;Layout.fillWidth:true;padding:14
+            text:"已非好友，仅显示本机记录";size:14;color:room.t.muted
+            horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap
+            background:Rectangle { color:room.t.panel }
+        }
         Rectangle {
-            visible:!room.invited && !room.alone && !room.limited
+            visible:!room.ui.archived && !room.invited && !room.alone && !room.limited
             Layout.fillWidth:true;implicitHeight:input.implicitHeight+(room.compact?4:12);color:room.t.panel
             Rectangle { width:parent.width;height:1/Screen.devicePixelRatio;color:room.t.line }
             RowLayout {
