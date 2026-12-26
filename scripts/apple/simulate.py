@@ -159,19 +159,6 @@ class Client:
     def shot(self, name):
         sim("io", self.device, "screenshot", str(evidence/f"{self.role}-{name}.png"))
 
-    def landscape(self):
-        size = self.order("rotate", "wide")
-        if size["width"] <= size["height"]:
-            try:
-                size = self.wait(lambda x: x["width"] > x["height"])
-            except RuntimeError:
-                if (self.proc and self.proc.poll() is not None) or (self.path/"failed").exists():
-                    raise
-                print("SKIP iPad landscape not granted by this runtime")
-                return
-        print("iPad landscape", size["width"], size["height"])
-        self.shot("landscape")
-
     def configure(self, port):
         self.seq = 0
         order = self.path/"next"
@@ -316,6 +303,8 @@ def run(cert):
     del active[b.role]
     a = Client("phone", phones[0]["udid"], cert)
     exercise(a,b, b.reopen)
+    from rotate import turn
+    turn(b)
 
 
 def exercise(a,b, resume=None):
@@ -346,8 +335,6 @@ def exercise(a,b, resume=None):
     for client in (a,b):
         client.wait(lambda x: x["roomView"] and x["inboxView"] == x["wide"])
         client.shot("chat")
-        if client.role == "tablet" and getattr(client, "device", None):
-            client.landscape()
         client.order("page","info", lambda x: x["page"]=="info")
         client.wait(lambda x: x["detailsView"] and (x["width"] < 1130 or x["roomView"] and x["inboxView"]))
         client.shot("details")
@@ -405,6 +392,24 @@ def exercise(a,b, resume=None):
         client.order("expect", "周六去湖边走走？", lambda x: x["found"] and x["archived"] and not x["writable"])
         require(True,client.role+" former contact history readable, composer disabled")
         client.shot("archived")
+    a.order("request",b.id)
+    b.wait(lambda x:x["requests"]==1)
+    b.order("accept",a.id)
+    for client,other in ((a,b),(b,a)):
+        client.wait(lambda x:x["friends"]==1)
+        row=client.order("peer",other.id,lambda x:x["peer"]==other.id and x["writable"] and
+                         x["trust"]=="verified" and not x["archived"])
+        require(row["number"]==first["number"],client.role+" same verified contact after rejoining")
+    # 这里只注入系统通知，随后仍由客户端建立真实 TLS 连接。
+    b.order("path","lost",lambda x:x["state"]=="connecting")
+    b.order("path","ready",lambda x:x["state"]=="online" and x["id"]==b.id and x["friends"]==1)
+    b.order("audit",until=lambda x:x["tls"] and x["certificate"])
+    row=b.order("peer",a.id,lambda x:x["peer"]==a.id and x["writable"] and
+                x["trust"]=="verified" and x["roomView"] and x["inboxView"])
+    require(row["number"]==first["number"],"tablet TLS reconnect after injected path change, same safety number")
+    b.message(a,"已经到北门了。")
+    a.message(b,"看到了，我过来找你。")
+    b.shot("rejoined")
     if getattr(a,"device",None):
         for client in (b,a):
             client.acknowledge(True)

@@ -7,6 +7,7 @@
 #include <QSslSocket>
 #include <QtPlugin>
 #import <UIKit/UIKit.h>
+#import <Network/Network.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 
 Q_IMPORT_PLUGIN(QTlsBackendOpenSSL)
@@ -67,6 +68,9 @@ void Phone::appearance(int mode) {
     },Qt::QueuedConnection);
 }
 
+// iOS 在首次访问局域网时由系统弹出权限提示。
+bool Phone::needsLocal() const { return false; }
+void Phone::allowLocal() {}
 bool Phone::apple() const { return true; }
 qreal Phone::scale() const {
     const auto size=[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize;
@@ -150,21 +154,19 @@ void Guard::authenticate(bool enroll) {
     }];
 }
 
-#ifdef CIPHERCHAT_SIMULATOR
-void rotate(bool wide) {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class] ||
-            scene.activationState!=UISceneActivationStateForegroundActive) continue;
-        auto mask=wide ? UIInterfaceOrientationMaskLandscapeRight : UIInterfaceOrientationMaskPortrait;
-        auto *prefs=[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
-        [(UIWindowScene *)scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
-            qWarning("Orientation request failed (%ld)",long(error.code));
-        }];
-    }
+void Phone::attach() {
+    nw_path_monitor_t monitor=nw_path_monitor_create();
+    if (!monitor) return;
+    QPointer<Phone> owner=this;
+    nw_path_monitor_set_queue(monitor,dispatch_get_main_queue());
+    nw_path_monitor_set_update_handler(monitor,^(nw_path_t path) {
+        // 网络状态只通知已登录会话，首次连接仍以实际握手为准。
+        if (owner) owner->network(nw_path_get_status(path)!=nw_path_status_unsatisfied);
+    });
+    connect(this,&QObject::destroyed,[monitor] { nw_path_monitor_cancel(monitor); });
+    nw_path_monitor_start(monitor);
 }
-#endif
 
-void Phone::attach() {}
 void Phone::alert(const QString &) {}
 void Phone::dismiss() {}
 void Phone::selected(const QString &) {}

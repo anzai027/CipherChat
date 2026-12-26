@@ -38,6 +38,7 @@ Messenger::Messenger(const QString &path,bool archive)
     });
     reconnect.setSingleShot(true);
     connect(&reconnect,&QTimer::timeout,this,[this] {
+        ++attempts;
         credentials={{"mode","resume"},{"username",loginName},{"session",pack(ticket)}};
         login(host,port,ca,loginName);
         if (!phase) { credentials={}; ticket.clear(); }
@@ -110,7 +111,7 @@ void Messenger::login(QString host, quint16 port, QString ca, QString name) {
 void Messenger::loginAccount(QString host, quint16 port, QString ca, QString name, QString user,
                              QString password, bool create) {
     if (phase) return;
-    reconnect.stop(); attempts=0; ticket.clear(); closing=false;
+    reconnect.stop(); attempts=0; ticket.clear(); closing=false; waiting=false; switching=false;
     this->host=host; this->port=port; this->ca=ca; loginName=user;
     credentials = {{"username",user},{"password",password},{"mode",create ? "register" : "login"}};
     login(host,port,ca,name.isEmpty() ? user : name);
@@ -118,7 +119,7 @@ void Messenger::loginAccount(QString host, quint16 port, QString ca, QString nam
 }
 void Messenger::recoverAccount(QString host,quint16 port,QString ca,QString user,QString password,QString code) {
     if (phase) return;
-    reconnect.stop(); attempts=0; ticket.clear(); closing=false;
+    reconnect.stop(); attempts=0; ticket.clear(); closing=false; waiting=false; switching=false;
     this->host=host; this->port=port; this->ca=ca; loginName=user;
     recoveryStock=false;
     credentials={{"username",user},{"password",password},{"mode","recover"},{"recovery",code}};
@@ -843,7 +844,27 @@ bool Messenger::writePeer(QString type,const QString &account,QJsonObject fields
     if (accountSession) fields.insert("generation",people.value(account).value("generation"));
     return write(type,fields);
 }
+void Messenger::network(bool available) {
+    // 只有已登录且仍持有会话凭证的连接才可以恢复。
+    if (closing || ticket.isEmpty()) return;
+    if (!available && !waiting) {
+        waiting=true;
+        switching=true;
+        reconnect.stop();
+        if (phase) stop("network_offline",true);
+    } else if (available && waiting) {
+        waiting=false;
+        if (!phase) {
+            // 线路恢复后再关闭旧连接，避免断网时丢掉断开信号。
+            socket.abort();
+            reconnect.start(500<<std::min(attempts,4));
+        }
+    }
+}
 void Messenger::logout() {
+    if (waiting && !phase) socket.abort();
+    waiting=false;
+    switching=false;
     reconnect.stop();
     const bool request=phase==4 && !ticket.isEmpty();
     ticket.clear();
@@ -861,7 +882,7 @@ void Messenger::stop(const QString &reason,bool transient) {
     const auto blob=std::exchange(blobId,{});
     if (!blob.isEmpty()) emit blobResult("error",{{"id",blob},{"code","blob_disconnected"}});
     timer.stop();
-    socket.abort();
+    if (!waiting || !again) socket.abort();
     for (const auto &id : pending.keys()) emit result(id,false,reliable ? "delivery_unknown" : reason);
     for (const auto &id : drafts.keys()) emit result(id,false,reliable ? "draft_not_sent" : reason);
     pending.clear(); drafts.clear(); requests.clear(); held.clear(); people.clear(); conflicts.clear();
@@ -873,9 +894,11 @@ void Messenger::stop(const QString &reason,bool transient) {
     reliable=false; accountSession=false; queueStatus=false; recoveryStock=false;
     closing=false;
     if (again) {
-        reconnect.start(500<<std::min(attempts++,4));
+        if (!waiting) reconnect.start(500<<std::min(attempts,4));
         emit stopped("reconnecting");
     } else {
+        waiting=false;
+        switching=false;
         ticket.clear();
         emit stopped(reason);
     }
@@ -1017,6 +1040,9 @@ void Messenger::frame(const Message &message) {
     }
     if (message.type == "error") {
         const auto code = f.value("code").toString();
+        // 同一会话换网后，服务端可能还没收到旧连接的断开通知。
+        if (phase==3 && switching && !ticket.isEmpty() && code=="identity_conflict")
+            return stop(code,true);
         if (phase != 4) return stop(code);
         if (!groupQuery.id.isEmpty() && groupQuery.id==id) {
             if (groupQuery.type=="group_event" && groupQuery.upto==1) invitations.clear();
@@ -1104,7 +1130,7 @@ void Messenger::frame(const Message &message) {
         }
         probe::point("client.online");
         phase = 4;
-        ticket=unpack(f.value("session")); attempts=0;
+        ticket=unpack(f.value("session")); attempts=0; switching=false;
         reliable=f.value("reliable").toBool();
         queueStatus=accountSession && reliable && f.value("queue_status").toBool();
         lookup=QDeadlineTimer(1000);

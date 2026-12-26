@@ -76,7 +76,7 @@ ColumnLayout {
             Ink { Layout.fillWidth:true;wrapMode:Text.Wrap;size:13;visible:!page.initial && page.mode===2 && !page.saved;text:"更改地址、端口或根证书将使用独立的本机资料。";color:page.t.muted }
             Hit { Layout.fillWidth:true;text:page.initial ? "保存并继续" : "保存连接";solid:true;enabled:!phone.busy && !!page.fingerprint && (page.mode!==2 || (!!address.text.trim() && !!port.text));onClicked:phone.configure(page.mode,address.text,Number(port.text)) }
             Hit {
-                Layout.fillWidth:true;text:phone.busy?"正在验证…":"验证已保存的连接"
+                Layout.fillWidth:true;text:phone.busy?"正在验证…":phone.needsLocal?"允许访问局域网":"验证已保存的连接"
                 visible:page.saved;enabled:!phone.busy
                 onClicked:{ page.result="";page.ui.blur();phone.probe() }
             }

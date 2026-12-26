@@ -44,7 +44,7 @@ target_include_directories(cipherchat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${c
 target_link_libraries(cipherchat PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql Qt6::Concurrent
     apple_tls "${deps}/lib/libcipherchat_crypto.a" "${deps}/lib/libsodium.a" ZXing::ZXing
     "-framework UIKit" "-framework LocalAuthentication" "-framework PhotosUI"
-    "-framework UniformTypeIdentifiers" "-framework Security" "-framework SystemConfiguration")
+    "-framework Network" "-framework UniformTypeIdentifiers" "-framework Security" "-framework SystemConfiguration")
 qt_import_plugins(cipherchat EXCLUDE_BY_TYPE tls INCLUDE Qt6::QSQLiteDriverPlugin)
 qt_add_resources(cipherchat shared PREFIX "/" FILES ${shared_views})
 file(GLOB pages CONFIGURE_DEPENDS "${mobile}/*.qml")

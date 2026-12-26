@@ -40,6 +40,7 @@ Flickable {
 
     function submit() {
         if (busy) return
+        if (phone.needsLocal) { ui.blur(); phone.allowLocal(); return }
         if (!user.text.trim() || !password.text || (mode===1 && !name.text.trim())) return ui.hint("请填好账号信息")
         if (!chat.validUsername(user.text)) return ui.hint("用户名需为 3 至 24 位字母、数字或下划线")
         if (chat.passwordIssue(password.text)) return ui.hint("密码需为 12 至 256 字节")
@@ -114,7 +115,11 @@ Flickable {
             onActiveFocusChanged:gate.reveal(this);onAccepted:gate.submit()
         }
         Ink { visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;text:chat.problem;color:gate.t.danger;size:14 }
-        Hit { Layout.fillWidth:true;solid:true;implicitHeight:Math.max(54,contentItem.implicitHeight+18);enabled:!gate.busy;text:gate.busy ? "正在连接…" : ["登录","注册","确认恢复"][gate.mode];onClicked:gate.submit() }
+        Ink {
+            visible:phone.needsLocal;Layout.fillWidth:true;wrapMode:Text.Wrap;size:14;color:gate.t.muted
+            text:"当前服务器在本地网络。请允许访问附近的设备后再连接，也可以在下方切换服务器。"
+        }
+        Hit { Layout.fillWidth:true;solid:true;implicitHeight:Math.max(54,contentItem.implicitHeight+18);enabled:!gate.busy;text:gate.busy ? "正在连接…" : phone.needsLocal?"允许访问局域网":["登录","注册","确认恢复"][gate.mode];onClicked:gate.submit() }
         Flow {
             Layout.fillWidth:true;spacing:4
             Hit { enabled:!gate.busy;text:gate.mode===0 ? "创建账号" : "返回登录";onClicked:gate.switchTo(gate.mode===0 ? 1 : 0) }

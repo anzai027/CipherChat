@@ -278,19 +278,27 @@ Rectangle {
     Component {
         id:search
         ColumnLayout {
+            id:results
+            readonly property bool current:!!chat.keyword && chat.keyword===word.text.trim()
             Field { id:word;Layout.fillWidth:true;placeholderText:"搜索本机聊天记录";maximumLength:256;onAccepted:find.clicked() }
             Hit { id:find;text:"搜索";enabled:!!word.text.trim() && !chat.looking;Layout.fillWidth:true;solid:true;onClicked:{Qt.inputMethod.hide();chat.searchHistory(word.text)} }
-            Paragraph { text:chat.looking?"正在查找…":chat.searchFailed?"查找失败":chat.matches.length?"找到 "+chat.matches.length+" 条":"未找到记录";visible:!!chat.keyword }
+            Paragraph {
+                visible:results.current
+                text:chat.looking?"正在查找…":chat.searchFailed?"查找失败":chat.matches.length ?
+                    "本页找到 "+chat.matches.length+" 条" : chat.moreMatches ? "本页没有匹配，还有更早的记录" : "本页没有匹配，已查到最早记录"
+            }
             Repeater {
-                model:chat.matches
+                model:results.current && !chat.looking && !chat.searchFailed ? chat.matches : []
                 delegate: MenuRow {
                     required property var modelData
                     required property int index
-                    text:modelData.sender+"  "+(modelData.time||"");detail:(modelData.body||"").slice(0,120)
+                    text:modelData.mine?"我":modelData.sender||details.ui.recipient
+                    tail:modelData.time||""
+                    detail:chat.excerpt(modelData.body||"",chat.keyword).text
                     onClicked:if(chat.openHit(word.text,index))details.ui.navigate("")
                 }
             }
-            Hit { visible:chat.moreMatches;text:"继续查找";Layout.fillWidth:true;onClicked:chat.searchHistory(word.text,true) }
+            Hit { visible:results.current && chat.moreMatches && !chat.looking;text:"继续查找";Layout.fillWidth:true;onClicked:chat.searchHistory(word.text,true) }
         }
     }
     Component {

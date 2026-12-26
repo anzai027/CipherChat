@@ -15,6 +15,7 @@ class Phone final : public QObject {
     Q_PROPERTY(qreal scale READ scale NOTIFY changed)
     Q_PROPERTY(bool reduced READ reduced NOTIFY changed)
     Q_PROPERTY(bool notifications READ notifications NOTIFY changed)
+    Q_PROPERTY(bool needsLocal READ needsLocal NOTIFY changed)
     Q_PROPERTY(QString host READ host CONSTANT)
     Q_PROPERTY(int port READ port CONSTANT)
     Q_PROPERTY(int mode READ mode CONSTANT)
@@ -41,6 +42,8 @@ public:
     qreal scale() const;
     bool reduced() const;
     bool notifications() const;
+    bool needsLocal() const;
+    Q_INVOKABLE void allowLocal();
     int available() const;
     bool busy() const { return !task.isEmpty(); }
     bool pending() const { return task=="pending"; }
@@ -61,6 +64,7 @@ public:
     Q_INVOKABLE int level() const;
     void selected(const QString &uri);
     void protect();
+    void network(bool available);
 signals:
     void changed();
     void resized();

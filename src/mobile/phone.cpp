@@ -182,9 +182,14 @@ void Phone::configure(int type,QString address,int number) {
     emit reload();
 }
 
+void Phone::network(bool available) {
+    if (panel) panel->network(available);
+}
+
 void Phone::login(QString user,QString password,QString name,int action,QString code) {
     if (!panel || guard.locked() || busy()) return;
     if (host().isEmpty() || certificate().isEmpty() || !QFile::exists(certificate())) return emit toast("请先在连接设置中选择服务器和证书");
+    if (needsLocal()) return allowLocal();
     if (action==2) panel->recoverAccount(host(),port(),certificate(),user,password,code);
     else panel->loginAccount(host(),port(),certificate(),name,user,password,action==1);
 }
@@ -192,6 +197,7 @@ void Phone::probe() {
     if (guard.locked() || busy()) return;
     const auto roots=QSslCertificate::fromData(rootCertificate(certificate()));
     if (roots.isEmpty() || host().isEmpty()) return emit toast("请先设置公开根证书");
+    if (needsLocal()) return allowLocal();
     auto *socket=new QSslSocket(this);
     auto config=QSslConfiguration::defaultConfiguration();
     config.setCaCertificates(roots);

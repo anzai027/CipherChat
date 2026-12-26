@@ -87,6 +87,7 @@ public:
     bool moreMatches() const { return searchCursor>0; }
     bool isReading() const { return reading; }
     void setReading(bool value);
+    void network(bool available);
     void suspend();
     Q_INVOKABLE void audit();
     Q_INVOKABLE void resetForm();

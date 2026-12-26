@@ -636,6 +636,9 @@ void Panel::suspend() {
     cancelFile();
 }
 
+void Panel::network(bool available) {
+    QMetaObject::invokeMethod(worker,[this,available]{wire->network(available);});
+}
 void Panel::setReading(bool value) {
     reading=value && !suspended;
     if (reading) seen();

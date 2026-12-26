@@ -41,6 +41,7 @@ public:
     void groupSettings(const QString &room,bool pinned,bool muted);
     bool groupClear(const QString &room);
     void logout();
+    void network(bool available);
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
     QJsonArray cachedContacts() { return history ? history->contacts() : QJsonArray{}; }
@@ -166,6 +167,8 @@ private:
     quint16 port=0;
     int attempts=0;
     bool closing=false;
+    bool waiting=false;
+    bool switching=false;
     bool reliable = false;
     bool accountSession = false;
     bool queueStatus = false;

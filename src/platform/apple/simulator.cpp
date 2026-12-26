@@ -250,12 +250,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
                 pin.fill(QChar::Null);
                 pin.clear();
             }
-#ifdef Q_OS_IOS
-            else if (op=="rotate") {
-                extern void rotate(bool wide);
-                rotate(arg=="wide");
-            }
-#endif
+            else if (op=="path") phone->network(arg=="ready");
             else write("failed","operation");
         }
         const auto row=panel->groups().value(0).toMap();
