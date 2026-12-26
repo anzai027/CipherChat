@@ -6,6 +6,7 @@ Column {
     id:post
     required property var dataRow
     required property var ui
+    property bool mini:false
     readonly property var t:ui.colors
     readonly property var row:dataRow
     readonly property bool mine:!!row.mine
@@ -21,7 +22,7 @@ Column {
     Timer { id:clear;interval:1150;onTriggered:post.focused=false }
     signal jump(int index)
     spacing:4
-    topPadding:row.joinedAbove ? 0 : 5
+    topPadding:mini || row.joinedAbove ? 0 : 5
 
     function actions() {
         const entry=row
@@ -51,7 +52,23 @@ Column {
         Ink { text:"未读消息";size:12;color:post.t.accent;bold:true }
         Rectangle { Layout.fillWidth:true;implicitHeight:1;color:Qt.alpha(post.t.accent,0.23) }
     }
+    Rectangle {
+        visible:post.mini
+        x:post.mine ? post.width-width-12 : 12
+        width:Math.min(post.width-24,line.implicitWidth+24)
+        height:line.implicitHeight+4;radius:height/2
+        color:post.mine ? post.t.sent : post.t.received
+        Ink {
+            id:line
+            anchors.centerIn:parent;width:parent.width-24
+            size:14;maximumLineCount:1
+            text:!post.mini?"":(post.group?(post.row.sender||"群成员")+" · ":"")+
+                (post.row.file?(post.photo?"图片 · ":"文件 · "):"")+(post.row.body||"").replace(/[\r\n]+/g," ")
+        }
+        TapHandler { onTapped:post.ui.blur() }
+    }
     Item {
+        visible:!post.mini
         width:post.width
         height:bubble.height
         Avatar {

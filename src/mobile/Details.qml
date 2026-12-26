@@ -58,7 +58,7 @@ Rectangle {
     function memberAction(person) {
         if (!person || person.account===chat.profile.account) return
         const id=person.account
-        const name=person.name || person.username || "成员"
+        const name=(person.name || person.username || "成员")+(person.username?" @"+person.username:"")
         const room=chat.peer
         function update(op,verb) {
             ui.ask(verb+"？","请确认对「"+name+"」执行此操作。",verb,()=>{
@@ -79,7 +79,8 @@ Rectangle {
     }
     function contactAction(op,verb) {
         const id=chat.peer
-        ui.ask(verb+"？","对「"+chat.title+"」执行此操作。",verb,()=>{if (chat.peer===id) {chat.relate(id,op);ui.home("people")}})
+        const name=ui.recipient+(chat.contact.username?" @"+chat.contact.username:"")
+        ui.ask(verb+"？","对「"+name+"」执行此操作。",verb,()=>{if (chat.peer===id) {chat.relate(id,op);ui.home("people")}})
     }
     Component.onCompleted:open()
     onPageChanged:if (scroll) open()
@@ -136,6 +137,21 @@ Rectangle {
     }
     component MenuRow: ChoiceRow { Layout.fillWidth:true;leftPadding:8;rightPadding:6;arrow:!danger }
     component Title: Ink { Layout.fillWidth:true;size:18;bold:true;wrapMode:Text.Wrap }
+    component Lookup: Field {
+        id:lookup
+        property var people: []
+        readonly property string query:text.trim().toLowerCase()
+        readonly property var hits:query ? people.filter(person=>{
+            const user=(person.username||"").toLowerCase()
+            return query.startsWith("@") ? user.includes(query.slice(1)) :
+                user.includes(query) || (person.name||"").toLowerCase().includes(query)
+        }) : people
+        Layout.fillWidth:true;symbol:"search";rightPadding:clearer.visible?50:14
+        inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+        onAccepted:details.ui.blur()
+        Hit { id:clearer;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+            symbol:"x";label:"清空搜索";visible:!!lookup.text;onClicked:{lookup.clear();details.ui.blur()} }
+    }
     component Portrait: ColumnLayout {
         id:photo
         property string key
@@ -173,12 +189,20 @@ Rectangle {
             MenuRow { visible:details.editor;symbol:"square-pen";text:"编辑群资料";onClicked:details.ui.navigate("edit") }
             MenuRow { visible:details.editor;symbol:"plus";text:"邀请好友";onClicked:details.ui.navigate("invite") }
             MenuRow { visible:details.group;symbol:"sync";text:"同步成员";onClicked:chat.groupAction("sync") }
+            Lookup {
+                id:members
+                people:details.group ? (chat.group.members||[]).concat(chat.group.pending||[]) : []
+                visible:details.group && (people.length>=3 || !!text)
+                placeholderText:"搜索群成员"
+            }
+            Paragraph { visible:members.visible && !members.hits.length;text:"没有找到匹配的成员" }
             Repeater {
-                model:details.group ? (chat.group.members||[]).concat(chat.group.pending||[]) : []
+                model:members.hits
                 delegate:MenuRow {
                     required property var modelData
                     text:modelData.name||modelData.username||"群成员";face:"p/"+modelData.account;badge:modelData.avatar||""
-                    detail:modelData.invited?"等待接受邀请":modelData.account===chat.profile.account?"我":modelData.trust==="changed"?"设备已变化":modelData.trust==="verified"?"已核验":"未核验"
+                    detail:(modelData.username?"@"+modelData.username+"  ·  ":"")+
+                        (modelData.invited?"等待接受邀请":modelData.account===chat.profile.account?"我":modelData.trust==="changed"?"设备已变化":modelData.trust==="verified"?"已核验":"未核验")
                     tail:modelData.role==="owner"?"群主":modelData.role==="admin"?"管理员":""
                     onClicked:details.memberAction(modelData)
                 }
@@ -269,7 +293,7 @@ Rectangle {
                     face:"p/"+modelData.account;text:modelData.name||"群成员";badge:modelData.avatar||""
                     tail:modelData.progress===3?"已读":modelData.progress===2?"已送达":modelData.state||"待确认"
                     arrow:modelData.progress===0 || modelData.progress===1
-                    detail:arrow?"点按重试":""
+                    detail:[modelData.username?"@"+modelData.username:"",arrow?"点按重试":""].filter(Boolean).join("  ·  ")
                     onClicked:if(arrow)chat.retryTarget(modelData.id)
                 }
             }
@@ -322,14 +346,21 @@ Rectangle {
                 }
             }
             Paragraph { text:"邀请前请先核验好友的设备。";visible:!form.editing }
+            Lookup {
+                id:contacts
+                people:form.editing ? [] : chat.groupFriends.filter(person=>!form.adding ||
+                    (!(chat.group.members||[]).some(p=>p.account===person.account) && !(chat.group.offers||[]).includes(person.account)))
+                visible:!form.editing && (people.length>=3 || !!text)
+                placeholderText:"搜索可邀请的好友"
+            }
+            Paragraph { visible:!form.editing && !contacts.hits.length;text:contacts.query?"没有找到匹配的好友":"暂无可邀请的好友" }
             Repeater {
-                model:form.editing?[]:chat.groupFriends
+                model:contacts.hits
                 delegate:MenuRow {
                     required property var modelData
                     readonly property string account:modelData.account
                     readonly property bool trusted:details.available.includes(account)
                     readonly property bool picked:details.chosen.includes(account)
-                    visible:!form.adding || (!(chat.group.members||[]).some(p=>p.account===account) && !(chat.group.offers||[]).includes(account))
                     text:modelData.name||"";face:"p/"+account;badge:modelData.avatar||""
                     detail:details.ui.handle(modelData)
                     tail:trusted ? picked?"已选择":"选择":"去核验"

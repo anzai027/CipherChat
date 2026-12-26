@@ -8,7 +8,10 @@ Rectangle {
     readonly property var ui:ApplicationWindow.window
     readonly property var t:ui.colors
     readonly property bool group:chat.groupSelected
-    readonly property bool compact:height<220 && phone.available>0
+    readonly property bool compact:height<220 && (phone.available>0 || ui.inset>0)
+    readonly property bool mini:compact && height<Math.max(114,78+phone.scale*28)
+    readonly property bool progress:phone.pending || !!chat.fileStatus
+    readonly property bool check:!group && !ui.archived && ["changed","new","unverified"].includes(chat.trust)
     readonly property var person:group ? chat.group : chat.contact
     readonly property string handle:group?"":ui.handle(person)
     readonly property bool invited:group && !!chat.group.invited
@@ -43,20 +46,22 @@ Rectangle {
             latest()
         }
     }
-    function switchTo() {
-        if (draftKey===ui.current) return
-        if (draftKey && message.text) ui.drafts.set(draftKey,message.text)
-        draftKey=ui.current
-        message.text=ui.drafts.get(draftKey)||""
-        latest()
-    }
-    Component.onCompleted: switchTo()
-    Component.onDestruction: {
+    function remember() {
         if (ui && !guard.locked && ui.session && draftKey) {
             if (message.text) ui.drafts.set(draftKey,message.text)
             else ui.drafts.delete(draftKey)
         }
     }
+    function switchTo() {
+        if (draftKey===ui.current) return
+        remember()
+        draftKey=ui.current
+        message.text=ui.drafts.get(draftKey)||""
+        ui.drafts.delete(draftKey)
+        latest()
+    }
+    Component.onCompleted: switchTo()
+    Component.onDestruction: remember()
     Connections {
         target:room.ui
         function onCurrentChanged(){room.switchTo()}
@@ -67,7 +72,7 @@ Rectangle {
     Connections {
         target:chat
         function onGroupSent(id,text,ok) {
-            if (ok && chat.peer===id && text===message.text) {message.clear();room.latest()}
+            if (ok && room.group && chat.peer===id && text===message.text) {message.clear();room.latest()}
         }
         function onLocated(index,id,author,offset,length) { Qt.callLater(()=>room.jump(index)) }
     }
@@ -97,7 +102,7 @@ Rectangle {
             }
         }
         Hit {
-            visible:!room.group && !room.ui.archived && ["changed","new","unverified"].includes(chat.trust);Layout.fillWidth:true
+            visible:room.check && !(room.mini && chat.trust==="unverified");Layout.fillWidth:true
             rounding:0;soft:true;danger:chat.trust==="changed";symbol:"shield-check"
             text:chat.trust==="changed" ? "身份已变化，暂停发送" : chat.trust==="new" ? "首次聊天，请先确认对方设备" : "核对安全号码"
             onClicked:room.ui.navigate("verify")
@@ -112,7 +117,7 @@ Rectangle {
         ListView {
             id:stream
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-            topMargin:room.compact?2:8;bottomMargin:room.compact?3:10;spacing:3;model:chat.messages
+            topMargin:room.compact?2:8;bottomMargin:room.mini?1:room.compact?3:10;spacing:3;model:chat.messages
             boundsBehavior:Flickable.StopAtBounds
             add: Transition {
                 enabled: !room.t.reduced && !chat.detached
@@ -132,6 +137,7 @@ Rectangle {
             delegate: Post {
                 required property var entry
                 ui:room.ui
+                mini:room.mini
                 width:stream.width
                 dataRow:entry
                 onJump:index=>room.jump(index)
@@ -181,7 +187,7 @@ Rectangle {
             }
         }
         Rectangle {
-            visible:phone.pending || !!chat.fileStatus;Layout.fillWidth:true;implicitHeight:Math.max(54,transfer.implicitHeight+6);color:room.t.panel
+            visible:room.progress && !room.mini;Layout.fillWidth:true;implicitHeight:Math.max(54,transfer.implicitHeight+6);color:room.t.panel
             RowLayout {
                 id:transfer;anchors.fill:parent;anchors.leftMargin:14
                 Ink { Layout.fillWidth:true;text:phone.pending ? (room.ui.online?"文件尚未发送":"等待恢复连接，文件尚未发送") : chat.fileStatus;size:13;wrapMode:Text.Wrap }
@@ -191,7 +197,7 @@ Rectangle {
             Rectangle { anchors.bottom:parent.bottom;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
         }
         Rectangle {
-            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote && !room.ui.archived;color:room.t.panel
+            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote && !room.ui.archived && !room.mini;color:room.t.panel
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:14
                 Ink { id:quote;Layout.fillWidth:true;text:chat.recipientName+"  "+chat.quote;maximumLineCount:2;wrapMode:Text.Wrap;color:room.t.accent;size:14 }
@@ -206,11 +212,15 @@ Rectangle {
         }
         Rectangle {
             visible:!room.ui.archived && !room.invited && !room.alone && !room.limited
-            Layout.fillWidth:true;implicitHeight:input.implicitHeight+(room.compact?4:12);color:room.t.panel
+            Layout.fillWidth:true;implicitHeight:input.implicitHeight+(room.mini?2:room.compact?4:12);color:room.t.panel
             Rectangle { width:parent.width;height:1/Screen.devicePixelRatio;color:room.t.line }
+            Rectangle { visible:room.mini && room.progress;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
             RowLayout {
                 id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
-                Hit { symbol:"paperclip";label:"附件";Layout.alignment:Qt.AlignBottom;enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
+                Hit { visible:room.mini && room.check && chat.trust==="unverified";symbol:"shield-check";label:"核对安全号码";soft:true;onClicked:room.ui.navigate("verify") }
+                Hit { visible:room.mini && room.progress;symbol:"file";label:"查看文件进度";soft:true;onClicked:room.ui.blur() }
+                Hit { visible:room.mini && !!chat.quote;text:"回复中";symbol:"x";label:"取消回复";soft:true;onClicked:chat.quoteMessage("","") }
+                Hit { visible:!room.mini || !room.progress;symbol:"paperclip";label:"附件";Layout.alignment:Qt.AlignBottom;enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
                     onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]],"发送给 "+chat.title,room.handle) }
                 ScrollView {
                     Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+23,Math.max(room.compact?46:62,Math.min(128,room.height*0.33))))
@@ -228,7 +238,7 @@ Rectangle {
                         textFormat:TextEdit.PlainText
                         selectByMouse:true
                         color:room.t.ink;placeholderTextColor:room.t.muted
-                        font.pixelSize:16*phone.scale;wrapMode:TextEdit.Wrap;leftPadding:14;rightPadding:14;topPadding:11;bottomPadding:11
+                        font.pixelSize:16*phone.scale;wrapMode:TextEdit.Wrap;leftPadding:14;rightPadding:14;topPadding:room.mini?7:11;bottomPadding:topPadding
                         background:null
                         inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                         Accessible.name:"输入消息"

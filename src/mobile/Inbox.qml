@@ -8,10 +8,26 @@ ColumnLayout {
     readonly property var ui: ApplicationWindow.window
     readonly property var t: ui.colors
     property date today:new Date()
+    readonly property string title:({unread:"未读",groups:"群聊",muted:"静音"})[ui.scope] || "消息"
+    readonly property bool filtered:!!ui.scope
+    function choose() {
+        const app=ui
+        const items=[["","全部消息","message-circle"],["unread","未读消息","unread"],
+                     ["groups","群聊","users"],["muted","已静音","bell-off"]]
+        app.menu(items.map(item=>[app.scope===item[0]?"tick":item[2],item[1],()=>app.scope=item[0]]),"筛选会话")
+    }
+    Connections {
+        target:inbox.ui
+        function onScopeChanged() { chat.filter(search.text,inbox.ui.scope);stream.positionViewAtBeginning() }
+        function onSearchingChanged() {
+            if (inbox.ui.searching) search.forceActiveFocus()
+            else { search.clear();inbox.ui.blur() }
+        }
+    }
     spacing:0
     Connections {
         target:inbox.ui
-        function onFindChat(){search.visible=true;search.forceActiveFocus();search.selectAll()}
+        function onFindChat(){inbox.ui.searching=true;search.forceActiveFocus();search.selectAll()}
     }
     function step(direction) {
         if (!stream.count) return
@@ -55,19 +71,35 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth:true;Layout.leftMargin:18;Layout.rightMargin:14;Layout.topMargin:10;Layout.bottomMargin:9;spacing:8
         Brand { t:inbox.t;implicitWidth:34 }
-        Ink { Layout.fillWidth:true;text:"消息";size:25;bold:true }
-        Hit { symbol:search.visible?"x":"search";label:search.visible?"关闭搜索":"搜索会话";onClicked:{
-            search.visible=!search.visible
-            if (search.visible) search.forceActiveFocus()
-            else { search.clear(); Qt.inputMethod.hide() }
-        }}
+        ItemDelegate {
+            id:folder
+            Layout.fillWidth:true;Layout.minimumWidth:0;implicitHeight:Math.max(48,contentItem.implicitHeight+4)
+            padding:0;focusPolicy:Qt.NoFocus
+            Accessible.name:"筛选会话，当前为"+(inbox.filtered?inbox.title:"全部消息")
+            background:Rectangle { radius:16;color:folder.down?inbox.t.pressed:"transparent" }
+            contentItem:RowLayout {
+                spacing:3
+                Ink { text:inbox.title;size:24;bold:true;color:inbox.filtered?inbox.t.accent:inbox.t.ink;Layout.minimumWidth:0 }
+                Glyph { symbol:"chevron-right";rotation:90;tint:inbox.filtered?inbox.t.accent:inbox.t.muted;implicitWidth:18;implicitHeight:18 }
+                Item { Layout.fillWidth:true }
+            }
+            onClicked:inbox.choose()
+        }
+        Hit { symbol:search.visible?"x":"search";label:search.visible?"关闭搜索":"搜索会话"
+            onClicked:inbox.ui.searching=!inbox.ui.searching }
         Hit { symbol:"square-pen";label:"新建会话";soft:true;onClicked:inbox.ui.home("people") }
     }
     Field {
-        id:search;visible:false
+        id:search;visible:inbox.ui.searching
         Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;Layout.bottomMargin:6
-        placeholderText:"搜索会话";symbol:"search"
-        onTextChanged:chat.filter(text)
+        placeholderText:inbox.filtered?"搜索"+inbox.title+"会话":"搜索会话";symbol:"search"
+        inputMethodHints:Qt.ImhNoFullscreen | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+        onTextChanged:chat.filter(text,inbox.ui.scope)
+        onAccepted:{
+            const hit=stream.count===1?chat.filtered(text,0):null
+            if (hit && (hit.room || hit.account)) inbox.ui.talk(hit.room||hit.account,!!hit.group)
+            else inbox.ui.blur()
+        }
     }
     ListView {
         id:stream
@@ -145,16 +177,18 @@ ColumnLayout {
             }
         }
         Column {
-            anchors.centerIn:parent;spacing:12;visible:stream.count===0
+            anchors.centerIn:parent;spacing:12;visible:stream.count===0 && height<=stream.height
             width:parent.width-24
             Rectangle {
                 anchors.horizontalCenter:parent.horizontalCenter
-                width:76;height:76;radius:38;color:inbox.t.wash
+                width:76;height:76;radius:38;color:inbox.t.wash;visible:stream.height>=260
                 Glyph { anchors.centerIn:parent;symbol:search.text ? "search" : "message-circle";tint:inbox.t.accent;width:36;height:36 }
             }
-            Ink { anchors.horizontalCenter:parent.horizontalCenter;text:search.text ? "没有找到会话":"还没有会话";bold:true;size:19 }
-            Ink { width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;size:14;color:inbox.t.muted;text:search.text?"试试昵称或用户名":"添加好友，开始第一次加密聊天" }
-            Hit { anchors.horizontalCenter:parent.horizontalCenter;visible:!search.text;text:"添加好友";solid:true;onClicked:inbox.ui.home("people") }
+            Ink { width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;bold:true;size:19
+                text:search.text?"没有找到会话":inbox.ui.scope==="unread"?"没有未读消息":inbox.ui.scope==="groups"?"还没有群聊":inbox.ui.scope==="muted"?"没有静音会话":"还没有会话" }
+            Ink { visible:!inbox.filtered;width:parent.width;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;size:14;color:inbox.t.muted;text:search.text?"试试昵称或用户名":"添加好友，开始第一次加密聊天" }
+            Hit { anchors.horizontalCenter:parent.horizontalCenter;visible:!search.text;text:inbox.filtered?"查看全部消息":"添加好友";solid:true
+                onClicked:if(inbox.filtered)inbox.ui.scope="";else inbox.ui.home("people") }
         }
     }
 }

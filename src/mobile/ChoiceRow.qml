@@ -36,6 +36,6 @@ ItemDelegate {
             Ink { visible: !!text; text: row.detail; size: 13; color: row.tone.muted; Layout.fillWidth: true; wrapMode: Text.Wrap }
         }
         Ink { visible: !!text; text: row.tail; color: row.tone.accent; size: 13; Layout.maximumWidth: row.width*0.36 }
-        Glyph { visible: row.arrow; symbol: "chevron-right"; tint: row.tone.muted; width: 17; height: 17 }
+        Glyph { visible: row.arrow; symbol: "chevron-right"; tint: row.tone.muted; implicitWidth: 17; implicitHeight: 17 }
     }
 }

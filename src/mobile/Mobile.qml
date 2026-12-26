@@ -16,6 +16,8 @@ ApplicationWindow {
     property alias colors: colors
     property alias prefs: prefs
     property string section: "chats"
+    property string scope: ""
+    property bool searching: false
     property string page: ""
     property var trail: []
     property bool talking: false
@@ -118,15 +120,18 @@ ApplicationWindow {
     }
     function home(tab) {
         if (phone.pending) phone.resume(true)
+        if (!talking || tab!=="chats") scope=""
+        searching=false
         trail=[]
         page=""
         talking=false
         section=tab
-        chat.filter("")
+        chat.filter("",scope)
         blur()
     }
     function talk(id,group) {
         if (!id || !online) return
+        searching=false
         if (group) chat.selectGroup(id)
         else chat.select(id)
         section="chats"
@@ -150,15 +155,17 @@ ApplicationWindow {
         blur()
         sheet.open()
     }
-    function back() {
+    function back(system) {
         if (viewer.visible) viewer.close()
         else if (confirm.visible) confirm.close()
         else if (sheet.visible) sheet.close()
-        else if (Qt.inputMethod.visible || phone.available>0) blur()
+        else if (phone.available>0 || (!system && Qt.inputMethod.visible)) blur()
         else if (guard.locked) phone.minimize()
         else if (page) pop()
         else if (!session && surface.item && surface.item.mode) surface.item.mode=0
         else if (talking) home("chats")
+        else if (searching) searching=false
+        else if (scope) scope=""
         else if (section!=="chats") home("chats")
         else phone.minimize()
     }
@@ -170,6 +177,7 @@ ApplicationWindow {
             if (guard.locked) {
                 confirm.close(); sheet.close(); viewer.close()
                 drafts.clear(); page=""; trail=[];options=[];callback=null
+                searching=false;scope="";chat.filter("")
                 heading="";snippet="";prompt="";question="";selection=null
                 hideNote.stop(); note.text=""
                 Qt.inputMethod.hide()
@@ -178,7 +186,7 @@ ApplicationWindow {
     }
     Connections {
         target: phone
-        function onBack() { app.back() }
+        function onBack() { app.back(true) }
         function onToast(text) { app.hint(text) }
         function onDisplay(source,name,previous,next) { viewer.show(source,name,previous,next) }
     }
@@ -188,11 +196,15 @@ ApplicationWindow {
             if (text!=="已另存一份" && text!=="已保存到本机") app.hint(text)
         }
         function onBanner(text) { if (app.active && !guard.locked) app.hint(text) }
+        function onGroupSent(id,text,ok) {
+            const name="g/"+id
+            if (ok && app.drafts.get(name)===text) app.drafts.delete(name)
+        }
         function onRoomCreated(room) { app.talk(room,true) }
         function onChanged() {
             if (chat.state==="online") app.session=true
             if (chat.state==="offline" && app.session) {
-                app.session=false
+                app.session=false;app.scope=""
                 app.home("chats"); drafts.clear(); sheet.close(); confirm.close(); viewer.close()
             }
         }
@@ -306,8 +318,9 @@ ApplicationWindow {
         exit: Transition { NumberAnimation { property:"opacity";to:0;duration:app.colors.press } }
         onClosed: app.callback=null
         background: Rectangle { color:colors.panel;radius:26 }
-        onAboutToShow:contentItem.contentY=0
+        onAboutToShow:confirmation.contentY=0
         contentItem:Flickable {
+            id:confirmation
             clip:true;contentHeight:dialog.implicitHeight;boundsBehavior:Flickable.StopAtBounds
             ScrollBar.vertical:ScrollBar {}
             ColumnLayout {

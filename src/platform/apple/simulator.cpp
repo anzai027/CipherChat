@@ -169,7 +169,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
     });
     const auto role=qEnvironmentVariable("CIPHERCHAT_CASE").section('-',0,0);
     static QPointer<Service> local;
-    if (role=="phone" && !local) {
+    if (role=="tablet" && !local) {
         auto *service=new Service(folder());
         local=service;
         service->setParent(qApp);
@@ -250,7 +250,23 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
                 pin.fill(QChar::Null);
                 pin.clear();
             }
+            else if (op=="scope") {
+                if (!window->setProperty("scope",arg)) write("failed","folder");
+            }
             else if (op=="path") phone->network(arg=="ready");
+            else if (op=="draft" || op=="checkDraft") {
+                auto *room=window->findChild<QQuickItem *>("mobileRoom");
+                QQuickItem *editor=nullptr;
+                if (room) for (auto *item:room->findChildren<QQuickItem *>()) {
+                    if (item->isVisible() && item->property("placeholderText").toString()=="输入消息") {
+                        editor=item;
+                        break;
+                    }
+                }
+                if (!editor) return write("failed","missing composer");
+                if (op=="draft" && !editor->setProperty("text",arg)) return write("failed","text input");
+                if (editor->property("text").toString()!=arg) return write("failed","unexpected draft");
+            }
             else write("failed","operation");
         }
         const auto row=panel->groups().value(0).toMap();
@@ -269,6 +285,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
             {"detailsView",visible("mobileDetails")},{"seq",seq},{"wide",window->property("wide").toBool()},
             {"width",window->width()},{"height",window->height()},
             {"state",panel->property("state").toString()},{"id",current.value("account").toString()},
+            {"listed",panel->conversations()->rowCount()},
             {"requests",int(panel->property("requests").toList().size())},{"friends",int(panel->groupFriends().size())},
             {"trust",panel->property("trust").toString()},{"number",number.isEmpty() ? QString{} : QString::fromLatin1(hash(number.toUtf8()))},
             {"peer",panel->property("peer").toString()},{"found",!expected.isEmpty() && !find(panel,expected).isEmpty()},

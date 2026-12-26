@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -51,7 +52,7 @@ class Client:
         root = Path(sim("get_app_container", device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         self.path.mkdir(parents=True, exist_ok=True)
-        for name in (["ca.pem", "other.pem", "server.pem", "server.key"] if role == "phone" else ["ca.pem", "other.pem"]):
+        for name in (["ca.pem", "other.pem", "server.pem", "server.key"] if role == "tablet" else ["ca.pem", "other.pem"]):
             shutil.copyfile(cert/name, self.path/name)
         installed = sim("get_app_container", device, bundle, "app")
         require(installed.endswith("CipherChat.app"), role+" installation")
@@ -64,9 +65,16 @@ class Client:
         size = self.wait(lambda row: row["width"] > 0 and row["height"] > 0)
         print(role, size["width"], size["height"])
 
-    def reopen(self):
+    def pause(self):
+        sim("shutdown", self.device)
+        del active[self.role]
+
+    def wake(self):
         boot(self.device, False)
         active[self.role] = self.device
+
+    def reopen(self):
+        self.wake()
         # 启动后从系统重新取得当前沙箱，不能继续轮询旧路径。
         self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
         require((self.path/"storage").is_file(), self.role+" persistent sandbox after boot")
@@ -209,11 +217,19 @@ class Client:
     def stop(self):
         self.acknowledge(True)
         progress = (self.path/"progress").read_text()
-        require("QML " not in progress.replace("QML OK",""), self.role+" initial app without QML warnings")
+        require("QML " not in progress.replace("QML OK",""), self.role+" app stopped without QML warnings")
         sim("terminate", self.device, bundle)
 
+    def install(self):
+        target = upgrade()
+        print("Installing isolated update", self.role, flush=True)
+        sim("install", self.device, str(target))
+        installed = Path(sim("get_app_container", self.device, bundle, "app"))
+        version = plistlib.loads((installed/"Info.plist").read_bytes())["CFBundleVersion"]
+        expected = plistlib.loads((target/"Info.plist").read_bytes())["CFBundleVersion"]
+        require(version == expected, self.role+" installed version "+version)
+
     def update(self):
-        sim("install", self.device, str(upgrade()))
         root = Path(sim("get_app_container", self.device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         for file in ("order", "result"):
@@ -297,24 +313,25 @@ def devices():
 def run(cert):
     phones, tablets = devices()
     # 分开进行两套系统的首次启动，减少有限内存下的资源争用。
-    b = Client("tablet", tablets[0]["udid"], cert)
-    b.stop()
-    sim("shutdown", b.device)
-    del active[b.role]
     a = Client("phone", phones[0]["udid"], cert)
-    exercise(a,b, b.reopen)
+    a.stop()
+    a.pause()
+    b = Client("tablet", tablets[0]["udid"], cert)
+    exercise(a,b, a.reopen)
+    a.stop()
+    a.pause()
     from rotate import turn
     turn(b)
 
 
 def exercise(a,b, resume=None):
-    port = (a.path/"port").read_text()
-    a.configure(port)
-    a.login(port)
-    if resume:
-        resume()
+    port = (b.path/"port").read_text()
     b.configure(port)
     b.login(port)
+    if resume:
+        resume()
+    a.configure(port)
+    a.login(port)
     require(a.id != b.id, "independent accounts")
     a.order("request", b.id)
     b.wait(lambda x: x["requests"] == 1)
@@ -359,13 +376,45 @@ def exercise(a,b, resume=None):
         client.order("home")
         client.wait(lambda x: x["inboxView"] and not x["roomView"])
         client.shot("inbox")
+
+    b.order("scope","groups",lambda x:x["listed"]==1 and x["inboxView"])
+    b.shot("filtered")
+    b.order("scope","",lambda x:x["listed"]==2 and x["inboxView"])
+    require(True,"tablet group filter and full conversation list")
+
+    def select(group):
+        b.order("room" if group else "peer",room if group else a.id,
+                lambda x:x["peer"]==(room if group else a.id) and x["roomView"] and x["writable"])
+
+    select(False)
+    draft="明天记得带相机。"
+    b.order("draft",draft)
+    select(True)
+    b.order("checkDraft","")
+    require(True,"tablet private draft absent from group")
+    select(False)
+    b.order("checkDraft",draft)
+    b.order("draft","")
+    select(True)
+    select(False)
+    b.order("checkDraft","")
+    require(True,"tablet switching between chats keeps a cleared draft empty")
     b.stop()
     a.stop()
-    a.update()
-    port = (a.path/"port").read_text()
-    a.login(port, restore=True)
+    if resume:
+        # 逐台安装，另一台关机以释放模拟器服务和显存。
+        b.pause()
+        a.install()
+        a.pause()
+        b.wake()
+        b.install()
     b.update()
+    port = (b.path/"port").read_text()
     b.login(port, restore=True)
+    if resume:
+        a.wake()
+    a.update()
+    a.login(port, restore=True)
     for client, other in ((a,b),(b,a)):
         client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room)
         data = client.order("peer", other.id, lambda x: x["peer"] == other.id and x["trust"] == "verified")

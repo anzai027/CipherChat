@@ -7,7 +7,7 @@ ApplicationWindow {
     Connections {
         target:phone
         function onBack() {
-            if (Qt.inputMethod.visible || phone.available>0) Qt.inputMethod.hide()
+            if (phone.available>0) Qt.inputMethod.hide()
             else phone.minimize()
         }
     }
