@@ -37,6 +37,8 @@ ApplicationWindow {
     Shortcut { sequence:"Ctrl+J"; enabled:app.controls && app.talking && !app.page; onActivated:app.focusMessage() }
     property bool online: chat.state==="online"
     property bool session: false
+    readonly property bool showing: apple && wide && width>=1130 && section==="chats" && talking &&
+        ["info","verify","receipt","search"].includes(page)
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
     property string current: chat.peer ? (chat.groupSelected ? "g/" : "p/")+chat.peer : ""
     property var options: []
@@ -161,7 +163,7 @@ ApplicationWindow {
     Item {
         width:24;height:parent.height
         visible:app.apple && !guard.locked && !sheet.visible && !confirm.visible && !viewer.visible &&
-                (!!app.page || (!app.wide && app.talking))
+                ((!app.showing && !!app.page) || (!app.wide && app.talking))
         DragHandler {
             id:edge
             target:null

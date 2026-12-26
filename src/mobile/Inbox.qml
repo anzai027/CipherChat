@@ -100,7 +100,7 @@ ColumnLayout {
                 }
             }
             onClicked:inbox.ui.talk(entry.group ? entry.room : entry.account,!!entry.group)
-            TapHandler { acceptedButtons:Qt.RightButton; onTapped:card.actions() }
+            TapHandler { acceptedDevices:PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus;acceptedButtons:Qt.RightButton; onTapped:card.actions() }
             onPressAndHold:actions()
             function actions(){
                 const item=entry

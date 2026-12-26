@@ -32,8 +32,9 @@ class Client:
         self.device = device
         self.seq = 0
         self.log = cert / f"{role}.log"
-        sim("boot", device)
+        print("Waiting for", role, flush=True)
         sim("bootstatus", device, "-b")
+        print("Installing", role, flush=True)
         sim("install", device, str(app))
         active[role] = device
         root = Path(sim("get_app_container", device, bundle, "data"))
@@ -41,6 +42,8 @@ class Client:
         self.path.mkdir(parents=True, exist_ok=True)
         for name in (["ca.pem", "server.pem", "server.key"] if role == "phone" else ["ca.pem"]):
             shutil.copyfile(cert/name, self.path/name)
+        installed = sim("get_app_container", device, bundle, "app")
+        require(installed.endswith("CipherChat.app"), role+" installation")
         self.launch(role)
         self.wait(lambda row: row["state"] == "offline")
         require((self.path/"storage").is_file(), role+" Keychain / vault tamper / SQLite")
@@ -50,10 +53,18 @@ class Client:
 
     def launch(self, case):
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
-        with self.log.open("a") as log:
-            self.proc = subprocess.Popen(["xcrun", "simctl", "launch", "--console",
-                                          self.device, bundle], env=env, stdout=log, stderr=log)
-        records.append(self.log)
+        print("Launching", self.role, case, flush=True)
+        output = self.log.with_suffix(".out")
+        records.extend([self.log,output])
+        self.proc = None
+        cmd = ["xcrun", "simctl", "launch", "--stdout="+str(output), "--stderr="+str(self.log),
+               self.device, bundle]
+        run = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=75)
+        if run.returncode:
+            print(run.stderr[:2000], flush=True)
+            raise RuntimeError(self.role+" launch denied")
+        require(run.stdout.startswith(bundle+": "), self.role+" process id assigned")
+        self.pid = int(run.stdout.strip().rsplit(": ", 1)[1])
 
     def wait(self, predicate):
         end = time.monotonic()+40
@@ -61,7 +72,7 @@ class Client:
         while time.monotonic() < end:
             if (self.path/"failed").exists():
                 raise RuntimeError(self.role+" failed "+(self.path/"failed").read_text()[:32])
-            if self.proc.poll() is not None:
+            if self.proc and self.proc.poll() is not None:
                 raise RuntimeError(self.role+" exited on "+str(self.seq))
             if (self.path/"result").exists():
                 try:
@@ -92,7 +103,7 @@ class Client:
             try:
                 size = self.wait(lambda x: x["width"] > x["height"])
             except RuntimeError:
-                if self.proc.poll() is not None or (self.path/"failed").exists():
+                if (self.proc and self.proc.poll() is not None) or (self.path/"failed").exists():
                     raise
                 print("SKIP iPad landscape not granted by this runtime")
                 return
@@ -120,7 +131,6 @@ class Client:
 
     def update(self):
         sim("terminate", self.device, bundle)
-        self.proc.wait(timeout=15)
         sim("install", self.device, str(app))
         root = Path(sim("get_app_container", self.device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
@@ -132,7 +142,7 @@ class Client:
         require(True, self.role+" in-place simulator reinstall, identity and encrypted history")
 
 
-def run(cert):
+def devices():
     runtimes = json.loads(sim("list", "devices", "available", "-j"))["devices"]
     ios = sorted((r for r in runtimes if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))))
     pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone")],
@@ -140,6 +150,11 @@ def run(cert):
     runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
     tablets.sort(key=lambda d: "13-inch" not in d["name"])
     print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
+    return phones, tablets
+
+
+def run(cert):
+    phones, tablets = devices()
     a = Client("phone", phones[0]["udid"], cert)
     b = Client("tablet", tablets[0]["udid"], cert)
     port = (a.path/"port").read_text()
@@ -189,6 +204,15 @@ def run(cert):
     a.update()
 
 
+if sys.argv[1] == "--boot":
+    phones, tablets = devices()
+    first = phones[0] if sys.argv[2] == "phone" else tablets[0]
+    if first["state"] == "Shutdown":
+        sim("boot", first["udid"])
+    print("Started", first["name"])
+    sys.exit(0)
+
+
 with tempfile.TemporaryDirectory() as work:
     cert = Path(work)/"cert"
     subprocess.run([sys.executable, "scripts/certs.py", cert], check=True)
@@ -200,9 +224,18 @@ with tempfile.TemporaryDirectory() as work:
                 sim("io", device, "screenshot", str(evidence/f"{role}-failure.png"))
             except subprocess.SubprocessError:
                 pass
+            try:
+                predicate = '(process == "SpringBoard" OR process == "runningboardd" OR process == "launchd_sim") AND (eventMessage CONTAINS "org.cipherchat.mobile" OR eventMessage CONTAINS "CipherChat")'
+                output = sim("spawn",device,"log","show","--style","compact","--last","180s","--predicate",predicate)
+                for line in output.splitlines()[-34:]:
+                    print(role, line[:400])
+            except subprocess.SubprocessError:
+                pass
         raise
     finally:
         for path in set(records):
+            if not path.is_file():
+                continue
             for line in path.read_text(errors="replace").splitlines():
                 if any(t in line for t in ("qml:", "qrc:/", "QQml", "qt.", "dyld", "failed", "Error", "error:", "QSql", "Simulator startup", "Orientation request")):
                     print(path.stem, line[:350], flush=True)

@@ -66,11 +66,17 @@ jobs:
         with:
           path: build/apple/native
           key: ${{ steps.libs.outputs.cache-primary-key }}
+      - name: Start iPhone runtime during compilation
+        continue-on-error: true
+        run: python3 -u scripts/apple/simulate.py --boot phone 2>&1 | tee evidence/boot-phone.log
       - name: Extract verified Qt and prepare assets
         id: prepare
         run: bash scripts/apple/build.sh prepare 2>&1 | tee evidence/prepare.log
       - name: Build arm64 simulator
         run: bash scripts/apple/build.sh simulator 2>&1 | tee evidence/simulator-build.log
+      - name: Start iPad runtime during compilation
+        continue-on-error: true
+        run: python3 -u scripts/apple/simulate.py --boot tablet 2>&1 | tee evidence/boot-tablet.log
       - name: Build unsigned arm64 personal device IPA
         if: "!cancelled() && steps.prepare.outcome == 'success'"
         run: bash scripts/apple/build.sh device 2>&1 | tee evidence/device-build.log

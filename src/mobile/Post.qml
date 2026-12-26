@@ -9,52 +9,128 @@ Column {
     readonly property var t:ui.colors
     readonly property var row:dataRow
     readonly property bool mine:!!row.mine
-    readonly property bool portrait: chat.groupSelected && !mine
-    readonly property bool image:!!row.file && ["image/png","image/jpeg"].includes(row.media)
+    readonly property bool photo:!!row.file && ["image/png","image/jpeg"].includes(row.media)
+    readonly property bool thumb:photo && !!row.fileSource && (!!row.fileVerified || (mine && !!row.fileLocal))
+    readonly property bool group:chat.groupSelected && !mine
+    readonly property bool head:group && !!row.byline
+    readonly property real maximum:Math.min(530,Math.floor(width*(group ? 0.76 : 0.82)))
+    readonly property bool tight:!row.file && !row.reply && !head && !body.text.includes("\n") &&
+                                   body.implicitWidth+meta.implicitWidth+36<=maximum
+    property bool focused:false
+    function highlight() { focused=true; clear.restart() }
+    Timer { id:clear;interval:1150;onTriggered:post.focused=false }
+    signal jump(int index)
+    spacing:4
+    topPadding:row.joinedAbove ? 0 : 5
+
     function actions() {
         const entry=row
-        let items=[["reply","回复",()=>chat.quoteMessage(entry.id,entry.body||"")],["copy","复制",()=>phone.copy(entry.body||"")]]
-        if (entry.file) items.push(["download","保存文件",()=>phone.receive(entry.id,entry.body,false)])
+        const app=ui
+        const peer=app.current
+        let items=[["reply","回复",()=>{if (peer===app.current) chat.quoteMessage(entry.id,entry.body||"")}],
+                   ["copy","复制",()=>phone.copy(entry.body||"")]]
+        if (entry.file) items.push(["download","保存文件",()=>{if(peer===app.current)phone.receive(entry.id,entry.body,false)}])
         if (entry.retry) items.push(["sync","重试",()=>chat.retry(entry.id)])
         if (entry.resend) items.push(["send","重新发送",()=>chat.resend(entry.id,entry.version||0)])
-        if (entry.mine) items.push(["info","消息详情",()=>{chat.groupDetails(entry.id);post.ui.navigate("receipt")}])
-        ui.menu(items)
+        if (entry.mine) items.push(["info","消息详情",()=>{if (peer===app.current) {chat.groupDetails(entry.id);app.navigate("receipt")}}])
+        app.menu(items)
     }
-    spacing:4
-    Ink {
-        visible:!!text;anchors.horizontalCenter:parent.horizontalCenter
-        text:row.divider||"";leftPadding:12;rightPadding:12;topPadding:4;bottomPadding:4;size:12;color:post.t.muted
-        background:Rectangle {radius:height/2;color:post.t.panel;opacity:0.91}
-    }
-    Ink { visible:!!row.boundary;anchors.horizontalCenter:parent.horizontalCenter;text:"未读消息";size:12;color:post.t.accent }
     Rectangle {
-        width:Math.min(510,post.width*(post.portrait ? 0.76 : 0.80),Math.max(104,body.implicitWidth+28))
-        x:post.mine ? post.width-width-14 : post.portrait ? 54 : 14
+        visible:!!row.divider
+        anchors.horizontalCenter:parent.horizontalCenter
+        width:day.implicitWidth+26;height:day.implicitHeight+8;radius:height/2
+        color:Qt.alpha(post.t.panel,0.9)
+        Ink { id:day;anchors.centerIn:parent;text:row.divider||"";size:12;bold:true;color:post.t.muted }
+    }
+    RowLayout {
+        visible:!!row.boundary;width:parent.width-40;anchors.horizontalCenter:parent.horizontalCenter;spacing:12
+        Rectangle { Layout.fillWidth:true;implicitHeight:1;color:Qt.alpha(post.t.accent,0.23) }
+        Ink { text:"未读消息";size:12;color:post.t.accent;bold:true }
+        Rectangle { Layout.fillWidth:true;implicitHeight:1;color:Qt.alpha(post.t.accent,0.23) }
+    }
+    Item {
+        width:post.width
+        height:bubble.height
         Avatar {
-            visible:post.portrait && !!post.row.byline
-            x:-42;y:1;implicitWidth:34
-            t:post.t;key:"p/"+(post.row.author||"");name:post.row.sender||""
+            visible:post.group && !post.row.joinedBelow
+            x:10;anchors.bottom:parent.bottom
+            implicitWidth:31;t:post.t;rim:post.t.paper
+            key:"p/"+(post.row.author||"");name:post.row.sender||"";glyph:post.row.avatar||""
         }
-        height:body.implicitHeight+18
-        color:post.mine ? post.t.sent : post.t.received;radius:17
-        ColumnLayout {
-            id:body;x:14;y:9;width:parent.width-28;spacing:4
-            Ink { visible:chat.groupSelected && !post.mine && !!row.byline;text:row.sender||"";bold:true;size:13;color:post.t.accent;Layout.fillWidth:true }
-            Ink { visible:!!row.reply;text:row.reference || chat.reference(row.reply||"");color:post.t.muted;size:13;Layout.fillWidth:true;maximumLineCount:2;wrapMode:Text.Wrap }
-            Image { visible:!!row.fileSource;source:row.fileSource||"";Layout.preferredWidth:188;Layout.preferredHeight:135;Layout.fillWidth:true;fillMode:Image.PreserveAspectFit;cache:false }
-            Ink { text:(row.file ? (post.image?"图片 · ":"文件 · "):"")+(row.body||"");size:16;wrapMode:Text.Wrap;Layout.fillWidth:true }
-            RowLayout {
-                Layout.alignment:Qt.AlignRight;spacing:4
-                Ink { text:row.stamp ? Qt.formatTime(new Date(Number(row.stamp)),"hh:mm") : row.time||"";size:11;color:post.t.muted }
-                MessageStatus { t:post.t;visible:post.mine;mark:row.mark||"";interactive:false;group:chat.groupSelected;implicitHeight:15;implicitWidth:18 }
+        Rectangle {
+            id:bubble
+            readonly property real col:Math.max(body.implicitWidth, byline.visible?byline.implicitWidth:0,
+                                                 citation.visible?222:0, file.visible?226:0, photo.visible?242:0)
+            width:Math.min(post.maximum,Math.max(74,Math.ceil(col)+24+(post.tight?meta.implicitWidth+11:0)))
+            x:post.mine ? post.width-width-12 : post.group ? 47 : 12
+            height:content.implicitHeight+15+(post.tight?0:meta.implicitHeight+2)
+            color:post.mine ? post.t.sent : post.t.received
+            topLeftRadius:!post.mine && post.row.joinedAbove ? 5:17
+            topRightRadius:post.mine && post.row.joinedAbove ? 5:17
+            bottomLeftRadius:!post.mine ? (post.row.joinedBelow ? 5:9) : 17
+            bottomRightRadius:post.mine ? (post.row.joinedBelow ? 5:9) : 17
+            border.color:post.focused?post.t.accent:Qt.alpha(post.t.ink,0.055)
+            border.width:post.focused?2:1/Screen.devicePixelRatio
+            Column {
+                id:content
+                x:12;y:7;width:parent.width-24;spacing:5
+                Ink {
+                    id:byline;visible:post.head
+                    width:parent.width;text:post.row.sender||"";bold:true;size:13;color:post.t.accent
+                }
+                Rectangle {
+                    id:citation
+                    visible:!!post.row.reply
+                    width:parent.width;height:excerpt.implicitHeight+14;radius:8
+                    color:Qt.alpha(post.t.accent,0.085)
+                    Rectangle { x:0;width:3;radius:2;height:parent.height;color:post.t.quote }
+                    Column {
+                        id:excerpt
+                        x:10;y:7;width:parent.width-17;spacing:2
+                        Ink { width:parent.width;bold:true;size:13;color:post.t.quote;text:post.row.citation?.name||"引用消息" }
+                        Ink { width:parent.width;size:13;color:post.t.muted;text:post.row.citation?.text||chat.reference(post.row.reply||"")||"原消息不在当前记录中";maximumLineCount:2;wrapMode:Text.Wrap }
+                    }
+                    TapHandler { enabled:!!post.row.citation;onTapped:post.jump(post.row.citation.index) }
+                }
+                Image {
+                    id:photo
+                    visible:post.thumb;source:visible?post.row.fileSource:""
+                    width:parent.width;height:sourceSize.width?Math.min(width*1.4,width*sourceSize.height/sourceSize.width):135
+                    fillMode:Image.PreserveAspectFit;cache:false
+                }
+                RowLayout {
+                    id:file;spacing:10
+                    width:parent.width;visible:!!post.row.file && !post.thumb
+                    Rectangle {
+                        implicitWidth:42;implicitHeight:42;radius:15;color:Qt.alpha(post.t.accent,0.10)
+                        Glyph { anchors.centerIn:parent;symbol:post.photo?"photo":"file";tint:post.t.accent;width:23;height:23 }
+                    }
+                    ColumnLayout {
+                        spacing:2;Layout.fillWidth:true
+                        Ink { text:post.row.body||"";size:15;bold:true;Layout.fillWidth:true;elide:Text.ElideMiddle }
+                        Ink { text:post.t.sizeLabel(post.row.bytes)+(post.photo?"  ·  预览":"  ·  保存");color:post.t.muted;size:12;Layout.fillWidth:true }
+                    }
+                    Glyph { symbol:"download";tint:post.t.accent;implicitWidth:18;implicitHeight:18 }
+                }
+                Ink {
+                    id:body
+                    visible:!post.row.file
+                    width:parent.width-(post.tight?meta.implicitWidth+11:0)
+                    text:visible?(post.row.body||""):"";size:16;wrapMode:Text.Wrap;elide:Text.ElideNone
+                }
             }
-        }
-        TapHandler { acceptedButtons:Qt.RightButton; onTapped:post.actions() }
-        TapHandler {
-            onLongPressed:post.actions()
-            onTapped:{
-                if (post.image) phone.receive(row.id,row.body,true)
-                else if (row.file) phone.receive(row.id,row.body,false)
+            Row {
+                id:meta
+                anchors.right:parent.right;anchors.rightMargin:10;anchors.bottom:parent.bottom;anchors.bottomMargin:6;spacing:3
+                Ink { text:post.row.stamp?Qt.formatTime(new Date(Number(post.row.stamp)),"hh:mm"):post.row.time||"";size:11;color:post.t.muted }
+                MessageStatus { t:post.t;visible:post.mine;mark:post.row.mark||"";interactive:false;group:chat.groupSelected;implicitHeight:16;implicitWidth:18;anchors.verticalCenter:parent.verticalCenter }
+            }
+            TapHandler { acceptedDevices:PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus;acceptedButtons:Qt.RightButton; onTapped:post.actions() }
+            TapHandler {
+                onLongPressed:post.actions()
+                onTapped:{
+                    if (post.row.file) phone.receive(post.row.id,post.row.body,post.photo)
+                }
             }
         }
     }

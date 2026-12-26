@@ -113,6 +113,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
         if (!window->isExposed()) return;
         const auto order=QJsonDocument::fromJson(read("order")).object();
         if (order.value("id").toInt()>seq) {
+            if (!QFile::remove(folder()+"order")) return;
             seq=order.value("id").toInt();
             const auto op=order.value("op").toString(),arg=order.value("arg").toString();
             if (op=="login") {

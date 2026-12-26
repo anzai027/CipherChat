@@ -396,12 +396,12 @@ Rectangle {
         ColumnLayout {
             spacing:12
             Repeater {
-                model:["纯色","林间","潮汐","星轨"]
+                model:["纯色","随笔","潮汐","星轨"]
                 delegate:Rectangle {
                     required property int index
                     required property string modelData
                     Layout.fillWidth:true;implicitHeight:125;radius:18;color:details.t.paper;clip:true
-                    Image { anchors.fill:parent;source:index?chat.art.wallpaper(index,details.t.dark):"";fillMode:Image.Tile }
+                    Paper { anchors.fill:parent;style:index }
                     Hit { anchors.centerIn:parent;text:modelData;soft:true;symbol:details.ui.prefs.wallpaper===index?"tick":""
                         onClicked:details.ui.prefs.wallpaper=index }
                     TapHandler { onTapped:details.ui.prefs.wallpaper=index }

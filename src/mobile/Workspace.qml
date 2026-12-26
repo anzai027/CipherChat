@@ -8,12 +8,12 @@ Item {
     readonly property var t: ui.colors
     readonly property bool split: ui.wide && ui.section==="chats"
     readonly property bool mainVisible: !ui.talking || split || ui.slide>0
-    readonly property bool inspector: split && ui.apple && width>=1130 && ui.talking &&
-        ["info","verify","receipt","search"].includes(ui.page)
+    readonly property bool inspector: ui.showing
+    readonly property bool workspace: !ui.page || inspector || ui.slide>0
     readonly property real side: inspector ? Math.min(390,width*0.3) : 0
     Rectangle {
         id: list
-        visible: view.mainVisible && !view.ui.page
+        visible: view.mainVisible && view.workspace
         color:view.t.panel;height:parent.height
         width:view.split ? Math.max(292,Math.min(380,view.width*(view.inspector ? 0.26 : 0.34))) : view.width
         ColumnLayout {
@@ -60,7 +60,7 @@ Item {
         transform:Translate { x:!view.split && !view.ui.page ? view.ui.slide : 0 }
         clip:true
         color:view.t.canvas
-        visible: (view.ui.talking || view.split) && !view.ui.page
+        visible: (view.ui.talking || view.split) && view.workspace
         Column {
             visible:!view.ui.talking
             anchors.centerIn:parent;spacing:18
@@ -85,5 +85,10 @@ Item {
         active:!!view.ui.page && view.ui.page!=="connection"
         source:"Details.qml"
         z:2
+        Rectangle {
+            visible:view.inspector
+            width:1;height:parent.height
+            color:view.t.line
+        }
     }
 }
