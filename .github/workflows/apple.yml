@@ -1,0 +1,74 @@
+name: Apple personal builds
+on:
+  push:
+    branches: [build/ios-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apple-personal
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    if: github.repository == 'anzai027/CipherChat' && github.event.repository.private == false && github.ref == 'refs/heads/build/ios-test'
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check Apple SDKs
+        run: |
+          mkdir -p evidence
+          {
+            uname -m
+            sw_vers
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcrun --sdk iphonesimulator --show-sdk-version
+            xcrun simctl list runtimes
+            python3 --version
+            cmake --version
+            ninja --version
+            df -h .
+          } | tee evidence/host.log
+          test "$(uname -m)" = arm64
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: archives
+        with:
+          path: build/apple/downloads
+          key: apple-kits-${{ hashFiles('scripts/apple/qt.lock', 'scripts/apple/fetch.py') }}
+      - name: Verify sources and Qt packages
+        run: python3 scripts/apple/fetch.py 2>&1 | tee evidence/fetch.log
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: steps.archives.outputs.cache-hit != 'true'
+        with:
+          path: build/apple/downloads
+          key: ${{ steps.archives.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: libs
+        with:
+          path: build/apple/native
+          key: apple-xcode26.6-${{ hashFiles('scripts/apple/native.sh', 'scripts/apple/fetch.py', 'src/crypto/rust/**') }}
+      - name: Build Signal, libsodium, OpenSSL and ZXing for both SDKs
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: bash scripts/apple/native.sh 2>&1 | tee evidence/native.log
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: steps.libs.outputs.cache-hit != 'true'
+        with:
+          path: build/apple/native
+          key: ${{ steps.libs.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: Apple-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 3
+          if-no-files-found: error
