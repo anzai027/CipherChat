@@ -328,16 +328,17 @@ Rectangle {
         ColumnLayout {
             spacing:10
             Rectangle {
+                id:connection
                 readonly property bool good:!!chat.security.tls && !!chat.security.certificate && details.ui.online
                 Layout.fillWidth:true;radius:20;color:details.t.wash
                 implicitHeight:summary.implicitHeight+32
                 RowLayout {
                     id:summary;anchors.fill:parent;anchors.margins:16;spacing:14
-                    Glyph { symbol:summary.parent.good?"shield-check":"sync";tint:details.t.accent;implicitWidth:34;implicitHeight:34 }
+                    Glyph { symbol:connection.good?"shield-check":"sync";tint:details.t.accent;implicitWidth:34;implicitHeight:34 }
                     ColumnLayout {
                         Layout.fillWidth:true;spacing:5
-                        Ink { Layout.fillWidth:true;bold:true;size:17;wrapMode:Text.Wrap;text:summary.parent.good?"已验证服务器身份":"正在检查服务器身份" }
-                        Ink { Layout.fillWidth:true;wrapMode:Text.Wrap;color:details.t.accent;size:14;text:summary.parent.good?"传输层安全协议（TLS）1.3":"请等待连接恢复" }
+                        Ink { Layout.fillWidth:true;bold:true;size:17;wrapMode:Text.Wrap;text:connection.good?"已验证服务器身份":"正在检查服务器身份" }
+                        Ink { Layout.fillWidth:true;wrapMode:Text.Wrap;color:details.t.accent;size:14;text:connection.good?"传输层安全协议（TLS）1.3":"请等待连接恢复" }
                     }
                 }
             }
@@ -360,7 +361,7 @@ Rectangle {
                 Hit { text:ids.visible?"隐藏编号":"显示设备与账号编号";onClicked:ids.visible=!ids.visible }
                 Paragraph { id:ids;visible:false;text:visible?"设备 "+(chat.security.device||"—")+"\n账号 "+(chat.security.account||"—"):"";wrapMode:Text.WrapAnywhere }
             }
-            Rectangle { Layout.fillWidth:true;height:1;color:details.t.line;Layout.topMargin:6;Layout.bottomMargin:8 }
+            Rectangle { Layout.fillWidth:true;implicitHeight:1;color:details.t.line;Layout.topMargin:6;Layout.bottomMargin:8 }
             Title { text:"联系人身份" }
             Paragraph { visible:!(chat.security.checks||[]).length;text:"添加好友后，可以在这里核对对方的设备。" }
             Repeater {

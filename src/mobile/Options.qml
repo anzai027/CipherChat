@@ -22,11 +22,12 @@ Flickable {
         width:Math.min(620,page.width-16);anchors.horizontalCenter:parent.horizontalCenter
         Ink { text:"设置";leftPadding:10;topPadding:14;bottomPadding:16;size:26;bold:true }
         ItemDelegate {
+            id:identity
             width:parent.width;implicitHeight:Math.max(108,contentItem.implicitHeight+32);padding:18
             focusPolicy:Qt.NoFocus
             Accessible.name:"个人资料，"+(chat.profile.name||chat.nick)
             background:Rectangle {
-                color:parent.down?page.t.pressed:page.t.wash;radius:24
+                color:identity.down?page.t.pressed:page.t.wash;radius:24
                 Image {
                     anchors.right:parent.right;anchors.rightMargin:18;anchors.verticalCenter:parent.verticalCenter
                     width:parent.width*0.9;height:(parent.height-16)*2;scale:0.5;transformOrigin:Item.Right

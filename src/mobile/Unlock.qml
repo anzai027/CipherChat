@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id:lock
+    objectName:"mobileUnlock"
     color:"#103f36"
     Theme { id:theme;dark:true }
     readonly property bool shortView:height<370
@@ -17,8 +18,12 @@ Rectangle {
             width:Math.min(lock.width-44,360)
             spacing:lock.shortView?10:18
             Brand { t:theme;visible:!lock.shortView;Layout.alignment:Qt.AlignHCenter;implicitWidth:64 }
+            FontMetrics { id:measure;font:heading.font }
             Label {
-                text:"CipherChat 已锁定";color:"white";font.pixelSize:Math.round(21*phone.scale)
+                id:heading
+                text:measure.advanceWidth("CipherChat 已锁定")>width?"CipherChat\n已锁定":"CipherChat 已锁定"
+                Accessible.name:"CipherChat 已锁定"
+                color:"white";font.pixelSize:Math.round(21*phone.scale)
                 font.bold:true;Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter
                 wrapMode:Text.Wrap;visible:lock.height>220
             }

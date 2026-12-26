@@ -13,6 +13,25 @@ ColumnLayout {
         target:inbox.ui
         function onFindChat(){search.visible=true;search.forceActiveFocus();search.selectAll()}
     }
+    function step(direction) {
+        if (!stream.count) return
+        const list=stream.model
+        const row=i=>list.data(list.index(i,0),Qt.UserRole)
+        let next=direction>0 ? 0 : stream.count-1
+        if (ui.talking) {
+            for (let i=0;i<stream.count;i++) {
+                if (!row(i).selected) continue
+                next=(i+direction+stream.count)%stream.count
+                break
+            }
+        }
+        stream.positionViewAtIndex(next,ListView.Contain)
+        const item=row(next)
+        ui.talk(item.group ? item.room : item.account,!!item.group)
+    }
+    readonly property bool browsing: visible && ui.wide && ui.controls && ui.online && !ui.page
+    Shortcut { sequence:"Ctrl+[";enabled:inbox.browsing;onActivated:inbox.step(-1) }
+    Shortcut { sequence:"Ctrl+]";enabled:inbox.browsing;onActivated:inbox.step(1) }
     function recent(value) {
         if (!value) return ""
         const time=new Date(Number(value))

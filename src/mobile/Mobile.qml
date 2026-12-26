@@ -7,7 +7,9 @@ ApplicationWindow {
     id: app
     visible: true
     title: "CipherChat"
-    color: colors.canvas
+    color: guard.locked ? "#103f36" : session ? colors.panel : colors.canvas
+    readonly property int appearance: guard.locked ? 2 : prefs.theme
+    onAppearanceChanged:if(ready && Qt.platform.os==="ios") phone.appearance(appearance)
     readonly property real sill: SafeArea.margins.bottom
     bottomPadding: Math.max(sill,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
     property alias colors: colors
@@ -16,7 +18,7 @@ ApplicationWindow {
     property string page: ""
     property var trail: []
     property bool talking: false
-    readonly property bool apple: Qt.platform.os==="ios"
+    readonly property bool apple: phone.apple
     readonly property bool wide: width>=760 && (!apple || height>=520)
     readonly property bool controls: session && !guard.locked && !sheet.visible && !confirm.visible && !viewer.visible
     readonly property rect keyboard: Qt.inputMethod.keyboardRectangle
@@ -225,11 +227,12 @@ ApplicationWindow {
             app.selection=null;app.heading="";app.snippet="";app.options=[]
             if (fn && !guard.locked && app.session) fn()
         }
-        onAboutToShow: contentItem.contentY=0
+        onAboutToShow: choices.contentY=0
         padding: 8
         bottomPadding: app.sill+10
         background: Rectangle { color:colors.panel; topLeftRadius:26; topRightRadius:26 }
         contentItem: Flickable {
+            id:choices
             contentHeight:content.implicitHeight; clip:true
             Column {
                 id:content
@@ -303,5 +306,9 @@ ApplicationWindow {
             Hit { text:"知道了";onClicked:chat.acknowledge() }
         }
     }
-    Component.onCompleted: { ready=true; see() }
+    Component.onCompleted: {
+        ready=true
+        if (Qt.platform.os==="ios") phone.appearance(appearance)
+        see()
+    }
 }

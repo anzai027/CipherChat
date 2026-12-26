@@ -55,6 +55,19 @@ bool Apple::activate() {
     return QSslSocket::supportsSsl() && QSslSocket::isProtocolSupported(QSsl::TlsV1_3,"openssl");
 }
 
+void Phone::appearance(int mode) {
+    QMetaObject::invokeMethod(this,[mode] {
+        const auto style=mode==2 ? UIUserInterfaceStyleDark :
+            mode==1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows)
+                if (window.windowLevel==UIWindowLevelNormal) window.overrideUserInterfaceStyle=style;
+        }
+    },Qt::QueuedConnection);
+}
+
+bool Phone::apple() const { return true; }
 qreal Phone::scale() const {
     const auto size=[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize;
     return qBound(0.85,size/17.0,2.0);

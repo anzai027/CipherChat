@@ -11,6 +11,7 @@ class Panel;
 
 class Phone final : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool apple READ apple CONSTANT)
     Q_PROPERTY(qreal scale READ scale NOTIFY changed)
     Q_PROPERTY(bool reduced READ reduced NOTIFY changed)
     Q_PROPERTY(bool notifications READ notifications NOTIFY changed)
@@ -32,6 +33,7 @@ public:
     bool local() const;
     QString username() const;
     QString fingerprint() const;
+    bool apple() const;
     qreal scale() const;
     bool reduced() const;
     bool notifications() const;
@@ -39,6 +41,9 @@ public:
     bool busy() const { return !task.isEmpty(); }
     bool pending() const { return task=="pending"; }
     void bind(Panel *panel);
+#ifdef Q_OS_IOS
+    Q_INVOKABLE void appearance(int mode);
+#endif
     Q_INVOKABLE void minimize();
     Q_INVOKABLE void request();
     Q_INVOKABLE void copy(const QString &text);

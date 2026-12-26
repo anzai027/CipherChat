@@ -60,6 +60,9 @@ int main(int argc,char **argv) {
         panel.reset();
         phone=std::make_unique<Phone>(root,guard);
         view=std::make_unique<QQmlApplicationEngine>();
+#ifdef Q_OS_IOS
+        view->setInitialProperties({{"flags",QVariant::fromValue(Qt::Window|Qt::ExpandedClientAreaHint)}});
+#endif
 #ifdef CIPHERCHAT_SIMULATOR
         QObject::connect(view.get(),&QQmlEngine::warnings,view.get(),[](const QList<QQmlError> &errors) {
             for (const auto &item:errors)

@@ -61,7 +61,8 @@ Column {
         Rectangle {
             id:bubble
             readonly property real col:Math.max(body.implicitWidth, byline.visible?byline.implicitWidth:0,
-                                                 citation.visible?222:0, file.visible?226:0, photo.visible?242:0)
+                                                 citation.visible?222:0, file.visible?Math.max(226,80+146*phone.scale):0,
+                                                 photo.visible?Math.min(242,Math.max(140,post.ui.height*0.43)):0)
             width:Math.min(post.maximum,Math.max(74,Math.ceil(col)+24+(post.tight?meta.implicitWidth+11:0)))
             x:post.mine ? post.width-width-12 : post.group ? 47 : 12
             height:content.implicitHeight+15+(post.tight?0:meta.implicitHeight+2)
@@ -109,7 +110,11 @@ Column {
                     ColumnLayout {
                         spacing:2;Layout.fillWidth:true
                         Ink { text:post.row.body||"";size:15;bold:true;Layout.fillWidth:true;elide:Text.ElideMiddle }
-                        Ink { text:post.t.sizeLabel(post.row.bytes)+(post.photo?"  ·  预览":"  ·  保存");color:post.t.muted;size:12;Layout.fillWidth:true }
+                        Ink {
+                            Layout.fillWidth:true;size:12;color:post.t.muted
+                            text:post.t.sizeLabel(post.row.bytes)+(file.width<80+140*phone.scale?"\n":"  ·  ")+(post.photo?"预览":"保存")
+                            wrapMode:Text.Wrap;elide:Text.ElideNone
+                        }
                     }
                     Glyph { symbol:"download";tint:post.t.accent;implicitWidth:18;implicitHeight:18 }
                 }

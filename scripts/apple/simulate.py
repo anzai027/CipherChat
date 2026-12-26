@@ -10,7 +10,7 @@ import tempfile
 import time
 
 bundle = "org.cipherchat.mobile"
-app = Path(sys.argv[1]).resolve()
+app = None
 evidence = Path("evidence").resolve()
 
 active = {}
@@ -18,6 +18,13 @@ active = {}
 
 def sim(*args):
     return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=160).strip()
+
+
+def boot(device, first):
+    # 首次开机要迁移系统资料，单独记录进度和用时。
+    start = time.monotonic()
+    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=360 if first else 160)
+    print("Booted", "initial" if first else "warm", round(time.monotonic()-start,1), "s", flush=True)
 
 
 def require(test, label):
@@ -32,7 +39,7 @@ class Client:
         self.device = device
         self.seq = 0
         print("Waiting for", role, flush=True)
-        sim("bootstatus", device, "-b")
+        boot(device, True)
         print("Installing", role, flush=True)
         sim("install", device, str(app))
         active[role] = device
@@ -50,6 +57,15 @@ class Client:
         self.shot("login")
         size = self.wait(lambda row: row["width"] > 0 and row["height"] > 0)
         print(role, size["width"], size["height"])
+
+    def reopen(self):
+        boot(self.device, False)
+        active[self.role] = self.device
+        self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
+        (self.path/"result").unlink(missing_ok=True)
+        self.launch(self.role)
+        self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0)
+        require(True, self.role+" returned after isolated first boot")
 
     def launch(self, case):
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
@@ -113,8 +129,10 @@ class Client:
         print("iPad landscape", size["width"], size["height"])
         self.shot("landscape")
 
-    def login(self, port):
-        data = self.order("login", port, lambda x: x["state"] == "online" and x["id"])
+    def login(self, port, restore=False):
+        data = self.order("restore" if restore else "login", port, lambda x: x["state"] == "online" and x["id"])
+        if restore:
+            require(self.id == data["id"], self.role+" retained original account")
         self.id = data["id"]
         self.order("audit", until=lambda x: x["tls"] and x["certificate"])
         require(data["wide"] == (self.role == "tablet"), self.role+" layout and verified TLS 1.3")
@@ -132,15 +150,31 @@ class Client:
         self.wait(lambda x: not x["busy"])
         require(True, name+" authenticated and byte identical")
 
-    def update(self):
+    def privacy(self):
+        self.order("secure", until=lambda x: x["enabled"] and not x["locked"])
+        if self.role=="tablet" and getattr(self,"device",None):
+            sim("launch", self.device, "com.apple.Preferences")
+            self.wait(lambda x: (self.path/"locked").exists())
+            resume = sim("launch", self.device, bundle)
+            require(resume.endswith(": "+str(self.pid)), self.role+" same process after return from Settings")
+        else:
+            self.order("lock")
+        self.wait(lambda x: x["locked"] and x["lockView"] and not x["roomView"] and not x["inboxView"])
+        self.shot("lock")
+        self.order("unlock", until=lambda x: not x["locked"] and not x["enabled"] and x["roomView"])
+        require(True, self.role+" lock hides chat, rejects wrong passphrase and restores chat")
+
+    def stop(self):
         sim("terminate", self.device, bundle)
+
+    def update(self):
         sim("install", self.device, str(upgrade()))
         root = Path(sim("get_app_container", self.device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         for file in ("order", "result"):
             (self.path/file).unlink(missing_ok=True)
         self.seq = 0
-        self.launch("upgrade")
+        self.launch(self.role+"-upgrade")
         self.wait(lambda x: (self.path/"restored").exists())
         require(True, self.role+" in-place simulator version update, ad hoc re-sign, identity and encrypted history")
 
@@ -177,7 +211,8 @@ def diagnosis(role, device):
         predicate = ('(eventMessage CONTAINS[c] "cipherchat" OR process == "CipherChat") AND '
                      '(process IN {"SpringBoard","runningboardd","launchd_sim","securityd","amfid","CipherChat",'
                      '"installd","ReportCrash","launchservicesd","kernel","lsd","CoreSimulatorBridge"})')
-        output = sim("spawn",device,"log","show","--style","compact","--last","180s","--predicate",predicate)
+        output = subprocess.check_output(["xcrun","simctl","spawn",device,"log","show","--style","compact",
+                                          "--last","180s","--predicate",predicate],text=True,timeout=30)
         terms = ("error", "failed", "signing", "denied", "exit", "invalid", "problem", "entitlement",
                  "denying", "rejected", "reason", "terminate", "denial", "killed", "signal", "unable",
                  "spawn", "crash", "exception", "qml", "startup", "qrc:", "backend")
@@ -214,8 +249,17 @@ def devices():
 
 def run(cert):
     phones, tablets = devices()
-    a = Client("phone", phones[0]["udid"], cert)
+    # 分开进行两套系统的首次启动，减少有限内存下的资源争用。
     b = Client("tablet", tablets[0]["udid"], cert)
+    b.stop()
+    sim("shutdown", b.device)
+    del active[b.role]
+    a = Client("phone", phones[0]["udid"], cert)
+    b.reopen()
+    exercise(a,b)
+
+
+def exercise(a,b):
     port = (a.path/"port").read_text()
     a.login(port)
     b.login(port)
@@ -263,25 +307,48 @@ def run(cert):
         client.order("home")
         client.wait(lambda x: x["inboxView"] and not x["roomView"])
         client.shot("inbox")
-    b.update()
+    b.stop()
+    a.stop()
     a.update()
+    b.update()
+    port = (a.path/"port").read_text()
+    for client in (a, b):
+        client.login(port, restore=True)
+    for client, other in ((a,b),(b,a)):
+        client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room)
+        data = client.order("peer", other.id, lambda x: x["peer"] == other.id and x["trust"] == "verified")
+        require(data["number"] == first["number"], client.role+" same Signal safety number and verified trust")
+        client.order("expect", "周六去湖边走走？", lambda x: x["found"] and x["roomView"])
+        client.order("expect", "好啊，九点在北门见。", lambda x: x["found"])
+        require(True, client.role+" previous private messages decrypted")
+        client.shot("updated")
+    a.message(b, "北门集合，出发前再联系。")
+    for client in (a,b):
+        client.order("room", room, lambda x: x["peer"] == room and x["send"])
+        client.order("expect", "徒步路线已经确认，记得带水。", lambda x: x["found"])
+        client.order("expect", "收到，我带上相机。", lambda x: x["found"])
+        require(True, client.role+" previous group messages decrypted")
+    b.message(a, "路线图已保存，明早见。")
+    b.privacy()
+    a.privacy()
 
 
-if sys.argv[1] == "--boot":
-    phones, tablets = devices()
-    first = phones[0] if sys.argv[2] == "phone" else tablets[0]
-    if first["state"] == "Shutdown":
-        sim("boot", first["udid"])
-    print("Started", first["name"])
-    sys.exit(0)
+if __name__ == "__main__":
+    app = Path(sys.argv[1]).resolve()
+    if sys.argv[1] == "--boot":
+        phones, tablets = devices()
+        first = phones[0] if sys.argv[2] == "phone" else tablets[0]
+        if first["state"] == "Shutdown":
+            sim("boot", first["udid"])
+        print("Started", first["name"])
+        sys.exit(0)
 
-
-with tempfile.TemporaryDirectory() as work:
-    cert = Path(work)/"cert"
-    subprocess.run([sys.executable, "scripts/certs.py", cert], check=True, capture_output=True)
-    try:
-        run(cert)
-    except Exception:
-        for role, device in active.items():
-            diagnosis(role, device)
-        raise
+    with tempfile.TemporaryDirectory() as work:
+        cert = Path(work)/"cert"
+        subprocess.run([sys.executable, "scripts/certs.py", cert], check=True, capture_output=True)
+        try:
+            run(cert)
+        except Exception:
+            for role, device in active.items():
+                diagnosis(role, device)
+            raise

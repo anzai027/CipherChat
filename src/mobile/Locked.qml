@@ -8,5 +8,6 @@ ApplicationWindow {
     readonly property real inset: Qt.platform.os==="ios" && Qt.inputMethod.visible && keyboard.width>=width*0.8
         && keyboard.y>0 && keyboard.y+keyboard.height>=height-2 ? height-keyboard.y : 0
     bottomPadding: Math.max(SafeArea.margins.bottom,inset,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
+    Component.onCompleted: if (Qt.platform.os==="ios") phone.appearance(2)
     Unlock { anchors.fill: parent }
 }

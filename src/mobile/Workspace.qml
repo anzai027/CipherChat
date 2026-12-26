@@ -19,8 +19,8 @@ Item {
         ColumnLayout {
             anchors.fill: parent;spacing:0
             Rectangle {
-                visible:!view.ui.online;Layout.fillWidth:true;height:34;color:view.t.wash
-                Ink { anchors.centerIn:parent;text:"正在重新连接…";size:13;color:view.t.accent }
+                visible:!view.ui.online;Layout.fillWidth:true;implicitHeight:Math.max(34,status.implicitHeight+8);color:view.t.wash
+                Ink { id:status;anchors.centerIn:parent;text:"正在重新连接…";size:13;color:view.t.accent }
             }
             Route {
                 distance:10
