@@ -1,0 +1,174 @@
+"""在两个独立的 iOS 模拟器运行正式客户端流程。"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+bundle = "org.cipherchat.mobile"
+app = Path(sys.argv[1]).resolve()
+evidence = Path("evidence").resolve()
+records = []
+
+
+def sim(*args):
+    return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=160).strip()
+
+
+def require(test, label):
+    if not test:
+        raise RuntimeError(label)
+    print("PASS", label, flush=True)
+
+
+class Client:
+    def __init__(self, role, device, cert):
+        self.role = role
+        self.device = device
+        self.seq = 0
+        self.log = cert / f"{role}.log"
+        sim("boot", device)
+        sim("bootstatus", device, "-b")
+        sim("install", device, str(app))
+        root = Path(sim("get_app_container", device, bundle, "data"))
+        self.path = root/"Documents"/"Checks"
+        self.path.mkdir(parents=True, exist_ok=True)
+        for name in (["ca.pem", "server.pem", "server.key"] if role == "phone" else ["ca.pem"]):
+            shutil.copyfile(cert/name, self.path/name)
+        self.launch(role)
+        self.wait(lambda row: row["state"] == "offline")
+        require((self.path/"storage").is_file(), role+" Keychain / vault tamper / SQLite")
+        self.shot("login")
+
+    def launch(self, case):
+        env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
+        with self.log.open("a") as log:
+            self.proc = subprocess.Popen(["xcrun", "simctl", "launch", "--console",
+                                          self.device, bundle], env=env, stdout=log, stderr=log)
+        records.append(self.log)
+
+    def wait(self, predicate):
+        end = time.monotonic()+40
+        status = {}
+        while time.monotonic() < end:
+            if (self.path/"failed").exists():
+                raise RuntimeError(self.role+" failed "+(self.path/"failed").read_text()[:32])
+            if self.proc.poll() is not None:
+                raise RuntimeError(self.role+" exited on "+str(self.seq))
+            if (self.path/"result").exists():
+                status = json.loads((self.path/"result").read_text())
+                if status["seq"] == self.seq and predicate(status):
+                    return status
+            time.sleep(0.15)
+        visible = {key: value for key, value in status.items() if key not in ("id", "number", "peer", "room", "digest")}
+        raise RuntimeError(f"{self.role} step {self.seq}: {visible}")
+
+    def order(self, op, arg="", until=lambda row: True):
+        self.seq += 1
+        print(self.role, self.seq, op, flush=True)
+        temp = self.path/"next"
+        temp.write_text(json.dumps(dict(id=self.seq, op=op, arg=arg)))
+        temp.replace(self.path/"order")
+        return self.wait(until)
+
+    def shot(self, name):
+        sim("io", self.device, "screenshot", str(evidence/f"{self.role}-{name}.png"))
+
+    def login(self, port):
+        data = self.order("login", port, lambda x: x["state"] == "online" and x["id"])
+        self.id = data["id"]
+        self.order("audit", until=lambda x: x["tls"] and x["certificate"])
+        require(data["wide"] == (self.role == "tablet"), self.role+" layout and verified TLS 1.3")
+
+    def message(self, other, text):
+        self.order("send", text)
+        other.order("expect", text, lambda x: x["found"])
+        require(True, self.role+" to "+other.role+" decrypted")
+
+    def file(self, other, name, data):
+        (self.path/name).write_bytes(data)
+        self.order("file", name)
+        other.order("expect", name, lambda x: x["found"])
+        other.order("download", name, lambda x: x.get("digest") == hashlib.sha256(data).hexdigest())
+        self.wait(lambda x: not x["busy"])
+        require(True, name+" authenticated and byte identical")
+
+    def update(self):
+        sim("terminate", self.device, bundle)
+        self.proc.wait(timeout=15)
+        sim("install", self.device, str(app))
+        root = Path(sim("get_app_container", self.device, bundle, "data"))
+        self.path = root/"Documents"/"Checks"
+        for file in ("order", "result"):
+            (self.path/file).unlink(missing_ok=True)
+        self.seq = 0
+        self.launch("upgrade")
+        self.wait(lambda x: (self.path/"restored").exists())
+        require(True, self.role+" in-place simulator reinstall, identity and encrypted history")
+
+
+def run(cert):
+    runtimes = json.loads(sim("list", "devices", "available", "-j"))["devices"]
+    ios = sorted((r for r in runtimes if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))))
+    pairs = [(r, [d for d in runtimes[r] if d["name"].startswith("iPhone")],
+              [d for d in runtimes[r] if d["name"].startswith("iPad Pro")]) for r in reversed(ios)]
+    runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
+    print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
+    a = Client("phone", phones[0]["udid"], cert)
+    b = Client("tablet", tablets[0]["udid"], cert)
+    port = (a.path/"port").read_text()
+    a.login(port)
+    b.login(port)
+    require(a.id != b.id, "independent accounts")
+    a.order("request", b.id)
+    b.wait(lambda x: x["requests"] == 1)
+    b.order("accept", a.id)
+    for left, right in ((a,b),(b,a)):
+        left.wait(lambda x: x["friends"] == 1)
+        left.order("peer", right.id, lambda x: x["peer"] == right.id and x["trust"] != "loading")
+    first = a.order("identity", until=lambda x: x["number"])
+    second = b.order("identity", until=lambda x: x["number"])
+    require(first["number"] == second["number"], "independently computed safety numbers match")
+    for client in (a,b):
+        client.order("verify", until=lambda x: x["trust"] == "verified")
+    a.message(b, "周六去湖边走走？")
+    b.message(a, "好啊，九点在北门见。")
+    a.message(b, "我把路线和集合点发给你。")
+    a.file(b, "trail.txt", os.urandom(131073))
+    b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
+    for client in (a,b):
+        client.shot("chat")
+        client.order("theme","2")
+        client.shot("night")
+        client.order("theme","1")
+    a.order("create", b.id)
+    room = b.wait(lambda x: x["invited"] and x["room"])["room"]
+    b.order("room", room, lambda x: x["peer"] == room)
+    b.order("join", until=lambda x: x["joined"])
+    a.wait(lambda x: x["room"] == room)
+    a.order("room", room, lambda x: x["send"])
+    b.wait(lambda x: x["send"])
+    a.message(b, "徒步路线已经确认，记得带水。")
+    b.message(a, "收到，我带上相机。")
+    for client in (a,b):
+        client.shot("group")
+        client.order("home")
+        client.shot("inbox")
+    b.update()
+    a.update()
+
+
+with tempfile.TemporaryDirectory() as work:
+    cert = Path(work)/"cert"
+    subprocess.run([sys.executable, "scripts/certs.py", cert], check=True)
+    try:
+        run(cert)
+    finally:
+        for path in set(records):
+            for line in path.read_text(errors="replace").splitlines():
+                if any(t in line for t in ("qml:", "qrc:/", "QQml", "qt.", "dyld", "failed", "Error", "error:", "QSql")):
+                    print(path.stem, line[:350], flush=True)

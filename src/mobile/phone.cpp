@@ -1,0 +1,260 @@
+#include "phone.h"
+#include "guard.h"
+#include "panel.h"
+#include "attachment.h"
+#include "privacy.h"
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QPointer>
+#include <QSaveFile>
+
+namespace {
+QByteArray digest(const QByteArray &data) {
+    return QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex();
+}
+
+QByteArray rootCertificate(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    auto bytes=file.read(1024*1024+1);
+    if (bytes.size()>1024*1024 || bytes.contains("PRIVATE KEY")) return {};
+    const auto roots=QSslCertificate::fromData(bytes);
+    if (roots.size()!=1 || roots.first().isNull()) return {};
+    const auto &cert=roots.first();
+    if (bytes.replace("\r\n","\n").trimmed()!=cert.toPem().trimmed()) return {};
+    for (const auto &ext:cert.extensions()) {
+        if (ext.oid()=="2.5.29.19" && ext.value().toMap().value("ca").toBool()) return cert.toPem();
+    }
+    return {};
+}
+
+bool writeFile(const QString &path,const QByteArray &bytes) {
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes)==bytes.size() && file.commit();
+}
+
+}
+
+Phone::Phone(const QString &root,Guard &guard)
+    : root(root),settings(root+"/phone.ini",QSettings::IniFormat),guard(guard) {
+    attach();
+    connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
+        if (state==Qt::ApplicationActive) emit changed();
+    });
+    connect(&guard,&Guard::switched,this,[this] {
+        if (this->guard.locked()) {
+            dismiss();
+            if (task=="preview" || task=="upload" || task=="download") reset();
+        } else if (!waiting.isEmpty()) {
+            auto uri=std::exchange(waiting,{});
+            selected(uri);
+        }
+    });
+}
+
+int Phone::mode() const {
+#ifdef Q_OS_IOS
+    return 2;
+#else
+    return settings.value("mode",0).toInt();
+#endif
+}
+QString Phone::host() const {
+    return mode()==0 ? "10.0.2.2" : mode()==1 ? Panel::azure() : settings.value("host").toString();
+}
+int Phone::port() const { return mode()==2 ? settings.value("port",18443).toInt() : 18443; }
+QString Phone::certificate() const {
+    if (mode()==0) return ":/trust/local.pem";
+    if (mode()==1) return ":/trust/ca.pem";
+    return root+"/trust/"+settings.value("certificate").toString()+".pem";
+}
+QString Phone::profile() const {
+    const auto key=QString::number(mode())+"/"+host().toLower()+"/"+QString::number(port());
+    return root+"/profiles/"+QString::fromLatin1(digest(key.toUtf8()));
+}
+QString Phone::username() const {
+    return settings.value("users/"+QFileInfo(profile()).fileName()).toString();
+}
+QString Phone::fingerprint() const {
+    const auto cert=rootCertificate(chosen.isEmpty() ? certificate() : chosen);
+    if (cert.isEmpty()) return {};
+    return QString::fromLatin1(QSslCertificate(cert).digest(QCryptographicHash::Sha256).toHex(':').toUpper());
+}
+void Phone::bind(Panel *client) {
+    panel=client;
+    panel->setProperty("notification",level());
+    connect(panel,&Panel::transferFinished,this,&Phone::finish);
+    connect(panel,&Panel::banner,this,[this](const QString &text) {
+        if (guard.locked() || level()==3) return;
+        alert(text);
+    });
+    connect(panel,&Panel::changed,this,[this] {
+        const auto user=panel->property("profile").toMap().value("username").toString();
+        if (!user.isEmpty() && user!=username()) settings.setValue("users/"+QFileInfo(profile()).fileName(),user);
+        if (panel->property("state")=="offline" && busy()) reset();
+    });
+}
+
+void Phone::configure(int type,QString address,int number) {
+    if (!panel || guard.locked() || panel->property("state")!="offline" || busy() || type<0 || type>2) return;
+#ifdef Q_OS_IOS
+    if (type!=2) return;
+#endif
+    if (type==1 && (Panel::azure().isEmpty() || !QFile::exists(":/trust/ca.pem")))
+        return emit toast("当前安装包没有预设远程服务器，请使用自定义连接");
+    if (type==2) {
+        const auto parts=panel->address(address);
+        const int parsed=parts.value("port").toInt();
+        if (parsed) number=parsed;
+        if (parts.isEmpty() || number<1 || number>65535) return emit toast("请检查服务器地址和端口");
+        QString cert=chosen;
+        if (cert.isEmpty() && mode()==2) cert=certificate();
+        const auto bytes=rootCertificate(cert);
+        if (bytes.isEmpty()) return emit toast("请选取一张公开根证书");
+        const auto id=QString::fromLatin1(digest(bytes));
+        if (!QDir().mkpath(root+"/trust") || !writeFile(root+"/trust/"+id+".pem",bytes))
+            return emit toast("证书未保存");
+        settings.setValue("certificate",id);
+        settings.setValue("host",parts.value("host"));
+        settings.setValue("port",number);
+    }
+    settings.setValue("mode",type);
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) return emit toast("连接设置未保存");
+    emit reload();
+}
+
+void Phone::login(QString user,QString password,QString name,int action,QString code) {
+    if (!panel || guard.locked() || busy()) return;
+    if (host().isEmpty() || !QFile::exists(certificate())) return emit toast("请先在连接设置中选择服务器和证书");
+    if (action==2) panel->recoverAccount(host(),port(),certificate(),user,password,code);
+    else panel->loginAccount(host(),port(),certificate(),name,user,password,action==1);
+}
+void Phone::probe() {
+    if (guard.locked() || busy()) return;
+    const auto roots=QSslCertificate::fromData(rootCertificate(certificate()));
+    if (roots.isEmpty() || host().isEmpty()) return emit toast("请先设置公开根证书");
+    auto *socket=new QSslSocket(this);
+    auto config=QSslConfiguration::defaultConfiguration();
+    config.setCaCertificates(roots);
+    config.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    config.setProtocol(QSsl::TlsV1_3);
+    socket->setSslConfiguration(config);
+    task="probe";
+    emit changed();
+    auto done=[this,socket](bool success) {
+        if (task!="probe") return;
+        socket->disconnect(this);
+        socket->abort();
+        socket->deleteLater();
+        reset();
+        emit tested(success);
+    };
+    connect(socket,&QSslSocket::encrypted,this,[done,socket]{
+        done(socket->sessionProtocol()==QSsl::TlsV1_3 && !socket->peerCertificate().isNull());
+    });
+    connect(socket,&QSslSocket::errorOccurred,this,[done]{done(false);});
+    QTimer::singleShot(5000,socket,[done]{done(false);});
+    socket->connectToHostEncrypted(host(),quint16(port()));
+}
+
+int Phone::level() const { return qBound(0,settings.value("level",2).toInt(),3); }
+void Phone::level(int value) {
+    if (value<0 || value>3 || guard.locked() || !panel) return;
+    settings.setValue("level",value);
+    panel->setProperty("notification",value);
+    dismiss();
+    emit changed();
+}
+
+void Phone::reset() {
+    ++revision;
+    task.clear(); waiting.clear(); digits.clear(); key.clear(); destination.clear(); path.clear();
+    folder.reset();
+    emit changed();
+}
+void Phone::choose(QString kind,QString id) {
+    if (!panel || guard.locked() || busy()) return;
+    const bool file=kind=="image" || kind=="file";
+    if (!file && kind!="certificate" && kind!="portrait" && kind!="qr") return;
+    destination=panel->destination();
+    if (file && destination.isEmpty()) return emit toast("发文件前请先核验对方身份或检查群权限");
+    key=id;
+    digits=panel->property("number").toString();
+    task=kind;
+    picker(kind=="file" || kind=="certificate" ? "*/*" : "image/*");
+}
+void Phone::imported(bool ok,bool save) {
+    const auto token=revision;
+    if (!ok || guard.locked()) {
+        reset();
+        return emit toast("文件未处理，请检查权限、大小和存储空间");
+    }
+    const auto url=QUrl::fromLocalFile(path);
+    if (save) emit toast("已保存到所选位置");
+    else if (task=="certificate") {
+        const auto bytes=rootCertificate(path);
+        if (bytes.isEmpty() || !QDir().mkpath(root+"/trust")) {
+            reset();
+            return emit toast("请选择单张 PEM 格式的公开根证书");
+        }
+        const auto file=root+"/trust/"+QString::fromLatin1(digest(bytes))+".pem";
+        if (!writeFile(file,bytes)) { reset(); return emit toast("证书未保存"); }
+        chosen=file;
+        emit toast("已读取证书，请核对指纹后保存");
+    } else if (task=="portrait") {
+        auto issue=panel->artwork()->replace(key,url);
+        emit toast(issue.isEmpty() ? QStringLiteral("已更新本机头像") : issue);
+    } else if (task=="qr") {
+        connect(panel,&Panel::compared,this,[this,token]{
+            if (revision==token) reset();
+        },Qt::SingleShotConnection);
+        panel->compare(key,digits,url,true);
+        return;
+    } else {
+        const auto issue=panel->checkFiles({url});
+        if (issue.isEmpty() && destination==panel->destination() && !destination.isEmpty() &&
+            !panel->property("fileBusy").toBool() && !panel->property("fileRetry").toBool()) {
+            task="upload";
+            panel->submitFiles({url},destination);
+            return;
+        }
+        emit toast(issue.isEmpty() ? QStringLiteral("收件人或连接已变化，请重新选择") : issue);
+    }
+    reset();
+}
+
+void Phone::receive(QString id,QString name,bool preview) {
+    if (!panel || guard.locked() || busy() || panel->property("fileBusy").toBool() ||
+        panel->property("fileRetry").toBool() || !panel->property("attachments").toBool() ||
+        panel->suggestion(name).isEmpty() || name.contains('/') || name.contains('\\')) return;
+    folder=std::make_shared<QTemporaryDir>(root+"/scratch/job-XXXXXX");
+    if (!folder->isValid()) { reset(); return emit toast("没有足够的临时空间"); }
+    task=preview ? "preview" : "download";
+    path=folder->filePath(name);
+    key=panel->property("peer").toString();
+    emit changed();
+    panel->saveFile(id,QUrl::fromLocalFile(path));
+}
+void Phone::finish(bool ok) {
+    if (task=="upload") return reset();
+    if (task!="download" && task!="preview") return;
+    if (!ok || guard.locked() || key!=panel->property("peer").toString()) return reset();
+    if (task=="preview") {
+        const auto media=QMimeDatabase().mimeTypeForFile(path,QMimeDatabase::MatchExtension).name();
+        if (Privacy::preview(path,media,QFileInfo(path).fileName()).isEmpty()) {
+            reset();
+            return emit toast("无法预览这张图片，可选择保存文件");
+        }
+        emit display(QUrl::fromLocalFile(path));
+    } else savePreview();
+}
+void Phone::release() {
+    if (task=="preview") reset();
+}
+void Phone::savePreview() {
+    if ((task!="preview" && task!="download") || guard.locked() || !QFileInfo::exists(path)) return;
+    task="export";
+    picker(QMimeDatabase().mimeTypeForFile(path,QMimeDatabase::MatchExtension).name(),QFileInfo(path).fileName());
+}

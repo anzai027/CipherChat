@@ -1,0 +1,71 @@
+#pragma once
+
+#include <QObject>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <memory>
+
+class Guard;
+class Panel;
+
+class Phone final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(qreal scale READ scale NOTIFY changed)
+    Q_PROPERTY(bool reduced READ reduced NOTIFY changed)
+    Q_PROPERTY(bool notifications READ notifications NOTIFY changed)
+    Q_PROPERTY(QString host READ host CONSTANT)
+    Q_PROPERTY(int port READ port CONSTANT)
+    Q_PROPERTY(int mode READ mode CONSTANT)
+    Q_PROPERTY(QString username READ username CONSTANT)
+    Q_PROPERTY(QString fingerprint READ fingerprint NOTIFY changed)
+    Q_PROPERTY(bool busy READ busy NOTIFY changed)
+public:
+    Phone(const QString &root,Guard &guard);
+    QString profile() const;
+    QString host() const;
+    int port() const;
+    int mode() const;
+    QString username() const;
+    QString fingerprint() const;
+    qreal scale() const;
+    bool reduced() const;
+    bool notifications() const;
+    bool busy() const { return !task.isEmpty(); }
+    void bind(Panel *panel);
+    Q_INVOKABLE void minimize();
+    Q_INVOKABLE void request();
+    Q_INVOKABLE void copy(const QString &text);
+    Q_INVOKABLE void login(QString user,QString password,QString name,int action,QString code);
+    Q_INVOKABLE void choose(QString kind,QString key={});
+    Q_INVOKABLE void receive(QString id,QString name,bool preview);
+    Q_INVOKABLE void release();
+    Q_INVOKABLE void savePreview();
+    Q_INVOKABLE void configure(int type,QString address,int number);
+    Q_INVOKABLE void probe();
+    Q_INVOKABLE void level(int value);
+    Q_INVOKABLE int level() const;
+    void selected(const QString &uri);
+signals:
+    void changed();
+    void reload();
+    void display(QUrl source);
+    void toast(QString text);
+    void tested(bool ok);
+private:
+    QString certificate() const;
+    void attach();
+    void alert(const QString &text);
+    void dismiss();
+    void imported(bool ok,bool save);
+    void reset();
+    void finish(bool ok);
+    void picker(const QString &mime,const QString &name={});
+    QString root;
+    QSettings settings;
+    Guard &guard;
+    Panel *panel=nullptr;
+    QString task,destination,key,path,chosen,digits,waiting;
+    std::shared_ptr<QTemporaryDir> folder;
+    int revision=0;
+};

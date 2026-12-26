@@ -1,0 +1,136 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+Rectangle {
+    id:room
+    readonly property var ui:ApplicationWindow.window
+    readonly property var t:ui.colors
+    readonly property bool group:chat.groupSelected
+    readonly property var person:group ? chat.group : chat.contact
+    readonly property bool writable:ui.online && (group ? !!chat.group.canSend : ["verified","unverified"].includes(chat.trust))
+    property string draftKey: ""
+    color:t.paper
+    function latest() { Qt.callLater(()=>stream.positionViewAtEnd()) }
+    function submit() {
+        if (!writable || !message.text.trim()) return
+        if (chat.send(message.text)) {
+            if (!group) message.clear()
+            latest()
+        }
+    }
+    function switchTo() {
+        if (draftKey===ui.current) return
+        if (draftKey && message.text) ui.drafts.set(draftKey,message.text)
+        draftKey=ui.current
+        message.text=ui.drafts.get(draftKey)||""
+        latest()
+    }
+    Component.onCompleted: switchTo()
+    Component.onDestruction: {
+        if (ui && !guard.locked && ui.session && draftKey) {
+            if (message.text) ui.drafts.set(draftKey,message.text)
+            else ui.drafts.delete(draftKey)
+        }
+    }
+    Connections { target:room.ui;function onCurrentChanged(){room.switchTo()} }
+    Connections {
+        target:chat
+        function onGroupSent(id,text,ok) {
+            if (ok && chat.peer===id && text===message.text) {message.clear();room.latest()}
+        }
+        function onLocated(index,id,author,offset,length) {stream.positionViewAtIndex(index,ListView.Center)}
+    }
+    Image { anchors.fill:parent;source:room.ui.prefs.wallpaper ? chat.art.wallpaper(room.ui.prefs.wallpaper,room.t.dark) : "";fillMode:Image.Tile;opacity:0.75 }
+    ColumnLayout {
+        anchors.fill:parent;spacing:0
+        Rectangle {
+            Layout.fillWidth:true;implicitHeight:Math.max(64,bar.implicitHeight+8);color:room.t.panel
+            RowLayout {
+                id:bar;anchors.fill:parent;anchors.margins:4;spacing:6
+                Hit { symbol:"back";label:"返回消息";onClicked:room.ui.home("chats") }
+                Avatar { t:room.t;visible:!room.group;key:room.ui.current;name:chat.title;glyph:room.person.avatar||"";implicitWidth:40;online:!!room.person.online }
+                GroupAvatar { t:room.t;visible:room.group;name:chat.title;key:room.ui.current;faces:chat.group.faces||[];glyph:room.person.avatar||"";implicitWidth:40 }
+                ColumnLayout {
+                    Layout.fillWidth:true;spacing:1
+                    Ink { text:chat.title;size:17;bold:true;Layout.fillWidth:true }
+                    Ink {
+                        text:!room.ui.online ? "重新连接中" : room.group ? (chat.group.members||[]).length+" 位成员" :
+                              chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线"
+                        color:chat.trust==="changed"?room.t.danger:room.t.muted;size:12;Layout.fillWidth:true
+                    }
+                    TapHandler { onTapped:room.ui.navigate("info") }
+                }
+                Hit { symbol:"ellipsis";label:"会话详情";onClicked:room.ui.navigate("info") }
+            }
+        }
+        Hit {
+            visible:!room.group && ["changed","new","unverified"].includes(chat.trust);Layout.fillWidth:true
+            rounding:0;soft:true;danger:chat.trust==="changed";symbol:"shield-check"
+            text:chat.trust==="changed" ? "身份已变化，暂停发送" : "核对安全号码"
+            onClicked:room.ui.navigate("verify")
+        }
+        RowLayout {
+            visible:room.group && !!chat.group.invited;Layout.alignment:Qt.AlignHCenter
+            Hit { text:"拒绝";onClicked:chat.groupAction("decline") }
+            Hit { text:"接受邀请";solid:true;onClicked:chat.groupAction("accept") }
+        }
+        ListView {
+            id:stream
+            Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+            topMargin:14;bottomMargin:12;spacing:4;model:chat.messages
+            onCountChanged: if (!chat.detached) room.latest()
+            onHeightChanged: if (atYEnd || message.activeFocus) room.latest()
+            header: Item {
+                width:stream.width;height:chat.older ? 54:0
+                Hit { visible:chat.older;anchors.centerIn:parent;text:"更早的消息";onClicked:chat.olderHistory() }
+            }
+            delegate: Post {
+                required property var entry
+                width:stream.width
+                dataRow:entry
+            }
+        }
+        Rectangle {
+            visible:!!chat.fileStatus;Layout.fillWidth:true;implicitHeight:54;color:room.t.panel
+            RowLayout {
+                anchors.fill:parent;anchors.leftMargin:14
+                Ink { Layout.fillWidth:true;text:chat.fileStatus;size:13;wrapMode:Text.Wrap }
+                Hit { visible:chat.fileRetry;text:"重试";onClicked:chat.retryFile() }
+                Hit { text:chat.fileBusy||chat.fileRetry?"取消":"关闭";onClicked:chat.fileBusy||chat.fileRetry?chat.cancelFile():chat.dismissFile() }
+            }
+            Rectangle { anchors.bottom:parent.bottom;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
+        }
+        Rectangle {
+            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote;color:room.t.panel
+            RowLayout {
+                anchors.fill:parent;anchors.leftMargin:14
+                Ink { id:quote;Layout.fillWidth:true;text:chat.recipientName+"  "+chat.quote;maximumLineCount:2;wrapMode:Text.Wrap;color:room.t.accent;size:14 }
+                Hit { symbol:"x";label:"取消回复";onClicked:chat.quoteMessage("","") }
+            }
+        }
+        Rectangle {
+            Layout.fillWidth:true;implicitHeight:input.implicitHeight+12;color:room.t.panel
+            RowLayout {
+                id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
+                Hit { symbol:"paperclip";label:"附件";enabled:chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
+                    onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]]) }
+                ScrollView {
+                    Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+24,118))
+                    clip:true
+                    background:Rectangle { radius:22;color:room.t.sunken }
+                    TextArea {
+                        id:message
+                        placeholderText:room.writable?"输入消息":"暂时无法发送";readOnly:!room.writable
+                        color:room.t.ink;placeholderTextColor:room.t.muted
+                        font.pixelSize:16*phone.scale;wrapMode:TextEdit.Wrap;leftPadding:14;rightPadding:14;topPadding:11;bottomPadding:11
+                        background:null
+                        inputMethodHints:Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                        Accessible.name:"输入消息"
+                    }
+                }
+                Hit { symbol:"send";solid:true;label:"发送";enabled:room.writable && !!message.text.trim() && chat.fitsMessage(message.text);onClicked:room.submit() }
+            }
+        }
+    }
+}

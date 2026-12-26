@@ -47,7 +47,7 @@ build() {
         -DBUILD_SHARED_LIBS=OFF -DZXING_EXAMPLES=OFF -DZXING_WRITERS=OLD -DZXING_READERS=ON
     cmake --build "$tmp/qr" --parallel 3 --target install
     for lib in crypto ssl sodium cipherchat_crypto ZXing; do
-        xcrun lipo -verify_arch arm64 "$dest/lib/lib$lib.a"
+        xcrun lipo "$dest/lib/lib$lib.a" -verify_arch arm64
     done
 }
 

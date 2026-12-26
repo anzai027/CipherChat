@@ -65,6 +65,11 @@ jobs:
         with:
           path: build/apple/native
           key: ${{ steps.libs.outputs.cache-primary-key }}
+      - name: Build simulator and unsigned personal device app
+        run: bash scripts/apple/build.sh 2>&1 | tee evidence/build.log
+      - name: Run iPhone and iPad checks
+        if: always() && hashFiles('build/apple/simulator.path') != ''
+        run: python3 -u scripts/apple/simulate.py "$(cat build/apple/simulator.path)" 2>&1 | tee evidence/sim.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
