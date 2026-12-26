@@ -39,6 +39,11 @@ def require(test, label):
     print("PASS", label, flush=True)
 
 
+def different(current, prior):
+    if not current.is_file() or not prior.is_file() or current.read_bytes()==prior.read_bytes():
+        raise RuntimeError("No new frame for "+current.name+" after "+prior.name)
+
+
 class Client:
     def __init__(self, role, device, cert):
         self.role = role
@@ -85,7 +90,8 @@ class Client:
         require(True, self.role+" returned after isolated first boot")
 
     def launch(self, case, deadline=None):
-        env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
+        # 限制在模拟器进程，减少并行渲染线程对云端机器的占用。
+        env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case, SIMCTL_CHILD_QSG_RENDER_LOOP="basic")
         print("Launching", self.role, case, flush=True)
         self.proc = None
         cmd = ["xcrun", "simctl", "launch", self.device, bundle]
@@ -167,7 +173,13 @@ class Client:
         return self.wait(until)
 
     def shot(self, name):
-        sim("io", self.device, "screenshot", str(evidence/f"{self.role}-{name}.png"))
+        target = evidence/f"{self.role}-{name}.png"
+        sim("io", self.device, "screenshot", str(target))
+        prior = {"details":"chat", "night":"chat", "group-details":"group",
+                 "group-returned":"group-details", "filtered":"inbox", "left":"joined",
+                 "columns":"landscape"}.get(name)
+        if prior:
+            different(target, evidence/f"{self.role}-{prior}.png")
 
     def configure(self, port):
         self.seq = 0
@@ -353,7 +365,8 @@ def exercise(a,b, prepared=False):
     a.message(b, "我把路线和集合点发给你。")
     a.file(b, "trail.txt", os.urandom(131073))
     b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
-    for client in (a,b):
+
+    def contact(client):
         client.wait(lambda x: x["roomView"] and x["inboxView"] == x["wide"])
         client.shot("chat")
         client.order("page","info", lambda x: x["page"]=="info")
@@ -363,6 +376,8 @@ def exercise(a,b, prepared=False):
         client.order("theme","2")
         client.shot("night")
         client.order("theme","1")
+
+    contact(a)
     a.order("create", b.id)
     room = b.wait(lambda x: x["invited"] and x["room"])["room"]
     b.order("room", room, lambda x: x["peer"] == room)
@@ -373,9 +388,9 @@ def exercise(a,b, prepared=False):
     a.message(b, "徒步路线已经确认，记得带水。")
     b.message(a, "收到，我带上相机。")
     a.file(b, "badge.png", Path("src/network/brand.png").read_bytes())
-    b.file(a, "kit.bin", os.urandom(65539))
-    for client in (a,b):
-        client.wait(lambda x: x["roomView"])
+
+    def layout(client):
+        client.wait(lambda x: x["roomView"] and x["bottom"])
         client.shot("group")
         before=client.wait(lambda x: x["roomView"] and x["bottom"])
         client.order("page","info",lambda x:x["page"]=="info" and x["detailsView"])
@@ -391,28 +406,10 @@ def exercise(a,b, prepared=False):
         client.wait(lambda x: x["inboxView"] and not x["roomView"])
         client.shot("inbox")
 
-    b.order("scope","groups",lambda x:x["listed"]==1 and x["inboxView"])
-    b.shot("filtered")
-    b.order("scope","",lambda x:x["listed"]==2 and x["inboxView"])
-    require(True,"tablet group filter and full conversation list")
-
     def select(group):
         b.order("room" if group else "peer",room if group else a.id,
                 lambda x:x["peer"]==(room if group else a.id) and x["roomView"] and x["writable"])
 
-    select(False)
-    draft="明天记得带相机。"
-    b.order("draft",draft)
-    select(True)
-    b.order("checkDraft","")
-    require(True,"tablet private draft absent from group")
-    select(False)
-    b.order("checkDraft",draft)
-    b.order("draft","")
-    select(True)
-    select(False)
-    b.order("checkDraft","")
-    require(True,"tablet switching between chats keeps a cleared draft empty")
     def history(client,other):
         client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room)
         data = client.order("peer", other.id, lambda x: x["peer"] == other.id and x["trust"] == "verified")
@@ -435,6 +432,8 @@ def exercise(a,b, prepared=False):
     history(a,b)
     select(True)
     b.message(a,"路线图已保存，明早见。")
+    b.file(a, "kit.bin", os.urandom(65539))
+    layout(a)
     a.order("peer",b.id,lambda x:x["peer"]==b.id and x["writable"])
     select(False)
     a.message(b, "北门集合，出发前再联系。")
@@ -465,11 +464,33 @@ def exercise(a,b, prepared=False):
     require(row["number"]==first["number"],"tablet TLS reconnect after injected path change, same safety number")
     b.message(a,"已经到北门了。")
     a.message(b,"看到了，我过来找你。")
-    b.shot("rejoined")
     a.stop()
     if prepared:
         a.pause()
-    # 手机退出后，单独覆盖平板并检查升级前后两批消息。
+    b.shot("rejoined")
+    # 手机关闭后再检查平板的页面切换，减轻两个模拟器同时渲染的负担。
+    contact(b)
+    select(True)
+    layout(b)
+    b.order("scope","groups",lambda x:x["listed"]==1 and x["inboxView"])
+    b.shot("filtered")
+    b.order("scope","",lambda x:x["listed"]==2 and x["inboxView"])
+    require(True,"tablet group filter and full conversation list")
+
+    select(False)
+    draft="明天记得带相机。"
+    b.order("draft",draft)
+    select(True)
+    b.order("checkDraft","")
+    require(True,"tablet private draft absent from group")
+    select(False)
+    b.order("checkDraft",draft)
+    b.order("draft","")
+    select(True)
+    select(False)
+    b.order("checkDraft","")
+    require(True,"tablet switching between chats keeps a cleared draft empty")
+
     b.stop()
     if prepared:
         b.install()
