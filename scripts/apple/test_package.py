@@ -1,8 +1,9 @@
-"""检验打包器的拒绝条件，测试只使用内存中的头部字段。"""
+"""检查打包器拒绝条件和模拟器原图尺寸，不代替真机验收。"""
 import struct
 import unittest
 
 from links import check
+from rotate import geometry
 from package import allowed, bundle, orientations, prefix, resources, verify
 
 
@@ -88,6 +89,19 @@ class Package(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(allowed(prefix+path))
         self.assertFalse(allowed("Payload/Other.app/CipherChat"))
+
+
+class Orientation(unittest.TestCase):
+    def test_landscape(self):
+        self.assertEqual(geometry(1210,834,2420,1668), "landscape")
+
+    def test_panel(self):
+        self.assertEqual(geometry(1210,834,1668,2420), "portrait display buffer")
+
+    def test_invalid(self):
+        for size in [(834,1210,1668,2420), (1210,834,1668,2400), (1024,768,2048,1536), (1210,834,0,0)]:
+            with self.subTest(size=size), self.assertRaises(RuntimeError):
+                geometry(*size)
 
 
 if __name__ == "__main__":

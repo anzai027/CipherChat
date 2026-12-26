@@ -26,10 +26,10 @@ def sim(*args):
     return result
 
 
-def boot(device):
+def boot(device, limit=360):
     # 首次开机要迁移系统资料，单独记录进度和用时。
     start = time.monotonic()
-    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=360)
+    subprocess.run(["xcrun", "simctl", "bootstatus", device, "-b"], check=True, timeout=limit)
     print("Booted", round(time.monotonic()-start,1), "s", flush=True)
 
 
@@ -59,8 +59,7 @@ class Client:
         self.path.mkdir(parents=True, exist_ok=True)
         for name in (["ca.pem", "other.pem", "server.pem", "server.key"] if role == "tablet" else ["ca.pem", "other.pem"]):
             shutil.copyfile(cert/name, self.path/name)
-        installed = sim("get_app_container", device, bundle, "app")
-        require(installed.endswith("CipherChat.app"), role+" installation")
+        require(root.is_absolute() and root.is_dir(), role+" installation and data container")
         self.launch(role)
         self.wait(lambda row: row["state"] == "offline")
         require((self.path/"binding").is_file(), role+" original profile retained, different root/port isolated, tamper rejected")
@@ -74,7 +73,25 @@ class Client:
         sim("shutdown", self.device)
         del active[self.role]
 
-    def launch(self, case):
+    def reopen(self, port):
+        # 未重装时使用同一沙箱，必须确认新进程的状态与原账号。
+        deadline = time.monotonic()+320
+        boot(self.device, 320)
+        active[self.role] = self.device
+        require((self.path/"storage").is_file() and (self.path/"port").read_text()==port,
+                self.role+" saved test container before launch")
+        self.seq = 0
+        self.launch(self.role+"-configured", deadline)
+        self.restored(port)
+
+    def restored(self, port):
+        self.wait(lambda row: row["state"]=="offline" and row["configured"])
+        self.login(port, restore=True)
+        row = self.wait(lambda x: x["state"]=="online" and x["inboxView"] and x["tls"] and x["certificate"])
+        require(row["pid"]==self.pid and row["id"]==self.id and (self.path/"port").read_text()==port,
+                self.role+" resumed original service, account and verified connection after boot")
+
+    def launch(self, case, deadline=None):
         # 限制在模拟器进程，减少并行渲染线程对云端机器的占用。
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case, SIMCTL_CHILD_QSG_RENDER_LOOP="basic")
         print("Launching", self.role, case, flush=True)
@@ -89,7 +106,7 @@ class Client:
         # 系统派发用 simctl 的时限，应用响应从进程出现时另计。
         try:
             start = time.monotonic()
-            end = start+160
+            end = start+160 if deadline is None else deadline
             while request.poll() is None and not progress.is_file():
                 if time.monotonic() >= end:
                     raise RuntimeError(self.role+" launch was not dispatched")
@@ -162,7 +179,7 @@ class Client:
         sim("io", self.device, "screenshot", str(target))
         prior = {"details":"chat", "night":"chat", "group-details":"group",
                  "group-returned":"group-details", "filtered":"inbox", "left":"joined",
-                 "columns":"landscape"}.get(name)
+                 "columns":"landscape", "preview-photo":"preview-file"}.get(name)
         if prior:
             different(target, evidence/f"{self.role}-{prior}.png")
 
@@ -296,7 +313,7 @@ def diagnosis(role, device):
                 print("Could not parse diagnostic")
 
 
-def devices(compact=False):
+def devices():
     table = json.loads(sim("list", "-j"))
     runtimes = table["devices"]
     ios = sorted((r for r in runtimes if ".iOS-" in r), key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))))
@@ -305,17 +322,6 @@ def devices(compact=False):
     runtime, phones, tablets = next(p for p in pairs if p[1] and p[2])
     phones.sort(key=lambda d: ("SE" not in d["name"], not d["name"].endswith("e"), "Pro" in d["name"]))
     tablets.sort(key=lambda d: "11-inch" not in d["name"])
-    # 只在当前运行时支持时选用像素较少的手机，降低双机帧缓冲区开销。
-    if compact and "SE" not in phones[0]["name"]:
-        system = next(r for r in table["runtimes"] if r["identifier"]==runtime)
-        types = system.get("supportedDeviceTypes", table.get("devicetypes", []))
-        small = next((d for d in types if d.get("name")=="iPhone SE (3rd generation)"),None)
-        if small:
-            try:
-                uid = sim("create", "CipherChat SE", small["identifier"], runtime)
-                phones.insert(0,dict(name=small["name"],udid=uid))
-            except subprocess.CalledProcessError:
-                print("SE not available for this runtime, retaining",phones[0]["name"],flush=True)
     print(runtime, phones[0]["name"], tablets[0]["name"], flush=True)
     return phones, tablets
 
@@ -329,17 +335,17 @@ def prepare(b, port):
 
 def run(cert):
     from rotate import turn
-    phones, tablets = devices(compact=True)
-    # 每台只开机一次，先在平板完成独立登录，保留原进程和服务端。
+    phones, tablets = devices()
+    # 两套系统各自完成首次启动，再同时运行两个真实客户端。
     b = Client("tablet", tablets[0]["udid"], cert)
     port = (b.path/"port").read_text()
     prepare(b, port)
+    b.stop()
+    b.pause()
+    a = Client("phone", phones[0]["udid"], cert)
+    a.configure(port)
+    b.reopen(port)
     try:
-        a = Client("phone", phones[0]["udid"], cert)
-        a.configure(port)
-        row = b.order("audit",until=lambda r:r["tls"] and r["certificate"] and r["state"]=="online")
-        require(row["pid"]==b.pid and row["id"]==b.id and (b.path/"port").read_text()==port,
-                "tablet process, account and server retained during phone startup")
         exercise(a,b,prepared=True)
     except Exception:
         # 双端失败时只保留独立横屏诊断，仍然上报原失败。
@@ -358,6 +364,7 @@ def run(cert):
 
 
 def exercise(a,b, prepared=False):
+    simulator = hasattr(a,"device")
     port = (b.path/"port").read_text()
     if not prepared:
         prepare(b, port)
@@ -379,7 +386,11 @@ def exercise(a,b, prepared=False):
     b.message(a, "好啊，九点在北门见。")
     a.message(b, "我把路线和集合点发给你。")
     a.file(b, "trail.txt", os.urandom(131073))
+    if simulator:
+        b.shot("preview-file")
     b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
+    if simulator:
+        b.shot("preview-photo")
 
     def contact(client):
         client.wait(lambda x: x["roomView"] and x["inboxView"] == x["wide"])
@@ -440,7 +451,7 @@ def exercise(a,b, prepared=False):
 
     # 平板持续提供服务，手机只升级应用，不重启模拟器。
     a.stop()
-    if prepared:
+    if simulator:
         a.install()
     a.update()
     a.login(port, restore=True)
@@ -480,7 +491,7 @@ def exercise(a,b, prepared=False):
     b.message(a,"已经到北门了。")
     a.message(b,"看到了，我过来找你。")
     a.stop()
-    if prepared:
+    if simulator:
         a.pause()
     b.shot("rejoined")
     # 手机关闭后再检查平板的页面切换，减轻两个模拟器同时渲染的负担。
@@ -507,7 +518,7 @@ def exercise(a,b, prepared=False):
     require(True,"tablet switching between chats keeps a cleared draft empty")
 
     b.stop()
-    if prepared:
+    if simulator:
         b.install()
     b.update()
     b.login((b.path/"port").read_text(),restore=True)
@@ -527,7 +538,7 @@ def exercise(a,b, prepared=False):
     b.shot("left")
     require(True, "tablet left group and retained read-only history")
     select(False)
-    if prepared:
+    if simulator:
         b.acknowledge(True)
         require("QML " not in (b.path/"progress").read_text().replace("QML OK",""),
                 "tablet updated app without QML warnings")

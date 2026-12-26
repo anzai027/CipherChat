@@ -19,6 +19,17 @@ def prepare():
                        stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=180)
 
 
+def geometry(w, h, width, height):
+    # simctl 有时按面板的物理方向保存原图，实际窗口方向从应用获取。
+    if w <= h or w < 1130 or min(h, width, height) <= 0:
+        raise RuntimeError("Expected a landscape iPad window")
+    if width * h == height * w:
+        return "landscape"
+    if height * h == width * w:
+        return "portrait display buffer"
+    raise RuntimeError(f"Unexpected screenshot size {width} x {height}")
+
+
 def check(client, tag, details=None):
     row = client.wait(lambda r: r["width"] > r["height"] and r["width"] >= 1130 and
                       r["inboxView"] and not r["locked"] and
@@ -29,9 +40,11 @@ def check(client, tag, details=None):
     client.shot(tag)
     with (log.parent / ("tablet-" + tag + ".png")).open("rb") as file:
         width, height = struct.unpack(">II", file.read(24)[16:24])
-    if width <= height or width * row["height"] != height * row["width"]:
-        raise RuntimeError(f"Unexpected screenshot size {width} x {height}")
-    print("PASS iPad", tag, row["width"], row["height"], "points,", width, height, "pixels", flush=True)
+    layout = geometry(row["width"], row["height"], width, height)
+    after = json.loads(client.latest().read_text())
+    if any(row[key] != after[key] for key in ("pid","id","width","height","state","inboxView","roomView","detailsView","locked")):
+        raise RuntimeError("iPad view changed during capture")
+    print("PASS iPad", tag, row["width"], row["height"], "points,", width, height, "pixels", layout, flush=True)
 
 
 def turn(client, overview=False):

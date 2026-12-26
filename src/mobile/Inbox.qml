@@ -64,7 +64,9 @@ ColumnLayout {
     }
     function preview(entry) {
         if (entry.invited) return "邀请你加入群聊"
-        const label=entry.filename ? (entry.kind==="image" ? "图片" : "文件 · "+entry.filename) : entry.preview
+        // 摘要开头的转向符由矢量图标绘制，避免系统字体缺字。
+        const label=entry.filename ? (entry.kind==="photo" ? "图片 · " : "文件 · ")+entry.filename
+                                   : (entry.preview||"").replace(/^↳ /,"")
         if (!label) return entry.group ? "群聊" : "开始聊天"
         return (entry.group && entry.author ? entry.author+" · " : "")+label.replace(/[\r\n]+/g," ")
     }
@@ -117,6 +119,8 @@ ColumnLayout {
                 (archived ? "旧会话" : "正在同步…") : entry.name||""
             readonly property string handle:archived ? "已非好友" : entry.group?"":inbox.ui.handle(entry)
             readonly property string title:name+(handle?"  "+handle:"")
+            readonly property string cue:entry.invited ? "" : (entry.preview||"").startsWith("↳ ") ? "reply" :
+                                         entry.filename ? (entry.kind==="photo" ? "photo" : "file") : ""
             width:ListView.view.width
             leftPadding:16;rightPadding:16
             implicitHeight:Math.max(80,contentItem.implicitHeight+22)
@@ -147,7 +151,12 @@ ColumnLayout {
                     }
                     Ink { visible:!!text;text:card.handle;size:12;color:inbox.t.accent;Layout.fillWidth:true;elide:Text.ElideMiddle }
                     RowLayout {
-                        Layout.fillWidth:true
+                        Layout.fillWidth:true;spacing:5
+                        Glyph {
+                            visible:!!card.cue;symbol:card.cue
+                            implicitWidth:Math.round(16*phone.scale);implicitHeight:implicitWidth
+                            tint:card.entry.unread?inbox.t.accent:inbox.t.muted
+                        }
                         Ink { Layout.fillWidth:true;size:14;color:card.entry.unread?inbox.t.ink:inbox.t.muted;text:inbox.preview(card.entry);maximumLineCount:1 }
                         Rectangle {
                             visible:!!card.entry.unread;implicitWidth:Math.max(22,count.implicitWidth+12);implicitHeight:Math.max(22,count.implicitHeight+4);radius:height/2
