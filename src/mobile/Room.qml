@@ -160,7 +160,7 @@ Rectangle {
                             size:14;color:room.t.muted;wrapMode:Text.Wrap
                         }
                         Flow {
-                            visible:room.invited;Layout.fillWidth:true;spacing:8
+                            visible:room.invited;Layout.alignment:Qt.AlignHCenter;Layout.maximumWidth:card.width;spacing:8
                             Hit { text:"拒绝";onClicked:chat.groupAction("decline") }
                             Hit { text:"接受邀请";solid:true;onClicked:chat.groupAction("accept") }
                         }

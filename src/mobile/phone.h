@@ -53,6 +53,7 @@ public:
     Q_INVOKABLE void level(int value);
     Q_INVOKABLE int level() const;
     void selected(const QString &uri);
+    void protect();
 signals:
     void changed();
     void resized();

@@ -4,6 +4,9 @@ import QtQuick.Controls.Basic
 ApplicationWindow {
     visible: true
     color: "#103f36"
-    bottomPadding: Math.max(SafeArea.margins.bottom,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
+    readonly property rect keyboard: Qt.inputMethod.keyboardRectangle
+    readonly property real inset: Qt.platform.os==="ios" && Qt.inputMethod.visible && keyboard.width>=width*0.8
+        && keyboard.y>0 && keyboard.y+keyboard.height>=height-2 ? height-keyboard.y : 0
+    bottomPadding: Math.max(SafeArea.margins.bottom,inset,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
     Unlock { anchors.fill: parent }
 }

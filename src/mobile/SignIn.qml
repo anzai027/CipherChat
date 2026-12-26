@@ -16,15 +16,17 @@ Flickable {
 
     Rectangle {
         width:gate.width
-        height:Math.max(0,box.y+110)
+        height:Math.max(0,box.y+88)
+        clip:true
         gradient:Gradient {
             GradientStop {position:0;color:gate.t.wash}
             GradientStop {position:1;color:gate.t.canvas}
         }
         Image {
-            anchors.fill:parent
+            width:parent.width*2;height:parent.height*2
+            scale:0.5;transformOrigin:Item.TopLeft
             source:chat.art.wallpaper(1,gate.t.dark)
-            fillMode:Image.Tile;opacity:0.20
+            fillMode:Image.Tile;opacity:gate.t.dark?0.08:0.12
         }
         Rectangle {
             anchors.fill:parent
@@ -42,7 +44,7 @@ Flickable {
         if (chat.passwordIssue(password.text)) return ui.hint("密码需为 12 至 256 字节")
         if (mode===1 && password.text!==again.text) return ui.hint("两次输入的密码不同")
         if (mode===2 && code.text.trim().length!==32) return ui.hint("请输入 32 位恢复码")
-        Qt.inputMethod.hide()
+        ui.blur()
         phone.login(user.text,password.text,name.text,mode,code.text)
         password.clear(); again.clear(); code.clear()
     }
@@ -50,7 +52,7 @@ Flickable {
         mode=index
         chat.resetForm()
         password.clear();again.clear();code.clear()
-        Qt.inputMethod.hide()
+        ui.blur()
         contentY=0
     }
     function reveal(field) {
@@ -63,20 +65,22 @@ Flickable {
     ColumnLayout {
         id:box
         anchors.horizontalCenter:parent.horizontalCenter
-        y:Math.max(20,(gate.height-implicitHeight)*0.37)
+        y:Math.max(18,(gate.height-implicitHeight)*0.42)
         width:Math.min(410,gate.width-(gate.width<355 ? 32 : 48))
-        spacing:14
+        spacing:gate.shortView?10:14
         RowLayout {
-            spacing:13;Layout.fillWidth:true
-            Brand { t:gate.t;implicitWidth:gate.shortView ? 44 : 56 }
-            Ink { text:"CipherChat";bold:true;size:24;Layout.fillWidth:true }
+            spacing:12;Layout.fillWidth:true;visible:!gate.shortView
+            Brand { t:gate.t;implicitWidth:50 }
+            Ink { text:"CipherChat";bold:true;size:23;color:gate.t.accent;Layout.fillWidth:true }
         }
-        Item { implicitHeight:gate.shortView ? 0 : 7 }
-        Ink { Layout.fillWidth:true;size:28;bold:true;text:["欢迎回来","创建账号","恢复设备"][gate.mode] }
-        Ink {
-            Layout.fillWidth:true;wrapMode:Text.Wrap;color:gate.t.muted
-            text:gate.mode===2 ? "请输入管理员提供的一次性恢复码。恢复后，旧设备将失去访问权限。" :
-                  gate.mode===1 ? "每个账号只能绑定一台设备。" : "登录后继续你的加密会话。"
+        ColumnLayout {
+            spacing:6;Layout.fillWidth:true;Layout.topMargin:gate.shortView?0:13;Layout.bottomMargin:5
+            Ink { Layout.fillWidth:true;size:gate.shortView?22:29;bold:true;text:["欢迎回来","创建账号","恢复设备"][gate.mode] }
+            Ink {
+                Layout.fillWidth:true;wrapMode:Text.Wrap;color:gate.t.muted;size:15
+                text:gate.mode===2 ? "请输入管理员提供的一次性恢复码。恢复后，旧设备将失去访问权限。" :
+                      gate.mode===1 ? "每个账号只能绑定一台设备。" : "登录后继续你的加密会话。"
+            }
         }
         Field {
             id:user
@@ -109,15 +113,14 @@ Flickable {
         }
         Ink { visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;text:chat.problem;color:gate.t.danger;size:14 }
         Hit { Layout.fillWidth:true;solid:true;implicitHeight:Math.max(54,contentItem.implicitHeight+18);enabled:!gate.busy;text:gate.busy ? "正在连接…" : ["登录","注册","确认恢复"][gate.mode];onClicked:gate.submit() }
-        RowLayout {
-            Layout.fillWidth:true
+        Flow {
+            Layout.fillWidth:true;spacing:4
             Hit { enabled:!gate.busy;text:gate.mode===0 ? "创建账号" : "返回登录";onClicked:gate.switchTo(gate.mode===0 ? 1 : 0) }
-            Item { Layout.fillWidth:true }
             Hit { enabled:!gate.busy;visible:gate.mode===0;text:"更换设备";onClicked:gate.switchTo(2) }
         }
         Rectangle { Layout.fillWidth:true;implicitHeight:1;color:gate.t.line }
         ChoiceRow {
-            Layout.fillWidth:true;symbol:"server";leftPadding:3;rightPadding:3
+            Layout.fillWidth:true;symbol:"server";leftPadding:10;rightPadding:10
             text:"连接设置";enabled:!gate.busy
             detail:phone.mode===0 ? "本地开发服务器" : phone.mode===1 ? "Azure 服务器" : "自定义服务器"
             onClicked:gate.ui.navigate("connection")

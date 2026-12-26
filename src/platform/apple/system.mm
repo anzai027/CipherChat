@@ -48,6 +48,9 @@ void Apple::shield() {
 }
 
 bool Apple::activate() {
+#ifdef CIPHERCHAT_SIMULATOR
+    checkpoint("TLS backends "+QSslSocket::availableBackends().join(",").toLatin1());
+#endif
     if (QSslSocket::activeBackend()!="openssl" && !QSslSocket::setActiveBackend("openssl")) return false;
     return QSslSocket::supportsSsl() && QSslSocket::isProtocolSupported(QSsl::TlsV1_3,"openssl");
 }

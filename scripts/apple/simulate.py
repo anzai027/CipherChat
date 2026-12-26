@@ -46,6 +46,7 @@ class Client:
         self.launch(role)
         self.wait(lambda row: row["state"] == "offline")
         require((self.path/"storage").is_file(), role+" Keychain / vault tamper / SQLite")
+        print((self.path/"progress").read_text()[:600], flush=True)
         self.shot("login")
         size = self.wait(lambda row: row["width"] > 0 and row["height"] > 0)
         print(role, size["width"], size["height"])
@@ -66,7 +67,12 @@ class Client:
     def wait(self, predicate):
         end = time.monotonic()+40
         status = {}
+        progress = self.path/"progress"
         while time.monotonic() < end:
+            if not self.proc and progress.is_file():
+                steps = progress.read_text().splitlines()
+                if steps and steps[-1].endswith(" failure"):
+                    raise RuntimeError(self.role+" "+steps[-1])
             if (self.path/"failed").exists():
                 raise RuntimeError(self.role+" failed "+(self.path/"failed").read_text()[:32])
             if self.proc and self.proc.poll() is not None:
@@ -80,7 +86,7 @@ class Client:
                 if status["seq"] == self.seq and predicate(status):
                     return status
             time.sleep(0.15)
-        visible = {key: value for key, value in status.items() if key not in ("id", "number", "peer", "room", "digest")}
+        visible = {key: value for key, value in status.items() if key not in ("id", "number", "peer", "room", "digest", "notice")}
         raise RuntimeError(f"{self.role} step {self.seq}: {visible}")
 
     def order(self, op, arg="", until=lambda row: True):
@@ -177,7 +183,8 @@ def diagnosis(role, device):
                  "spawn", "crash", "exception", "qml", "startup", "qrc:", "backend")
         relevant = [line[:850] for line in output.splitlines() if any(t in line.lower() for t in terms)
                     and "AppSwitcher" not in line and "password" not in line.lower()]
-        for line in relevant[:80]:
+        relevant.sort(key=lambda line: "CipherChat[" not in line)
+        for line in relevant[:60]:
             print(role, line)
     except subprocess.SubprocessError:
         pass

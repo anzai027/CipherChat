@@ -22,6 +22,17 @@ Rectangle {
     property var chosen: []
     property int minutes: guard.minutes
     property int level: phone.level()
+    function reveal(item) {
+        if (!item || !item.activeFocus || !item.mapToItem || (phone.available===0 && details.ui.inset===0)) return
+        const y=item.mapToItem(scroll.contentItem,0,0).y
+        if (y+item.height+18>scroll.contentY+scroll.height)
+            scroll.contentY=Math.max(0,Math.min(scroll.contentHeight-scroll.height,y+item.height+18-scroll.height))
+        else if(y<scroll.contentY) scroll.contentY=Math.max(0,y-10)
+    }
+    Connections {
+        target:details.ui
+        function onActiveFocusItemChanged() { Qt.callLater(()=>details.reveal(details.ui.activeFocusItem)) }
+    }
     color:t.canvas
     function open() {
         picture="";result="";number="";target=""
@@ -46,7 +57,7 @@ Rectangle {
         function update(op,verb) {
             ui.ask(verb+"？","请确认对「"+name+"」执行此操作。",verb,()=>{
                 if (chat.peer===room && chat.groupSelected) chat.groupAction(op,id)
-            })
+            },op!=="promote")
         }
         let entries=[]
         if (person.invited && editor) entries.push(["x","撤回邀请",()=>update("cancel","撤回邀请"),true])
@@ -94,6 +105,7 @@ Rectangle {
         }
         Flickable {
             id:scroll
+            onHeightChanged:Qt.callLater(()=>details.reveal(details.ui.activeFocusItem))
             Layout.fillWidth:true;Layout.fillHeight:true
             clip:true;contentHeight:body.implicitHeight+52
             boundsBehavior:Flickable.StopAtBounds
@@ -116,7 +128,7 @@ Rectangle {
     component Paragraph: Ink {
         Layout.fillWidth:true;wrapMode:Text.Wrap;size:14;color:details.t.muted;elide:Text.ElideNone
     }
-    component MenuRow: ChoiceRow { Layout.fillWidth:true;leftPadding:6;rightPadding:5 }
+    component MenuRow: ChoiceRow { Layout.fillWidth:true;leftPadding:8;rightPadding:6;arrow:!danger }
     component Title: Ink { Layout.fillWidth:true;size:18;bold:true;wrapMode:Text.Wrap }
     component Portrait: ColumnLayout {
         id:photo
@@ -190,21 +202,27 @@ Rectangle {
                 details.ui.ask("确认对方已更换设备？","旧密文将作废。更新后仍需重新核对安全号码。","确认更换",()=>chat.replaceContact(id))
             }}
             Hit { visible:chat.trust==="new";text:"信任此设备";Layout.fillWidth:true;onClicked:chat.accept() }
-            Image { Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:Math.min(252,body.width);Layout.preferredHeight:width;source:chat.trust==="changed"?"":details.picture;visible:!!source.toString();smooth:false;cache:false }
+            Rectangle {
+                Layout.alignment:Qt.AlignHCenter;Layout.preferredWidth:Math.min(246,body.width)
+                Layout.preferredHeight:width;visible:!!matrix.source.toString()
+                radius:18;color:"white";border.color:details.t.line
+                Image { id:matrix;anchors.fill:parent;anchors.margins:10;source:chat.trust==="changed"?"":details.picture;smooth:false;cache:false }
+            }
             Ink {
                 visible:chat.trust!=="changed" && !!details.number;Layout.fillWidth:true
                 text:details.number ? details.number.match(/.{1,20}/g).map(line=>line.match(/.{1,5}/g).join("  ")).join("\n"):""
                 size:18;bold:true;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;lineHeight:1.4
+                color:details.t.accent;font.letterSpacing:0.35
             }
-            Paragraph { text:details.result || (chat.trust==="verified"?"身份已核验":"");visible:!!text;horizontalAlignment:Text.AlignHCenter;color:details.t.accent }
+            Paragraph { text:details.result || (chat.trust==="verified"?"身份已核验":"");visible:!!text;horizontalAlignment:Text.AlignHCenter;color:details.result.startsWith("核验失败")?details.t.danger:details.t.accent }
             Hit { Layout.fillWidth:true;solid:true;text:"安全号码完全一致";visible:!!details.number && chat.trust!=="verified" && chat.trust!=="changed"
                 onClicked:{
                     const id=details.target, digits=details.number
-                    details.ui.ask("已逐组核对所有数字？","只有对方在独立渠道展示的安全号码完全相同，才可确认。","确认一致",()=>{if (chat.peer===id && digits===chat.number) chat.verify(digits)})
+                    details.ui.ask("已逐组核对所有数字？","只有对方在独立渠道展示的安全号码完全相同，才可确认。","确认一致",()=>{if (chat.peer===id && digits===chat.number) chat.verify(digits)},false)
                 }
             }
             Hit { Layout.fillWidth:true;soft:true;text:"从图片核对二维码";visible:!!details.number && chat.trust!=="changed"
-                onClicked:details.ui.ask("二维码来自独立渠道？","仅选择由对方当面展示或经可信渠道发送的图片。","选择图片",()=>phone.choose("qr",details.target))
+                onClicked:details.ui.ask("二维码来自独立渠道？","仅选择由对方当面展示或经可信渠道发送的图片。","选择图片",()=>phone.choose("qr",details.target),false)
             }
         }
     }
@@ -309,13 +327,42 @@ Rectangle {
         id:security
         ColumnLayout {
             spacing:10
-            Title { text:"连接与设备" }
-            MenuRow { symbol:"shield-check";text:"服务器身份";tail:chat.security.tls && chat.security.certificate?"TLS 1.3 已验证":"待核对";arrow:false }
+            Rectangle {
+                readonly property bool good:!!chat.security.tls && !!chat.security.certificate && details.ui.online
+                Layout.fillWidth:true;radius:20;color:details.t.wash
+                implicitHeight:summary.implicitHeight+32
+                RowLayout {
+                    id:summary;anchors.fill:parent;anchors.margins:16;spacing:14
+                    Glyph { symbol:summary.parent.good?"shield-check":"sync";tint:details.t.accent;implicitWidth:34;implicitHeight:34 }
+                    ColumnLayout {
+                        Layout.fillWidth:true;spacing:5
+                        Ink { Layout.fillWidth:true;bold:true;size:17;wrapMode:Text.Wrap;text:summary.parent.good?"已验证服务器身份":"正在检查服务器身份" }
+                        Ink { Layout.fillWidth:true;wrapMode:Text.Wrap;color:details.t.accent;size:14;text:summary.parent.good?"传输层安全协议（TLS）1.3":"请等待连接恢复" }
+                    }
+                }
+            }
+            Title { text:"设备与密钥";Layout.topMargin:8 }
             MenuRow { symbol:"lock-keyhole";text:"本机身份与历史";tail:chat.security.identity && chat.security.archive?"已保护":"请检查";arrow:false }
-            MenuRow { symbol:"sync";text:"一次性预密钥";tail:chat.security.stock>=0 ? "剩余 "+chat.security.stock : "检查中";arrow:false }
+            MenuRow { symbol:"sync";text:"一次性预密钥";tail:chat.security.stock>=0 ? "剩余 "+chat.security.stock : "检查中";arrow:false
+                detail:chat.security.failed?"补充失败，请检查连接":chat.security.pending?"等待服务器确认":"";danger:!!chat.security.failed }
             Paragraph { text:chat.security.signedAt?"签名预密钥更新于 "+Qt.formatDateTime(new Date(Number(chat.security.signedAt)),"yyyy-MM-dd hh:mm"):"签名预密钥状态待同步" }
-            Hit { text:"刷新";onClicked:chat.audit() }
+            RowLayout {
+                Layout.fillWidth:true
+                Hit { text:"刷新";symbol:"sync";soft:true;onClicked:chat.audit() }
+                Item { Layout.fillWidth:true }
+                Hit { text:extra.visible?"收起":"连接详情";onClicked:extra.visible=!extra.visible }
+            }
+            ColumnLayout {
+                id:extra;visible:false;Layout.fillWidth:true;spacing:8
+                Paragraph { text:"客户端版本 "+(chat.security.client||"—")+" · 服务器自报 "+(chat.security.server||"—") }
+                Paragraph { text:"本机签名预密钥第 "+(chat.security.epoch||"—")+" 代" }
+                Paragraph { text:details.ui.apple ? "本机密钥由系统钥匙串保护。更换设备或签名身份可能无法读取原有记录。" : "本机密钥由 Android 密钥库保护，换机后需要重新核验联系人。" }
+                Hit { text:ids.visible?"隐藏编号":"显示设备与账号编号";onClicked:ids.visible=!ids.visible }
+                Paragraph { id:ids;visible:false;text:visible?"设备 "+(chat.security.device||"—")+"\n账号 "+(chat.security.account||"—"):"";wrapMode:Text.WrapAnywhere }
+            }
+            Rectangle { Layout.fillWidth:true;height:1;color:details.t.line;Layout.topMargin:6;Layout.bottomMargin:8 }
             Title { text:"联系人身份" }
+            Paragraph { visible:!(chat.security.checks||[]).length;text:"添加好友后，可以在这里核对对方的设备。" }
             Repeater {
                 model:chat.security.checks||[]
                 delegate:MenuRow {
@@ -386,7 +433,8 @@ Rectangle {
                 delegate:MenuRow {
                     required property int index
                     required property string modelData
-                    text:modelData;symbol:details.level===index?"tick":""
+                    text:modelData;symbol:details.level===index?"tick":"stop";arrow:false
+                    background:Rectangle { radius:16;color:details.level===index?details.t.wash:"transparent" }
                     onClicked:{phone.level(index);details.level=phone.level()}
                 }
             }

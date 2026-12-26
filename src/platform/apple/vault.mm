@@ -8,9 +8,6 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
-#ifdef CIPHERCHAT_SIMULATOR
-extern void checkpoint(const QByteArray &step);
-#endif
 namespace {
 constexpr auto limit=16*1024*1024;
 constexpr auto nonce=crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;

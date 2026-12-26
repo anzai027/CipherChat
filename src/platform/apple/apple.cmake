@@ -24,6 +24,7 @@ add_library(apple_tls STATIC
 target_link_libraries(apple_tls PRIVATE Qt6::NetworkPrivate Qt6::CorePrivate
     "${deps}/lib/libssl.a" "${deps}/lib/libcrypto.a" "-framework Security" "-framework CoreFoundation")
 target_include_directories(apple_tls PRIVATE "${deps}/include")
+target_compile_options(apple_tls PRIVATE "-include" "${platform}/linked.h")
 target_compile_definitions(apple_tls PRIVATE QT_STATICPLUGIN QT_LINKED_OPENSSL OPENSSL_API_COMPAT=0x10100000L QT_NO_CAST_FROM_ASCII)
 set(QT_NO_SET_XCODE_DEVELOPMENT_TEAM_ID ON)
 set(QT_NO_SET_XCODE_CODE_SIGN_STYLE ON)

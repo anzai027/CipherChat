@@ -8,6 +8,9 @@
 #include <QWindow>
 #ifdef Q_OS_IOS
 #include "apple.h"
+#ifdef CIPHERCHAT_SIMULATOR
+#include <QQmlError>
+#endif
 #endif
 
 int main(int argc,char **argv) {
@@ -18,7 +21,6 @@ int main(int argc,char **argv) {
     if (root.isEmpty() || !QDir().mkpath(root+"/scratch")) return 1;
 #ifdef Q_OS_IOS
 #ifdef CIPHERCHAT_SIMULATOR
-    extern void checkpoint(const QByteArray &step);
     checkpoint("application");
 #endif
     Apple::shield();
@@ -29,6 +31,7 @@ int main(int argc,char **argv) {
     const bool ready=tls && Apple::prepare(root);
     if (!ready || !Apple::protect(root+"/scratch")) {
 #ifdef CIPHERCHAT_SIMULATOR
+        checkpoint(ready ? "scratch failure" : "startup failure");
         qWarning("Simulator startup failed: TLS=%d storage=%d",int(tls),int(ready));
 #endif
         QQmlApplicationEngine warning;
@@ -57,6 +60,12 @@ int main(int argc,char **argv) {
         panel.reset();
         phone=std::make_unique<Phone>(root,guard);
         view=std::make_unique<QQmlApplicationEngine>();
+#ifdef CIPHERCHAT_SIMULATOR
+        QObject::connect(view.get(),&QQmlEngine::warnings,view.get(),[](const QList<QQmlError> &errors) {
+            for (const auto &item:errors)
+                checkpoint("QML "+item.url().fileName().toUtf8()+":"+QByteArray::number(item.line()));
+        });
+#endif
         view->rootContext()->setContextProperty("guard",&guard);
         view->rootContext()->setContextProperty("phone",phone.get());
         if (!guard.locked()) {

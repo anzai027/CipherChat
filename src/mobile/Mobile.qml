@@ -8,7 +8,8 @@ ApplicationWindow {
     visible: true
     title: "CipherChat"
     color: colors.canvas
-    bottomPadding: Math.max(SafeArea.margins.bottom,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
+    readonly property real sill: SafeArea.margins.bottom
+    bottomPadding: Math.max(sill,phone.available>0 ? Math.ceil(height-phone.available/Screen.devicePixelRatio) : 0)
     property alias colors: colors
     property alias prefs: prefs
     property string section: "chats"
@@ -49,6 +50,7 @@ ApplicationWindow {
     property string question
     property string prompt
     property string action
+    property bool destructive:false
     property var callback
     property var drafts: new Map()
     property string focusKey
@@ -114,8 +116,9 @@ ApplicationWindow {
         see()
         blur()
     }
-    function ask(title,text,button,fn) {
+    function ask(title,text,button,fn,danger) {
         question=title; prompt=text; action=button; callback=fn
+        destructive=danger!==false
         blur()
         confirm.open()
     }
@@ -210,7 +213,7 @@ ApplicationWindow {
         edge: Qt.BottomEdge
         width: Math.min(parent.width,560)
         x: (parent.width-width)/2
-        height: Math.min(content.implicitHeight+30+app.bottomPadding,parent.height*0.8)
+        height: Math.min(content.implicitHeight+30+app.sill,parent.height*0.8)
         dragMargin: 0
         modal:true
         focus:true
@@ -224,7 +227,7 @@ ApplicationWindow {
         }
         onAboutToShow: contentItem.contentY=0
         padding: 8
-        bottomPadding: app.bottomPadding+10
+        bottomPadding: app.sill+10
         background: Rectangle { color:colors.panel; topLeftRadius:26; topRightRadius:26 }
         contentItem: Flickable {
             contentHeight:content.implicitHeight; clip:true
@@ -274,10 +277,10 @@ ApplicationWindow {
             spacing:16
             Ink { text:app.question;size:20;bold:true;wrapMode:Text.Wrap;Layout.fillWidth:true }
             Ink { text:app.prompt;wrapMode:Text.Wrap;Layout.fillWidth:true;color:colors.muted }
-            RowLayout {
-                Layout.alignment:Qt.AlignRight
+            Flow {
+                Layout.fillWidth:true;layoutDirection:Qt.RightToLeft;spacing:6
+                Hit { text:app.action;danger:app.destructive;soft:true;onClicked:{const fn=app.callback;confirm.close();if (fn) fn()} }
                 Hit { text:"取消";onClicked:confirm.close() }
-                Hit { text:app.action; danger:true; onClicked:{ const fn=app.callback; confirm.close();if (fn) fn() } }
             }
         }
     }

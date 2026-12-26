@@ -84,6 +84,8 @@ QString Phone::fingerprint() const {
     if (cert.isEmpty()) return {};
     return QString::fromLatin1(QSslCertificate(cert).digest(QCryptographicHash::Sha256).toHex(':').toUpper());
 }
+void Phone::protect() { guard.lock(); }
+
 void Phone::bind(Panel *client) {
     panel=client;
     panel->setProperty("notification",level());
