@@ -17,8 +17,22 @@ Rectangle {
     readonly property bool invited:group && !!chat.group.invited
     readonly property bool alone:group && !!chat.group.joined && (chat.group.members||[]).length<2
     readonly property bool limited:group && !invited && !alone && !chat.group.canSend
-    readonly property bool writable:ui.online && (group ? !!chat.group.canSend :
-        chat.contactsReady && !ui.archived && ["verified","unverified"].includes(chat.trust))
+    readonly property string reason:{
+        if (!limited) return ""
+        if (person.dissolved) return "群聊已解散"
+        if (person.joined) return "暂停发送，请检查成员设备"
+        const me=chat.profile.account
+        if (me && person.target===me) {
+            if (person.action==="cancel") return "邀请已撤回"
+            if (person.action==="remove") return "你已被移出群聊"
+        }
+        if (me && person.actor===me) {
+            if (person.action==="decline") return "已拒绝邀请"
+            if (person.action==="leave") return "你已退出群聊"
+        }
+        return "你当前不在群内"
+    }
+    readonly property bool writable:ui.writable
     property string draftKey: ""
     property bool follow:true
     color:t.paper
@@ -91,7 +105,7 @@ Rectangle {
                     Layout.fillWidth:true;spacing:1
                     Ink { text:room.ui.recipient;size:17;bold:true;Layout.fillWidth:true }
                     Ink {
-                        text:!room.ui.online ? "重新连接中" : room.group ? (chat.group.members||[]).length+" 位成员" :
+                        text:!room.ui.online ? "重新连接中" : room.group ? (chat.group.dissolved?"只读记录":(chat.group.members||[]).length+" 位成员") :
                               room.ui.archived ? "已非好友" : (chat.trust==="changed" ? "身份已变化" : chat.contact.online ? "在线" : "离线")+(room.handle?"  ·  "+room.handle:"")
                         elide:Text.ElideMiddle
                         color:chat.trust==="changed"?room.t.danger:(!room.group && chat.contact.online ? room.t.accent:room.t.muted);size:12;Layout.fillWidth:true
@@ -109,8 +123,8 @@ Rectangle {
         }
         ChoiceRow {
             visible:room.limited && room.ui.online
-            Layout.fillWidth:true;symbol:"shield-check";danger:true
-            text:chat.group.joined?"暂停发送，请检查成员设备":"你已离开此群"
+            Layout.fillWidth:true;symbol:chat.group.joined?"shield-check":"users";danger:!!chat.group.joined
+            text:room.reason
             onClicked:room.ui.navigate("info")
             background:Rectangle { color:room.t.panel }
         }
@@ -203,7 +217,7 @@ Rectangle {
             Rectangle { anchors.bottom:parent.bottom;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
         }
         Rectangle {
-            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote && !room.ui.archived && !room.mini;color:room.t.panel
+            Layout.fillWidth:true;implicitHeight:Math.max(50,quote.implicitHeight+12);visible:!!chat.quote && room.writable && !room.mini;color:room.t.panel
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:14
                 Ink { id:quote;Layout.fillWidth:true;text:chat.recipientName+"  "+chat.quote;maximumLineCount:2;wrapMode:Text.Wrap;color:room.t.accent;size:14 }
@@ -225,7 +239,7 @@ Rectangle {
                 id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
                 Hit { visible:room.mini && room.check && chat.trust==="unverified";symbol:"shield-check";label:"核对安全号码";soft:true;onClicked:room.ui.navigate("verify") }
                 Hit { visible:room.mini && room.progress;symbol:"file";label:"查看文件进度";soft:true;onClicked:room.ui.blur() }
-                Hit { visible:room.mini && !!chat.quote;text:"回复中";symbol:"x";label:"取消回复";soft:true;onClicked:chat.quoteMessage("","") }
+                Hit { visible:room.mini && room.writable && !!chat.quote;text:"回复中";symbol:"x";label:"取消回复";soft:true;onClicked:chat.quoteMessage("","") }
                 Hit { visible:!room.mini || !room.progress;symbol:"paperclip";label:"附件";Layout.alignment:Qt.AlignBottom;enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
                     onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]],"发送给 "+chat.title,room.handle) }
                 ScrollView {

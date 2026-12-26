@@ -74,15 +74,17 @@ class Client:
         active[self.role] = self.device
 
     def reopen(self):
+        # 合并开机、找容器和派发的用时，避免资源紧张时把系统延迟算成应用超时。
+        deadline = time.monotonic()+320
         self.wake()
         # 启动后从系统重新取得当前沙箱，不能继续轮询旧路径。
         self.path = Path(sim("get_app_container", self.device, bundle, "data"))/"Documents"/"Checks"
         require((self.path/"storage").is_file(), self.role+" persistent sandbox after boot")
-        self.launch(self.role)
-        self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0)
+        self.launch(self.role, deadline)
+        self.wait(lambda row: row["state"] == "offline" and row["seq"] == 0 and row["configured"])
         require(True, self.role+" returned after isolated first boot")
 
-    def launch(self, case):
+    def launch(self, case, deadline=None):
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
         print("Launching", self.role, case, flush=True)
         self.proc = None
@@ -96,7 +98,7 @@ class Client:
         # 系统派发用 simctl 的时限，应用响应从进程出现时另计。
         try:
             start = time.monotonic()
-            end = start+160
+            end = start+160 if deadline is None else deadline
             while request.poll() is None and not progress.is_file():
                 if time.monotonic() >= end:
                     raise RuntimeError(self.role+" launch was not dispatched")
@@ -313,22 +315,26 @@ def devices():
 def run(cert):
     phones, tablets = devices()
     # 分开进行两套系统的首次启动，减少有限内存下的资源争用。
-    a = Client("phone", phones[0]["udid"], cert)
-    a.stop()
-    a.pause()
     b = Client("tablet", tablets[0]["udid"], cert)
-    exercise(a,b, a.reopen)
+    port = (b.path/"port").read_text()
+    b.configure(port)
+    b.stop()
+    b.pause()
+    a = Client("phone", phones[0]["udid"], cert)
+    a.configure(port)
+    b.reopen()
+    require((b.path/"port").read_text()==port, "tablet server retained after isolated setup")
+    exercise(a,b,prepared=True)
     from rotate import turn
     turn(b)
 
 
-def exercise(a,b, resume=None):
+def exercise(a,b, prepared=False):
     port = (b.path/"port").read_text()
-    b.configure(port)
+    if not prepared:
+        b.configure(port)
+        a.configure(port)
     b.login(port)
-    if resume:
-        resume()
-    a.configure(port)
     a.login(port)
     require(a.id != b.id, "independent accounts")
     a.order("request", b.id)
@@ -422,7 +428,7 @@ def exercise(a,b, resume=None):
 
     # 平板持续提供服务，手机只升级应用，不重启模拟器。
     a.stop()
-    if resume:
+    if prepared:
         a.install()
     a.update()
     a.login(port, restore=True)
@@ -461,11 +467,11 @@ def exercise(a,b, resume=None):
     a.message(b,"看到了，我过来找你。")
     b.shot("rejoined")
     a.stop()
-    if resume:
+    if prepared:
         a.pause()
     # 手机退出后，单独覆盖平板并检查升级前后两批消息。
     b.stop()
-    if resume:
+    if prepared:
         b.install()
     b.update()
     b.login((b.path/"port").read_text(),restore=True)
@@ -476,7 +482,16 @@ def exercise(a,b, resume=None):
     b.order("expect","看到了，我过来找你。",lambda x:x["found"])
     require(True,"tablet recovered messages exchanged with the updated phone after rejoining")
     b.privacy()
-    if resume:
+    select(True)
+    text = "路线图已保存，明早见。"
+    b.order("expect",text,lambda x:x["found"] and x["writable"])
+    b.shot("joined")
+    b.order("leave",until=lambda x:not x["joined"] and not x["send"] and not x["writable"])
+    b.order("expect",text,lambda x:x["found"] and x["roomView"] and x["peer"]==room)
+    b.shot("left")
+    require(True, "tablet left group and retained read-only history")
+    select(False)
+    if prepared:
         b.acknowledge(True)
         require("QML " not in (b.path/"progress").read_text().replace("QML OK",""),
                 "tablet updated app without QML warnings")

@@ -112,7 +112,7 @@ jobs:
         if: "!cancelled() && hashFiles('build/apple/simulator.path') != ''"
         run: |
           python3 scripts/apple/rotate.py || echo "::warning::Rotation helper unavailable. See turn.log"
-          python3 -u scripts/apple/simulate.py --boot phone 2>&1 | tee evidence/boot-phone.log
+          python3 -u scripts/apple/simulate.py --boot tablet 2>&1 | tee evidence/boot-tablet.log
           python3 -u scripts/apple/simulate.py "$(cat build/apple/simulator.path)" 2>&1 | tee evidence/sim.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()

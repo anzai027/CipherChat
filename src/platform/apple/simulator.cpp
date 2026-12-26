@@ -232,6 +232,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
                 panel->saveFile(find(panel,arg).value("id").toString(),QUrl::fromLocalFile(root+"received-"+arg));
             } else if (op=="create") panel->createGroup("周末徒步","山",{arg});
             else if (op=="join") panel->groupAction("accept");
+            else if (op=="leave") panel->groupAction("leave");
             else if (op=="home") QMetaObject::invokeMethod(window,"home",Q_ARG(QVariant,QVariant("chats")));
             else if (op=="page") QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,QVariant(arg)));
             else if (op=="theme") {

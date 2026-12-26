@@ -48,6 +48,8 @@ ApplicationWindow {
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
     property string current: chat.peer ? (chat.groupSelected ? "g/" : "p/")+chat.peer : ""
     readonly property bool archived:!!chat.peer && chat.contactsReady && !chat.groupSelected && !chat.contact.username
+    readonly property bool writable:online && (chat.groupSelected ? !!chat.group.canSend :
+        chat.contactsReady && !archived && ["verified","unverified"].includes(chat.trust))
     readonly property string recipient:!chat.groupSelected && (!chat.title || chat.title===chat.peer) ?
         (archived ? "旧会话" : "正在同步…") : chat.title
     readonly property var duplicates: {

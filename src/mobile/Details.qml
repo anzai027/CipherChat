@@ -178,7 +178,7 @@ Rectangle {
             spacing:8
             Portrait {
                 name:details.ui.recipient;key:details.identity;badge:details.peer.avatar||"";group:details.group
-                subtitle:details.group?(chat.group.members||[]).length+" 位成员":details.ui.archived?"已非好友，仅显示本机记录":"@"+(chat.contact.username||"")+"  ·  "+(chat.contact.online?"在线":"离线")
+                subtitle:details.group?(chat.group.dissolved?"群聊已解散":(chat.group.members||[]).length+" 位成员"):details.ui.archived?"已非好友，仅显示本机记录":"@"+(chat.contact.username||"")+"  ·  "+(chat.contact.online?"在线":"离线")
             }
             Paragraph { visible:!!text && !details.group;text:chat.contact.bio||"";horizontalAlignment:Text.AlignHCenter }
             Rectangle { color:details.t.line;implicitHeight:1;Layout.fillWidth:true;Layout.topMargin:6 }
@@ -292,7 +292,7 @@ Rectangle {
                     required property var modelData
                     face:"p/"+modelData.account;text:modelData.name||"群成员";badge:modelData.avatar||""
                     tail:modelData.progress===3?"已读":modelData.progress===2?"已送达":modelData.state||"待确认"
-                    arrow:modelData.progress===0 || modelData.progress===1
+                    arrow:details.ui.writable && (modelData.progress===0 || modelData.progress===1)
                     detail:[modelData.username?"@"+modelData.username:"",arrow?"点按重试":""].filter(Boolean).join("  ·  ")
                     onClicked:if(arrow)chat.retryTarget(modelData.id)
                 }
