@@ -17,8 +17,15 @@ int main(int argc,char **argv) {
     const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     if (root.isEmpty() || !QDir().mkpath(root+"/scratch")) return 1;
 #ifdef Q_OS_IOS
+#ifdef CIPHERCHAT_SIMULATOR
+    extern void checkpoint(const QByteArray &step);
+    checkpoint("application");
+#endif
     Apple::shield();
     const bool tls=Apple::activate();
+#ifdef CIPHERCHAT_SIMULATOR
+    checkpoint(tls ? "TLS OK" : "TLS failure");
+#endif
     const bool ready=tls && Apple::prepare(root);
     if (!ready || !Apple::protect(root+"/scratch")) {
 #ifdef CIPHERCHAT_SIMULATOR
@@ -30,7 +37,9 @@ int main(int argc,char **argv) {
     }
 #ifdef CIPHERCHAT_SIMULATOR
     extern bool validate(const QString &root);
+    checkpoint("storage OK");
     if (!validate(root)) return 2;
+    checkpoint("validation OK");
 #endif
 #endif
     QDir scratch(root+"/scratch");
@@ -63,6 +72,7 @@ int main(int argc,char **argv) {
         view->load(QUrl(panel ? "qrc:/Mobile.qml" : "qrc:/Locked.qml"));
 #ifdef CIPHERCHAT_SIMULATOR
         extern void inspect(QQmlApplicationEngine &,Panel *,Phone *);
+        checkpoint(view->rootObjects().isEmpty() ? "QML failure" : "QML OK");
         if (!view->rootObjects().isEmpty()) inspect(*view,panel.get(),phone.get());
 #endif
         return !view->rootObjects().isEmpty();

@@ -13,6 +13,7 @@ ApplicationWindow {
     property alias prefs: prefs
     property string section: "chats"
     property string page: ""
+    property var trail: []
     property bool talking: false
     readonly property bool apple: Qt.platform.os==="ios"
     readonly property bool wide: width>=760 && (!apple || height>=520)
@@ -23,7 +24,6 @@ ApplicationWindow {
     property real slide: 0
     Behavior on slide { enabled:!edge.active; NumberAnimation { duration:colors.slide; easing.type:Easing.OutCubic } }
     signal findChat()
-    signal focusMessage()
     Shortcut { sequence:"Escape"; enabled:!guard.locked; onActivated:app.back() }
     Shortcut { sequence:"Ctrl+1"; enabled:app.controls; onActivated:app.home("chats") }
     Shortcut { sequence:"Ctrl+2"; enabled:app.controls; onActivated:app.home("people") }
@@ -34,7 +34,7 @@ ApplicationWindow {
     } }
     Shortcut { sequence:"Ctrl+L"; enabled:!guard.locked && guard.enabled; onActivated:guard.lock() }
     Shortcut { sequence:"Ctrl+I"; enabled:app.controls && app.talking; onActivated:app.navigate("info") }
-    Shortcut { sequence:"Ctrl+J"; enabled:app.controls && app.talking && !app.page; onActivated:app.focusMessage() }
+    Shortcut { sequence:"Ctrl+J"; enabled:app.controls && app.talking && !app.page; onActivated:app.compose() }
     property bool online: chat.state==="online"
     property bool session: false
     readonly property bool showing: apple && wide && width>=1130 && section==="chats" && talking &&
@@ -42,6 +42,10 @@ ApplicationWindow {
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
     property string current: chat.peer ? (chat.groupSelected ? "g/" : "p/")+chat.peer : ""
     property var options: []
+    property string heading
+    property string snippet
+    property var selection
+    signal compose()
     property string question
     property string prompt
     property string action
@@ -75,35 +79,52 @@ ApplicationWindow {
     }
     function see() { chat.reading=activeChat }
     onActiveChatChanged: see()
-    function navigate(key) {
+    function blur() {
+        rest.forceActiveFocus(Qt.OtherFocusReason)
         Qt.inputMethod.hide()
+    }
+    function navigate(key) {
+        blur()
+        if (!key) trail=[]
+        else if (page && key!==page) trail=trail.concat(page)
         page=key
     }
+    function pop() {
+        blur()
+        page=trail.length ? trail[trail.length-1] : ""
+        trail=trail.slice(0,-1)
+    }
     function home(tab) {
+        if (phone.pending) phone.resume(true)
+        trail=[]
         page=""
         talking=false
         section=tab
         chat.filter("")
-        Qt.inputMethod.hide()
+        blur()
     }
     function talk(id,group) {
         if (!id || !online) return
         if (group) chat.selectGroup(id)
         else chat.select(id)
         section="chats"
+        trail=[]
         page=""
         talking=true
         see()
-        Qt.inputMethod.hide()
+        blur()
     }
     function ask(title,text,button,fn) {
         question=title; prompt=text; action=button; callback=fn
-        Qt.inputMethod.hide()
+        blur()
         confirm.open()
     }
-    function menu(items) {
+    function menu(items,title,detail) {
         options=items
-        Qt.inputMethod.hide()
+        selection=null
+        heading=title||""
+        snippet=detail||""
+        blur()
         sheet.open()
     }
     function back() {
@@ -112,7 +133,8 @@ ApplicationWindow {
         else if (sheet.visible) sheet.close()
         else if (Qt.inputMethod.visible) Qt.inputMethod.hide()
         else if (guard.locked) phone.minimize()
-        else if (page) navigate("")
+        else if (page) pop()
+        else if (!session && surface.item && surface.item.mode) surface.item.mode=0
         else if (talking) home("chats")
         else if (section!=="chats") home("chats")
         else phone.minimize()
@@ -124,7 +146,8 @@ ApplicationWindow {
         function onSwitched() {
             if (guard.locked) {
                 confirm.close(); sheet.close(); viewer.close()
-                drafts.clear(); page=""; options=[]; callback=null
+                drafts.clear(); page=""; trail=[];options=[];callback=null
+                heading="";snippet="";prompt="";question="";selection=null
                 hideNote.stop(); note.text=""
                 Qt.inputMethod.hide()
             }
@@ -133,7 +156,7 @@ ApplicationWindow {
     Connections {
         target: phone
         function onToast(text) { app.hint(text) }
-        function onDisplay(source) { viewer.photo=source; viewer.open() }
+        function onDisplay(source,name,previous,next) { viewer.show(source,name,previous,next) }
         function onTested(ok) { app.hint(ok ? "连接成功，已核对服务器身份" : "连接失败，请检查地址和证书") }
     }
     Connections {
@@ -152,11 +175,12 @@ ApplicationWindow {
         }
     }
 
-    Loader {
+    Item { id:rest }
+    Route {
         id: surface
         anchors.fill: parent
         anchors.bottomMargin: app.inset
-        transform: Translate { x:app.page==="connection" ? app.slide : 0 }
+        swipe:app.page==="connection" ? app.slide : 0
         active: !guard.locked
         source: app.page==="connection" ? "Connection.qml" : app.session ? "Workspace.qml" : "SignIn.qml"
     }
@@ -188,6 +212,17 @@ ApplicationWindow {
         x: (parent.width-width)/2
         height: Math.min(content.implicitHeight+30+app.bottomPadding,parent.height*0.8)
         dragMargin: 0
+        modal:true
+        focus:true
+        Overlay.modal: Rectangle { color:"#6607141b" }
+        enter: Transition { NumberAnimation { duration:app.colors.slide;easing.type:Easing.OutCubic } }
+        exit: Transition { NumberAnimation { duration:app.colors.menu;easing.type:Easing.InQuad } }
+        onClosed: {
+            const fn=app.selection
+            app.selection=null;app.heading="";app.snippet="";app.options=[]
+            if (fn && !guard.locked && app.session) fn()
+        }
+        onAboutToShow: contentItem.contentY=0
         padding: 8
         bottomPadding: app.bottomPadding+10
         background: Rectangle { color:colors.panel; topLeftRadius:26; topRightRadius:26 }
@@ -199,13 +234,24 @@ ApplicationWindow {
                 Item { width:parent.width;height:20
                     Rectangle { width:40;height:4;radius:2;color:colors.line;anchors.centerIn:parent }
                 }
+                Column {
+                    visible:!!app.heading
+                    width:parent.width;spacing:6;topPadding:5;bottomPadding:6
+                    Ink { x:16;width:parent.width-32;text:app.heading;bold:true;size:17;color:colors.accent }
+                    Ink {
+                        visible:!!text;x:16;width:parent.width-32;text:app.snippet
+                        size:14;color:colors.muted;wrapMode:Text.Wrap;maximumLineCount:2
+                    }
+                    Item { height:2;width:1 }
+                    Rectangle { width:parent.width-28;x:14;height:1;color:colors.line }
+                }
                 Repeater {
                     model:app.options
                     delegate: ChoiceRow {
                         required property var modelData
                         width: parent.width
                         text: modelData[1]; symbol: modelData[0]; danger: !!modelData[3]; arrow:false
-                        onClicked: { const fn=modelData[2]; sheet.close(); fn() }
+                        onClicked: { app.selection=modelData[2];sheet.close() }
                     }
                 }
             }
@@ -217,6 +263,12 @@ ApplicationWindow {
         anchors.centerIn:parent
         width:Math.min(parent.width-40,390)
         modal:true;focus:true;padding:22
+        enter: Transition {
+            NumberAnimation { property:"scale";from:0.94;to:1;duration:app.colors.appear;easing.type:Easing.OutCubic }
+            NumberAnimation { property:"opacity";from:0;to:1;duration:app.colors.menu }
+        }
+        exit: Transition { NumberAnimation { property:"opacity";to:0;duration:app.colors.press } }
+        onClosed: app.callback=null
         background: Rectangle { color:colors.panel;radius:26 }
         contentItem:ColumnLayout {
             spacing:16
@@ -229,20 +281,10 @@ ApplicationWindow {
             }
         }
     }
-    Popup {
-        id:viewer
-        property url photo
-        parent:Overlay.overlay
-        width:parent.width;height:parent.height;padding:0;modal:true;focus:true
-        background:Rectangle { color:"#0c1316" }
-        Image { anchors.fill:parent;fillMode:Image.PreserveAspectFit;source:viewer.photo;autoTransform:true;cache:false }
-        Hit { x:10;y:app.topPadding+8;symbol:"x";label:"关闭";tint:"white";onClicked:viewer.close() }
-        Hit { anchors.right:parent.right;anchors.rightMargin:10;y:app.topPadding+8;symbol:"download";label:"保存";tint:"white";onClicked:{phone.savePreview();viewer.close()} }
-        onClosed: { photo=""; phone.release() }
-    }
+    Gallery { id:viewer;ui:app }
     Rectangle {
         z:20;visible:!!note.text && !guard.locked
-        anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottomMargin:24
+        anchors.bottom:parent.bottom;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottomMargin:app.talking?78:24
         height:note.implicitHeight+22;width:Math.min(parent.width-32,note.implicitWidth+36)
         radius:18;color:colors.ink
         Ink { id:note;anchors.centerIn:parent;width:parent.width-32;size:14;color:colors.panel;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter }

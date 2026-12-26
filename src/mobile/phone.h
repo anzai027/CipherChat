@@ -21,6 +21,7 @@ class Phone final : public QObject {
     Q_PROPERTY(QString username READ username CONSTANT)
     Q_PROPERTY(QString fingerprint READ fingerprint NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool pending READ pending NOTIFY changed)
     Q_PROPERTY(int available READ available NOTIFY resized)
 public:
     Phone(const QString &root,Guard &guard);
@@ -36,6 +37,7 @@ public:
     bool notifications() const;
     int available() const;
     bool busy() const { return !task.isEmpty(); }
+    bool pending() const { return task=="pending"; }
     void bind(Panel *panel);
     Q_INVOKABLE void minimize();
     Q_INVOKABLE void request();
@@ -43,7 +45,8 @@ public:
     Q_INVOKABLE void login(QString user,QString password,QString name,int action,QString code);
     Q_INVOKABLE void choose(QString kind,QString key={});
     Q_INVOKABLE void receive(QString id,QString name,bool preview);
-    Q_INVOKABLE void release();
+    Q_INVOKABLE void resume(bool cancel);
+    Q_INVOKABLE void release(int step);
     Q_INVOKABLE void savePreview();
     Q_INVOKABLE void configure(int type,QString address,int number);
     Q_INVOKABLE void probe();
@@ -54,7 +57,7 @@ signals:
     void changed();
     void resized();
     void reload();
-    void display(QUrl source);
+    void display(QUrl source,QString name,bool previous,bool next);
     void toast(QString text);
     void tested(bool ok);
 private:
@@ -65,12 +68,13 @@ private:
     void imported(bool ok,bool save);
     void reset();
     void finish(bool ok);
+    QVariantMap adjacent(int step) const;
     void picker(const QString &mime,const QString &name={});
     QString root;
     QSettings settings;
     Guard &guard;
     Panel *panel=nullptr;
-    QString task,destination,key,path,chosen,digits,waiting;
+    QString task,destination,key,path,chosen,digits,waiting,message;
     std::shared_ptr<QTemporaryDir> folder;
     int revision=0;
 };

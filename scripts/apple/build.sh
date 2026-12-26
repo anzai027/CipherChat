@@ -3,7 +3,7 @@ set -euo pipefail
 base="$PWD/build/apple"
 source="$base/downloads"
 out="$base/qt"
-case "${1:-all}" in prepare|simulator|device|all) ;; *) exit 2 ;; esac
+case "${1:-all}" in prepare|simulator|device|project|all) ;; *) exit 2 ;; esac
 mkdir -p "$out" evidence
 prepare() {
 if command -v 7zz >/dev/null; then seven=7zz; else seven=7z; fi
@@ -25,19 +25,27 @@ test -x "$host/libexec/moc"
 echo "Host tools: $host"
 
 compile() {
-    local sdk=$1 kit=$2
+    local sdk=$1 kit=$2 signing=NO personal=OFF
     local build="$base/$sdk"
     local qt
+    if [[ $sdk == iphonesimulator ]]; then signing=YES; fi
+    if [[ ${3:-} == project ]]; then
+        test -z "${GITHUB_ACTIONS:-}"
+        signing=YES
+        personal=ON
+        build="$base/personal"
+    fi
     qt=$(find "$out/$kit" -name qt.toolchain.cmake -print -quit)
     test -f "$qt"
     echo "Configuring $sdk from $qt"
     cmake -S . -B "$build" -G Xcode -DCMAKE_TOOLCHAIN_FILE="$qt" \
-        -DQT_HOST_PATH="$host" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+        -DQT_HOST_PATH="$host" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED="$signing" \
         -DCMAKE_OSX_SYSROOT="$sdk" -DAPPLE_SDK="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 \
         -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
-        -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO
+        -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED="$signing" -DCIPHERCHAT_XCODE_PERSONAL="$personal"
+    if [[ $personal == ON ]]; then return; fi
     cmake --build "$build" --config Release --target cipherchat --parallel 3 -- \
-        -sdk "$sdk" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+        -sdk "$sdk" CODE_SIGNING_ALLOWED="$signing" CODE_SIGNING_REQUIRED="$signing" \
         CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" -quiet
     app=$(find "$build" -name CipherChat.app -type d -print -quit)
     test -n "$app"
@@ -47,17 +55,17 @@ compile() {
     python3 scripts/apple/links.py "evidence/$sdk-link.log"
     xcrun lipo "$app/CipherChat" -verify_arch arm64
 }
+if [[ ${1:-all} == project ]]; then
+    compile iphoneos device project
+    exit 0
+fi
 if [[ ${1:-all} == simulator || ${1:-all} == all ]]; then
 compile iphonesimulator simulator_arm64
 sim="$app"
 grep -Eq 'platform +IOSSIMULATOR' evidence/iphonesimulator-platform.log
-cat > "$base/sim.plist" <<'END'
-<plist version="1.0"><dict>
-<key>application-identifier</key><string>SIMULATOR1.org.cipherchat.mobile</string>
-<key>keychain-access-groups</key><array><string>SIMULATOR1.org.cipherchat.mobile</string></array>
-</dict></plist>
-END
-codesign --force --sign - --entitlements "$base/sim.plist" "$sim"
+codesign --verify --strict --verbose "$sim"
+codesign --display --verbose=2 "$sim" 2>&1 | tee evidence/simulator-signature.log
+plutil -p "$sim/Info.plist" >evidence/iphonesimulator-info.log
 echo "$sim" > "$base/simulator.path"
 fi
 if [[ ${1:-all} == device || ${1:-all} == all ]]; then

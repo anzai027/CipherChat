@@ -10,6 +10,7 @@
 #include "spool.h"
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QQuickItem>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -52,6 +53,13 @@ QVariantMap find(Panel *panel,QString body) {
     }
     return {};
 }
+}
+
+void checkpoint(const QByteArray &step) {
+    if (!qEnvironmentVariableIsSet("CIPHERCHAT_CASE")) return;
+    if (!QDir().mkpath(folder())) return;
+    QFile output(folder()+"progress");
+    if (output.open(QIODevice::Append)) output.write(step+'\n');
 }
 
 bool validate(const QString &root) {
@@ -158,7 +166,12 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
         const auto number=panel->property("number").toString();
         const auto security=panel->property("security").toMap();
         const auto current=panel->property("profile").toMap();
-        QJsonObject result{{"seq",seq},{"wide",window->property("wide").toBool()},
+        const auto visible=[window](const QString &name) {
+            const auto *item=window->findChild<QQuickItem *>(name);
+            return item && item->isVisible() && item->width()>0 && item->height()>0;
+        };
+        QJsonObject result{{"roomView",visible("mobileRoom")},{"inboxView",visible("mobileInbox")},
+            {"detailsView",visible("mobileDetails")},{"seq",seq},{"wide",window->property("wide").toBool()},
             {"width",window->width()},{"height",window->height()},
             {"state",panel->property("state").toString()},{"id",current.value("account").toString()},
             {"requests",int(panel->property("requests").toList().size())},{"friends",int(panel->groupFriends().size())},

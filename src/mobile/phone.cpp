@@ -3,7 +3,9 @@
 #include "panel.h"
 #include "attachment.h"
 #include "privacy.h"
-#include <QClipboard>
+#ifdef Q_OS_IOS
+#include "apple.h"
+#endif
 #include <QGuiApplication>
 #include <QPointer>
 #include <QSaveFile>
@@ -45,7 +47,7 @@ Phone::Phone(const QString &root,Guard &guard)
     connect(&guard,&Guard::switched,this,[this] {
         if (this->guard.locked()) {
             dismiss();
-            if (task=="preview" || task=="upload" || task=="download") reset();
+            if (task=="preview" || task=="upload" || task=="download" || pending()) reset();
         } else if (!waiting.isEmpty()) {
             auto uri=std::exchange(waiting,{});
             selected(uri);
@@ -93,7 +95,8 @@ void Phone::bind(Panel *client) {
     connect(panel,&Panel::changed,this,[this] {
         const auto user=panel->property("profile").toMap().value("username").toString();
         if (!user.isEmpty() && user!=username()) settings.setValue("users/"+QFileInfo(profile()).fileName(),user);
-        if (panel->property("state")=="offline" && busy()) reset();
+        if (pending() && key!=panel->property("peer").toString()) reset();
+        if (panel->property("state")=="offline" && busy() && task!="certificate" && task!="probe") reset();
     });
 }
 
@@ -172,7 +175,7 @@ void Phone::level(int value) {
 
 void Phone::reset() {
     ++revision;
-    task.clear(); waiting.clear(); digits.clear(); key.clear(); destination.clear(); path.clear();
+    task.clear(); waiting.clear(); digits.clear(); key.clear(); destination.clear(); path.clear(); message.clear();
     folder.reset();
     emit changed();
 }
@@ -182,7 +185,7 @@ void Phone::choose(QString kind,QString id) {
     if (!file && kind!="certificate" && kind!="portrait" && kind!="qr") return;
     destination=panel->destination();
     if (file && destination.isEmpty()) return emit toast("发文件前请先核验对方身份或检查群权限");
-    key=id;
+    key=file ? panel->property("peer").toString() : id;
     digits=panel->property("number").toString();
     task=kind;
     picker(kind=="file" || kind=="certificate" ? "*/*" : "image/*");
@@ -215,16 +218,32 @@ void Phone::imported(bool ok,bool save) {
         panel->compare(key,digits,url,true);
         return;
     } else {
-        const auto issue=panel->checkFiles({url});
-        if (issue.isEmpty() && destination==panel->destination() && !destination.isEmpty() &&
-            !panel->property("fileBusy").toBool() && !panel->property("fileRetry").toBool()) {
-            task="upload";
-            panel->submitFiles({url},destination);
-            return;
-        }
-        emit toast(issue.isEmpty() ? QStringLiteral("收件人或连接已变化，请重新选择") : issue);
+        task="pending";
+        resume(false);
+        return;
     }
     reset();
+}
+
+void Phone::resume(bool cancel) {
+    if (!pending()) return;
+    if (cancel || !panel || guard.locked() || key!=panel->property("peer").toString()) return reset();
+    if (panel->property("state")=="connecting") {
+        emit changed();
+        return;
+    }
+    // 重试时同时核对私聊安全号码或群成员版本。
+    const auto url=QUrl::fromLocalFile(path);
+    const auto issue=panel->checkFiles({url});
+    if (issue.isEmpty() && destination==panel->destination() && !destination.isEmpty() &&
+        !panel->property("fileBusy").toBool() && !panel->property("fileRetry").toBool()) {
+        task="upload";
+        emit changed();
+        panel->submitFiles({url},destination);
+        return;
+    }
+    reset();
+    emit toast(issue.isEmpty() ? QStringLiteral("收件人或连接已变化，请重新选择") : issue);
 }
 
 void Phone::receive(QString id,QString name,bool preview) {
@@ -233,7 +252,11 @@ void Phone::receive(QString id,QString name,bool preview) {
         panel->suggestion(name).isEmpty() || name.contains('/') || name.contains('\\')) return;
     folder=std::make_shared<QTemporaryDir>(root+"/scratch/job-XXXXXX");
     if (!folder->isValid()) { reset(); return emit toast("没有足够的临时空间"); }
+#ifdef Q_OS_IOS
+    if (!Apple::protect(folder->path())) { reset(); return emit toast("无法保护临时文件"); }
+#endif
     task=preview ? "preview" : "download";
+    message=id;
     path=folder->filePath(name);
     key=panel->property("peer").toString();
     emit changed();
@@ -249,11 +272,31 @@ void Phone::finish(bool ok) {
             reset();
             return emit toast("无法预览这张图片，可选择保存文件");
         }
-        emit display(QUrl::fromLocalFile(path));
+        emit display(QUrl::fromLocalFile(path),QFileInfo(path).fileName(),
+                     !adjacent(-1).isEmpty(),!adjacent(1).isEmpty());
     } else savePreview();
 }
-void Phone::release() {
-    if (task=="preview") reset();
+QVariantMap Phone::adjacent(int step) const {
+    if ((step!=-1 && step!=1) || task!="preview" || guard.locked() ||
+        key!=panel->property("peer").toString() || message.isEmpty()) return {};
+    const auto rows=panel->messages();
+    const auto row=[rows](int i) { return rows->data(rows->index(i),Qt::UserRole).toMap(); };
+    int cursor=0;
+    while (cursor<rows->rowCount() && row(cursor).value("id").toString()!=message) ++cursor;
+    if (cursor==rows->rowCount()) return {};
+    for (int i=cursor+step;i>=0 && i<rows->rowCount();i+=step) {
+        const auto item=row(i);
+        const auto type=item.value("media").toString();
+        if (item.value("file").toBool() && (type=="image/png" || type=="image/jpeg") &&
+            !item.value("id").toString().isEmpty()) return item;
+    }
+    return {};
+}
+void Phone::release(int step) {
+    if (task!="preview") return;
+    const auto item=adjacent(step);
+    reset();
+    if (!item.isEmpty()) receive(item.value("id").toString(),item.value("body").toString(),true);
 }
 void Phone::savePreview() {
     if ((task!="preview" && task!="download") || guard.locked() || !QFileInfo::exists(path)) return;

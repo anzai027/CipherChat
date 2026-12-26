@@ -22,7 +22,8 @@ Item {
                 visible:!view.ui.online;Layout.fillWidth:true;height:34;color:view.t.wash
                 Ink { anchors.centerIn:parent;text:"正在重新连接…";size:13;color:view.t.accent }
             }
-            Loader {
+            Route {
+                distance:10
                 Layout.fillWidth:true;Layout.fillHeight:true
                 source: view.ui.section==="chats" ? "Inbox.qml" : view.ui.section==="people" ? "People.qml" : "Options.qml"
             }
@@ -67,21 +68,18 @@ Item {
             Brand { t:view.t;implicitWidth:74;anchors.horizontalCenter:parent.horizontalCenter }
             Ink { text:"选择一段会话";size:18;bold:true;anchors.horizontalCenter:parent.horizontalCenter }
         }
-        Loader {
-            anchors.fill:parent
-            active:view.ui.talking
-            source:"Room.qml"
-            onLoaded:if(view.ui.apple && !view.t.reduced && !view.split) enter.restart()
-            transform:Translate { id:shift }
-            NumberAnimation { id:enter; target:shift;property:"x";from:view.width;to:0;duration:view.t.slide;easing.type:Easing.OutCubic }
+        Route {
+            anchors.fill:parent;active:view.ui.talking;source:"Room.qml"
+            distance:view.ui.apple && !view.split ? view.width : 22
         }
     }
     Rectangle { x:list.width-1;width:1;height:parent.height;visible:view.split;color:view.t.line }
-    Loader {
+    Route {
         width:view.inspector ? view.side : view.width
         x:view.width-width
         height:view.height
-        transform:Translate { x:view.ui.slide }
+        swipe:view.inspector ? 0 : view.ui.slide
+        distance:view.ui.apple && !view.inspector ? view.width : 22
         active:!!view.ui.page && view.ui.page!=="connection"
         source:"Details.qml"
         z:2

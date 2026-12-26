@@ -8,6 +8,9 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+#ifdef CIPHERCHAT_SIMULATOR
+extern void checkpoint(const QByteArray &step);
+#endif
 namespace {
 constexpr auto limit=16*1024*1024;
 constexpr auto nonce=crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
@@ -33,12 +36,19 @@ struct Key {
                 [bytes getBytes:data length:sizeof data];
                 return true;
             }
+#ifdef CIPHERCHAT_SIMULATOR
+            checkpoint("Keychain read "+QByteArray::number(status));
+#endif
             if (!first || status!=errSecItemNotFound) return false;
             crypto_aead_xchacha20poly1305_ietf_keygen(data);
             [query removeObjectForKey:(__bridge id)kSecReturnData];
             query[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
             query[(__bridge id)kSecValueData]=[NSData dataWithBytesNoCopy:data length:sizeof data freeWhenDone:NO];
-            return SecItemAdd((__bridge CFDictionaryRef)query,nullptr)==errSecSuccess;
+            const auto resultCode=SecItemAdd((__bridge CFDictionaryRef)query,nullptr);
+#ifdef CIPHERCHAT_SIMULATOR
+            checkpoint("Keychain add "+QByteArray::number(resultCode));
+#endif
+            return resultCode==errSecSuccess;
         }
     }
 };

@@ -1,6 +1,6 @@
 # 第三方组件及交付条件
 
-课程候选仅供本地构建和演示。项目负责人未指定 CipherChat 整体开源许可。不得凭本清单直接对外散发二进制。交付他人前确认课程授权、全部相容许可及对应源码提供方式，未确认时仅保留本地演示，按源码指南由使用者自行从官方取得依赖。未包含 Microsoft 运行库安装程序、Python 或 OpenSSL。
+课程候选仅供本地构建和演示。项目负责人未指定 CipherChat 整体开源许可。不得凭本清单直接对外散发二进制。交付他人前确认课程授权、全部相容许可及对应源码提供方式，未确认时仅保留本地演示，按源码指南由使用者自行从官方取得依赖。原课程包未包含 Microsoft 运行库安装程序、Python 或 OpenSSL。
 
 组件与来源 | 实际用途 | 许可、随附文件与再分发注意事项
 ---|---|---
@@ -13,3 +13,10 @@
 [Windows SDK 与 MSVC](https://visualstudio.microsoft.com/) | DPAPI、Schannel、编译与运行库 | Microsoft 条款，使用系统组件，另装官方 VC++ x64 运行库
 
 [Cargo 明细](LICENSES/Cargo.md)列出 Windows 目标解析的 142 个第三方包，含构建及测试工具。对应声明按内容去重，缺少单独许可文件的包查上游，MPL 组件应提供适用文件源码。Qt 安装包软件物料清单摘录见 [Base](LICENSES/qtbase-6.12.1.cdx.md) 及 [Declarative](LICENSES/qtdeclarative-6.12.1.cdx.md)，包含未部署工具。清单不构成法律意见或完整的再分发授权。
+
+## 移动端个人测试包
+
+- Apple 版本使用相同的 Qt 6.12.1 源码与 iOS 静态库，另编译对应版本 Qt Network 的 OpenSSL 插件。Android 使用 Android 专用 Qt 组件。静态链接与动态链接的再分发条件不同。[Qt 模块许可与重链接要求](https://www.qt.io/licensing/open-source-lgpl-obligations)需逐个确认。正式分发前还需提供适用的源码、构建或重链接材料和安装信息。
+- 两个移动客户端都使用 [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10) 进行 TLS 1.3 连接。Apple 静态链接，Android 随包提供动态库。Apache-2.0 许可文本见 [OpenSSL.txt](LICENSES/OpenSSL.txt)。
+- 信号协议桥接使用上表的 libsignal 固定提交、仓库中的 Cargo.lock 和 Rust 1.98.1。Windows 的 Cargo 清单不代表全部移动目标。Apple 构建使用 [Protocol Buffers 33.5](https://github.com/protocolbuffers/protobuf/releases/tag/v33.5) 的编译器生成代码，编译器不随应用安装。
+- Apple 的 UIKit、Security、LocalAuthentication、PhotosUI 等系统框架由开发环境与设备提供，适用 Apple 的条款。Android 系统组件由设备提供。个人测试包没有面向公众分发的授权声明。

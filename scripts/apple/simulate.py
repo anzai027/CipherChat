@@ -12,7 +12,7 @@ import time
 bundle = "org.cipherchat.mobile"
 app = Path(sys.argv[1]).resolve()
 evidence = Path("evidence").resolve()
-records = []
+
 active = {}
 
 
@@ -31,7 +31,6 @@ class Client:
         self.role = role
         self.device = device
         self.seq = 0
-        self.log = cert / f"{role}.log"
         print("Waiting for", role, flush=True)
         sim("bootstatus", device, "-b")
         print("Installing", role, flush=True)
@@ -54,17 +53,15 @@ class Client:
     def launch(self, case):
         env = dict(os.environ, SIMCTL_CHILD_CIPHERCHAT_CASE=case)
         print("Launching", self.role, case, flush=True)
-        output = self.log.with_suffix(".out")
-        records.extend([self.log,output])
         self.proc = None
-        cmd = ["xcrun", "simctl", "launch", "--stdout="+str(output), "--stderr="+str(self.log),
-               self.device, bundle]
+        cmd = ["xcrun", "simctl", "launch", self.device, bundle]
         run = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=75)
         if run.returncode:
             print(run.stderr[:2000], flush=True)
             raise RuntimeError(self.role+" launch denied")
         require(run.stdout.startswith(bundle+": "), self.role+" process id assigned")
         self.pid = int(run.stdout.strip().rsplit(": ", 1)[1])
+        print("Started", self.role, self.pid, flush=True)
 
     def wait(self, predicate):
         end = time.monotonic()+40
@@ -131,7 +128,7 @@ class Client:
 
     def update(self):
         sim("terminate", self.device, bundle)
-        sim("install", self.device, str(app))
+        sim("install", self.device, str(upgrade()))
         root = Path(sim("get_app_container", self.device, bundle, "data"))
         self.path = root/"Documents"/"Checks"
         for file in ("order", "result"):
@@ -139,7 +136,62 @@ class Client:
         self.seq = 0
         self.launch("upgrade")
         self.wait(lambda x: (self.path/"restored").exists())
-        require(True, self.role+" in-place simulator reinstall, identity and encrypted history")
+        require(True, self.role+" in-place simulator version update, ad hoc re-sign, identity and encrypted history")
+
+
+def upgrade():
+    # 这是模拟器的本地测试签名，真机包完全不参与。
+    target = app.parent/"Update"/app.name
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ditto", app, target], check=True)
+        info = target/"Info.plist"
+        current = subprocess.check_output(["plutil", "-extract", "CFBundleVersion", "raw", info], text=True)
+        subprocess.run(["plutil", "-replace", "CFBundleVersion", "-string", str(int(current)+1), info], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=identifier,entitlements,flags",
+                        target], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", target], check=True)
+    return target
+
+
+def diagnosis(role, device):
+    print("Collecting diagnostics", role, flush=True)
+    try:
+        root = Path(sim("get_app_container", device, bundle, "data"))
+        path = root/"Documents"/"Checks"/"progress"
+        if path.is_file():
+            print(role, path.read_text()[:600], flush=True)
+    except (subprocess.SubprocessError, OSError):
+        pass
+    try:
+        sim("io", device, "screenshot", str(evidence/f"{role}-failure.png"))
+    except subprocess.SubprocessError:
+        pass
+    try:
+        predicate = ('(eventMessage CONTAINS[c] "cipherchat" OR process == "CipherChat") AND '
+                     '(process IN {"SpringBoard","runningboardd","launchd_sim","securityd","amfid","CipherChat",'
+                     '"installd","ReportCrash","launchservicesd","kernel","lsd","CoreSimulatorBridge"})')
+        output = sim("spawn",device,"log","show","--style","compact","--last","180s","--predicate",predicate)
+        terms = ("error", "failed", "signing", "denied", "exit", "invalid", "problem", "entitlement",
+                 "denying", "rejected", "reason", "terminate", "denial", "killed", "signal", "unable",
+                 "spawn", "crash", "exception", "qml", "startup", "qrc:", "backend")
+        relevant = [line[:850] for line in output.splitlines() if any(t in line.lower() for t in terms)
+                    and "AppSwitcher" not in line and "password" not in line.lower()]
+        for line in relevant[:80]:
+            print(role, line)
+    except subprocess.SubprocessError:
+        pass
+    base = Path.home()/"Library"
+    for folder in (base/"Logs/DiagnosticReports", base/"Developer/CoreSimulator/Devices"/device/"data/Library/Logs/CrashReporter"):
+        for file in sorted(folder.glob("CipherChat*.ips"))[-2:]:
+            try:
+                data = json.loads(file.read_text().split("\n",1)[1])
+                print("Crash", role, data.get("exception"), data.get("termination"))
+                for thread in data.get("threads", []):
+                    if thread.get("triggered"):
+                        print("Frames", [f.get("symbol") for f in thread["frames"][:15]])
+            except (OSError, ValueError, KeyError, IndexError):
+                print("Could not parse diagnostic")
 
 
 def devices():
@@ -178,10 +230,12 @@ def run(cert):
     a.file(b, "trail.txt", os.urandom(131073))
     b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
     for client in (a,b):
+        client.wait(lambda x: x["roomView"] and x["inboxView"] == x["wide"])
         client.shot("chat")
         if client.role == "tablet" and getattr(client, "device", None):
             client.landscape()
         client.order("page","info", lambda x: x["page"]=="info")
+        client.wait(lambda x: x["detailsView"] and (x["width"] < 1130 or x["roomView"] and x["inboxView"]))
         client.shot("details")
         client.order("page","", lambda x: not x["page"])
         client.order("theme","2")
@@ -197,8 +251,10 @@ def run(cert):
     a.message(b, "徒步路线已经确认，记得带水。")
     b.message(a, "收到，我带上相机。")
     for client in (a,b):
+        client.wait(lambda x: x["roomView"])
         client.shot("group")
         client.order("home")
+        client.wait(lambda x: x["inboxView"] and not x["roomView"])
         client.shot("inbox")
     b.update()
     a.update()
@@ -215,27 +271,10 @@ if sys.argv[1] == "--boot":
 
 with tempfile.TemporaryDirectory() as work:
     cert = Path(work)/"cert"
-    subprocess.run([sys.executable, "scripts/certs.py", cert], check=True)
+    subprocess.run([sys.executable, "scripts/certs.py", cert], check=True, capture_output=True)
     try:
         run(cert)
     except Exception:
         for role, device in active.items():
-            try:
-                sim("io", device, "screenshot", str(evidence/f"{role}-failure.png"))
-            except subprocess.SubprocessError:
-                pass
-            try:
-                predicate = '(process == "SpringBoard" OR process == "runningboardd" OR process == "launchd_sim") AND (eventMessage CONTAINS "org.cipherchat.mobile" OR eventMessage CONTAINS "CipherChat")'
-                output = sim("spawn",device,"log","show","--style","compact","--last","180s","--predicate",predicate)
-                for line in output.splitlines()[-34:]:
-                    print(role, line[:400])
-            except subprocess.SubprocessError:
-                pass
+            diagnosis(role, device)
         raise
-    finally:
-        for path in set(records):
-            if not path.is_file():
-                continue
-            for line in path.read_text(errors="replace").splitlines():
-                if any(t in line for t in ("qml:", "qrc:/", "QQml", "qt.", "dyld", "failed", "Error", "error:", "QSql", "Simulator startup", "Orientation request")):
-                    print(path.stem, line[:350], flush=True)

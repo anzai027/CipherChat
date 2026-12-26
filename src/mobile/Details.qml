@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 
 Rectangle {
     id:details
+    objectName:"mobileDetails"
     readonly property var ui:ApplicationWindow.window
     readonly property var t:ui.colors
     readonly property string page:ui.page
@@ -57,7 +58,7 @@ Rectangle {
             entries.push(["user-round","转让群主",()=>update("transfer","转让群主"),true])
         }
         if (!person.invited && (owner || (editor && person.role==="member"))) entries.push(["minus","移出群聊",()=>update("remove","移出群聊"),true])
-        if (entries.length) ui.menu(entries)
+        if (entries.length) ui.menu(entries,name)
     }
     function contactAction(op,verb) {
         const id=chat.peer
@@ -82,7 +83,7 @@ Rectangle {
             Layout.fillWidth:true;implicitHeight:62;color:details.t.panel
             RowLayout {
                 anchors.fill:parent;anchors.margins:6;spacing:8
-                Hit { symbol:"back";label:"返回";onClicked:details.ui.navigate("") }
+                Hit { symbol:"back";label:"返回";onClicked:details.ui.pop() }
                 Ink {
                     Layout.fillWidth:true;bold:true;size:19
                     text:({info:details.group?"群聊信息":"联系人资料",verify:"核验身份",security:"安全中心",
@@ -101,7 +102,7 @@ Rectangle {
                 id:body
                 width:Math.min(550,parent.width-32);anchors.horizontalCenter:parent.horizontalCenter
                 y:20;spacing:14
-                Loader {
+                Route {
                     Layout.fillWidth:true
                     sourceComponent:({
                         info:info,verify:verify,security:security,profile:profile,password:password,lock:lock,

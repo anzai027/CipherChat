@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 ColumnLayout {
     id: inbox
+    objectName:"mobileInbox"
     readonly property var ui: ApplicationWindow.window
     readonly property var t: ui.colors
     property date today:new Date()
@@ -108,7 +109,7 @@ ColumnLayout {
                 inbox.ui.menu([[item.pinned?"unpin":"pin",item.pinned?"取消置顶":"置顶",()=>chat.configure(item.key,!item.pinned,!!item.muted)],
                     ["bell-off",item.muted?"取消静音":"静音",()=>chat.configure(item.key,!!item.pinned,!item.muted)],
                     ["ticks","标为已读",()=>chat.markRead(item.key)],
-                    ["trash","清空本机记录",()=>inbox.ui.ask("清空聊天记录？","只清空本机与「"+item.name+"」的聊天记录，保留待发送消息。","清空",()=>chat.clearConversation(item.key)),true]])
+                    ["trash","清空本机记录",()=>inbox.ui.ask("清空聊天记录？","只清空本机与「"+item.name+"」的聊天记录，保留待发送消息。","清空",()=>chat.clearConversation(item.key)),true]],item.name)
             }
         }
         Column {

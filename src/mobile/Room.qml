@@ -4,10 +4,14 @@ import QtQuick.Layouts
 
 Rectangle {
     id:room
+    objectName:"mobileRoom"
     readonly property var ui:ApplicationWindow.window
     readonly property var t:ui.colors
     readonly property bool group:chat.groupSelected
     readonly property var person:group ? chat.group : chat.contact
+    readonly property bool invited:group && !!chat.group.invited
+    readonly property bool alone:group && !!chat.group.joined && (chat.group.members||[]).length<2
+    readonly property bool limited:group && !invited && !alone && !chat.group.canSend
     readonly property bool writable:ui.online && (group ? !!chat.group.canSend : ["verified","unverified"].includes(chat.trust))
     property string draftKey: ""
     property bool follow:true
@@ -53,7 +57,9 @@ Rectangle {
     Connections {
         target:room.ui
         function onCurrentChanged(){room.switchTo()}
-        function onFocusMessage(){message.forceActiveFocus()}
+        function onCompose() {
+            if (room.writable) { message.forceActiveFocus();Qt.inputMethod.show() }
+        }
     }
     Connections {
         target:chat
@@ -91,20 +97,23 @@ Rectangle {
             text:chat.trust==="changed" ? "身份已变化，暂停发送" : chat.trust==="new" ? "首次聊天，请先确认对方设备" : "核对安全号码"
             onClicked:room.ui.navigate("verify")
         }
-        RowLayout {
-            visible:room.group && !!chat.group.invited;Layout.alignment:Qt.AlignHCenter
-            Hit { text:"拒绝";onClicked:chat.groupAction("decline") }
-            Hit { text:"接受邀请";solid:true;onClicked:chat.groupAction("accept") }
+        ChoiceRow {
+            visible:room.limited && room.ui.online
+            Layout.fillWidth:true;symbol:"shield-check";danger:true
+            text:chat.group.joined?"暂停发送，请检查成员设备":"你已离开此群"
+            onClicked:room.ui.navigate("info")
+            background:Rectangle { color:room.t.panel }
         }
         ListView {
             id:stream
-            add: Transition {
-                enabled: !room.t.reduced && !chat.detached
-                NumberAnimation { properties:"opacity";from:0;to:1;duration:room.t.appear }
-            }
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true
             topMargin:8;bottomMargin:10;spacing:3;model:chat.messages
             boundsBehavior:Flickable.StopAtBounds
+            add: Transition {
+                enabled: !room.t.reduced && !chat.detached
+                NumberAnimation { property:"opacity";from:0;to:1;duration:room.t.appear;easing.type:Easing.OutCubic }
+                NumberAnimation { property:"scale";from:0.97;to:1;duration:room.t.appear;easing.type:Easing.OutCubic }
+            }
             ScrollBar.vertical:ScrollBar {}
             currentIndex:-1
             onMovementStarted:room.follow=false
@@ -117,9 +126,47 @@ Rectangle {
             }
             delegate: Post {
                 required property var entry
+                ui:room.ui
                 width:stream.width
                 dataRow:entry
                 onJump:index=>room.jump(index)
+            }
+            Pane {
+                anchors.centerIn:parent
+                visible:room.invited || room.alone || (!stream.count && !room.limited && !chat.detached)
+                padding:18
+                width:Math.min(parent.width-36,340)
+                height:Math.min(parent.height-8,card.implicitHeight+36)
+                background:Rectangle { color:Qt.alpha(room.t.panel,0.97);radius:24 }
+                contentItem:Flickable {
+                    clip:true;contentHeight:card.implicitHeight;boundsBehavior:Flickable.StopAtBounds
+                    ColumnLayout {
+                        id:card
+                        width:parent.width;spacing:11
+                        GroupAvatar {
+                            visible:room.group && stream.height>265;Layout.alignment:Qt.AlignHCenter;t:room.t
+                            name:chat.title;key:room.ui.current;faces:chat.group.faces||[];glyph:room.person.avatar||"";implicitWidth:68
+                        }
+                        Avatar {
+                            visible:!room.group && stream.height>265;Layout.alignment:Qt.AlignHCenter;t:room.t
+                            key:room.ui.current;name:chat.title;glyph:room.person.avatar||"";implicitWidth:66
+                        }
+                        Ink { Layout.fillWidth:true;text:chat.title;bold:true;size:19;horizontalAlignment:Text.AlignHCenter }
+                        Ink {
+                            Layout.fillWidth:true;horizontalAlignment:Text.AlignHCenter
+                            text:room.invited ? "邀请你加入群聊。加入后可以收到新消息。" :
+                                room.alone ? ((chat.group.offers||[]).length ? "正在等待好友接受邀请" : "邀请好友加入群聊") :
+                                !room.group && !room.writable ? "发送消息前，请先确认对方的设备。" : "还没有消息，打个招呼吧。"
+                            size:14;color:room.t.muted;wrapMode:Text.Wrap
+                        }
+                        Flow {
+                            visible:room.invited;Layout.fillWidth:true;spacing:8
+                            Hit { text:"拒绝";onClicked:chat.groupAction("decline") }
+                            Hit { text:"接受邀请";solid:true;onClicked:chat.groupAction("accept") }
+                        }
+                        Hit { visible:room.alone;Layout.alignment:Qt.AlignHCenter;text:"查看成员和邀请";soft:true;onClicked:room.ui.navigate("info") }
+                    }
+                }
             }
             Hit {
                 anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:14
@@ -129,12 +176,12 @@ Rectangle {
             }
         }
         Rectangle {
-            visible:!!chat.fileStatus;Layout.fillWidth:true;implicitHeight:54;color:room.t.panel
+            visible:phone.pending || !!chat.fileStatus;Layout.fillWidth:true;implicitHeight:Math.max(54,transfer.implicitHeight+6);color:room.t.panel
             RowLayout {
-                anchors.fill:parent;anchors.leftMargin:14
-                Ink { Layout.fillWidth:true;text:chat.fileStatus;size:13;wrapMode:Text.Wrap }
-                Hit { visible:chat.fileRetry;text:"重试";onClicked:chat.retryFile() }
-                Hit { text:chat.fileBusy||chat.fileRetry?"取消":"关闭";onClicked:chat.fileBusy||chat.fileRetry?chat.cancelFile():chat.dismissFile() }
+                id:transfer;anchors.fill:parent;anchors.leftMargin:14
+                Ink { Layout.fillWidth:true;text:phone.pending ? (room.ui.online?"文件尚未发送":"等待恢复连接，文件尚未发送") : chat.fileStatus;size:13;wrapMode:Text.Wrap }
+                Hit { visible:phone.pending||chat.fileRetry;enabled:room.ui.online;text:"重试";onClicked:phone.pending?phone.resume(false):chat.retryFile() }
+                Hit { text:phone.pending||chat.fileBusy||chat.fileRetry?"取消":"关闭";onClicked:phone.pending?phone.resume(true):chat.fileBusy||chat.fileRetry?chat.cancelFile():chat.dismissFile() }
             }
             Rectangle { anchors.bottom:parent.bottom;height:3;color:room.t.solid;width:Math.max(0,chat.fraction)*parent.width }
         }
@@ -147,12 +194,13 @@ Rectangle {
             }
         }
         Rectangle {
+            visible:!room.invited && !room.alone && !room.limited
             Layout.fillWidth:true;implicitHeight:input.implicitHeight+12;color:room.t.panel
             Rectangle { width:parent.width;height:1/Screen.devicePixelRatio;color:room.t.line }
             RowLayout {
                 id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
                 Hit { symbol:"paperclip";label:"附件";Layout.alignment:Qt.AlignBottom;enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
-                    onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]]) }
+                    onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]],"发送给 "+chat.title) }
                 ScrollView {
                     Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+23,Math.max(62,Math.min(128,room.height*0.33))))
                     clip:true

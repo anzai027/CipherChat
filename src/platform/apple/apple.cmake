@@ -57,13 +57,31 @@ set_target_properties(cipherchat PROPERTIES
     XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
     XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST NO
-    XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO
-    XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED NO
-    XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
     QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${mobile}")
+option(CIPHERCHAT_XCODE_PERSONAL "Allow local Xcode signing with the user's Personal Team" OFF)
+if(CIPHERCHAT_XCODE_PERSONAL AND (DEFINED ENV{GITHUB_ACTIONS} OR NOT APPLE_SDK STREQUAL "iphoneos"))
+    message(FATAL_ERROR "Personal Team signing is only for a local Xcode device project")
+endif()
 if(APPLE_SDK STREQUAL "iphonesimulator")
+    # 让 Xcode 生成模拟器专用的本地签名与钥匙串身份。
+    set_target_properties(cipherchat PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-")
     target_sources(cipherchat PRIVATE "${platform}/simulator.cpp" network.h server.cpp accounts.cpp contacts.cpp
         sessions.cpp recovery.cpp secure.cpp directory.cpp spool.cpp groupledger.cpp blobstore.cpp blobroute.cpp)
     target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_SIMULATOR CIPHERCHAT_SERVER_ONLY)
+elseif(CIPHERCHAT_XCODE_PERSONAL)
+    set_target_properties(cipherchat PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
+        XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "1")
+else()
+    # 个人侧载交付由使用者在 Windows 端签名。
+    set_target_properties(cipherchat PROPERTIES
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED NO
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "")
 endif()
 qt_finalize_executable(cipherchat)
