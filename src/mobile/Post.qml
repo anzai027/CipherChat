@@ -9,6 +9,7 @@ Column {
     readonly property var t:ui.colors
     readonly property var row:dataRow
     readonly property bool mine:!!row.mine
+    readonly property bool portrait: chat.groupSelected && !mine
     readonly property bool image:!!row.file && ["image/png","image/jpeg"].includes(row.media)
     function actions() {
         const entry=row
@@ -20,11 +21,20 @@ Column {
         ui.menu(items)
     }
     spacing:4
-    Ink { visible:!!text;anchors.horizontalCenter:parent.horizontalCenter;text:row.divider||"";padding:6;size:12;color:post.t.muted }
+    Ink {
+        visible:!!text;anchors.horizontalCenter:parent.horizontalCenter
+        text:row.divider||"";leftPadding:12;rightPadding:12;topPadding:4;bottomPadding:4;size:12;color:post.t.muted
+        background:Rectangle {radius:height/2;color:post.t.panel;opacity:0.91}
+    }
     Ink { visible:!!row.boundary;anchors.horizontalCenter:parent.horizontalCenter;text:"未读消息";size:12;color:post.t.accent }
     Rectangle {
-        width:Math.min(post.width*0.80,Math.max(104,body.implicitWidth+28))
-        x:post.mine ? post.width-width-14 : 14
+        width:Math.min(510,post.width*(post.portrait ? 0.76 : 0.80),Math.max(104,body.implicitWidth+28))
+        x:post.mine ? post.width-width-14 : post.portrait ? 54 : 14
+        Avatar {
+            visible:post.portrait && !!post.row.byline
+            x:-42;y:1;implicitWidth:34
+            t:post.t;key:"p/"+(post.row.author||"");name:post.row.sender||""
+        }
         height:body.implicitHeight+18
         color:post.mine ? post.t.sent : post.t.received;radius:17
         ColumnLayout {
@@ -39,6 +49,7 @@ Column {
                 MessageStatus { t:post.t;visible:post.mine;mark:row.mark||"";interactive:false;group:chat.groupSelected;implicitHeight:15;implicitWidth:18 }
             }
         }
+        TapHandler { acceptedButtons:Qt.RightButton; onTapped:post.actions() }
         TapHandler {
             onLongPressed:post.actions()
             onTapped:{

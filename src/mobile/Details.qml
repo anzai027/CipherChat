@@ -212,7 +212,9 @@ Rectangle {
                     required property var modelData
                     face:"p/"+modelData.account;text:modelData.name||"群成员";badge:modelData.avatar||""
                     tail:modelData.progress===3?"已读":modelData.progress===2?"已送达":modelData.state||"待确认"
-                    arrow:!!modelData.retry;onClicked:if(modelData.retry)chat.retryTarget(modelData.account)
+                    arrow:modelData.progress===0 || modelData.progress===1
+                    detail:arrow?"点按重试":""
+                    onClicked:if(arrow)chat.retryTarget(modelData.id)
                 }
             }
         }
@@ -262,13 +264,13 @@ Rectangle {
                     required property var modelData
                     readonly property string account:modelData.account
                     readonly property bool trusted:details.available.includes(account)
-                    readonly property bool checked:details.chosen.includes(account)
+                    readonly property bool picked:details.chosen.includes(account)
                     visible:!form.adding || (!(chat.group.members||[]).some(p=>p.account===account) && !(chat.group.offers||[]).includes(account))
                     text:modelData.name||"";face:"p/"+account;badge:modelData.avatar||""
-                    tail:trusted ? checked?"已选择":"选择":"去核验"
+                    tail:trusted ? picked?"已选择":"选择":"去核验"
                     onClicked:{
                         if (!trusted) { details.ui.talk(account,false); details.ui.navigate("verify");return }
-                        if (checked) details.chosen=details.chosen.filter(id=>id!==account)
+                        if (picked) details.chosen=details.chosen.filter(id=>id!==account)
                         else if (form.adding) details.chosen=[account]
                         else if (details.chosen.length<19) details.chosen=details.chosen.concat([account])
                     }
@@ -283,14 +285,14 @@ Rectangle {
             Portrait { key:"p/"+(chat.profile.account||"");name:chat.nick;badge:chat.profile.avatar||"" }
             Paragraph { text:"照片只在本机显示。昵称、头像符号和简介会同步给联系人。" }
             Field { id:nick;Layout.fillWidth:true;placeholderText:"昵称";text:chat.profile.name||"" }
-            Field { id:icon;Layout.fillWidth:true;placeholderText:"头像符号";text:chat.profile.avatar||"" }
+            Field { id:emblem;Layout.fillWidth:true;placeholderText:"头像符号";text:chat.profile.avatar||"" }
             Field { id:bio;Layout.fillWidth:true;placeholderText:"个人简介";text:chat.profile.bio||"" }
             Hit {
                 text:"保存资料";solid:true;Layout.fillWidth:true
                 onClicked:{
-                    const issue=chat.profileIssue(nick.text,icon.text,bio.text)
+                    const issue=chat.profileIssue(nick.text,emblem.text,bio.text)
                     if (issue) return details.ui.hint(issue)
-                    chat.edit(nick.text,icon.text,bio.text)
+                    chat.edit(nick.text,emblem.text,bio.text)
                     details.ui.navigate("")
                 }
             }

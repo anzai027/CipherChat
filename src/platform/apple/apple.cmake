@@ -62,8 +62,8 @@ set_target_properties(cipherchat PROPERTIES
     XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY ""
     QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${mobile}")
 if(APPLE_SDK STREQUAL "iphonesimulator")
-    target_sources(cipherchat PRIVATE "${platform}/simulator.cpp" server.cpp accounts.cpp contacts.cpp
+    target_sources(cipherchat PRIVATE "${platform}/simulator.cpp" network.h server.cpp accounts.cpp contacts.cpp
         sessions.cpp recovery.cpp secure.cpp directory.cpp spool.cpp groupledger.cpp blobstore.cpp blobroute.cpp)
-    target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_SIMULATOR)
+    target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_SIMULATOR CIPHERCHAT_SERVER_ONLY)
 endif()
 qt_finalize_executable(cipherchat)

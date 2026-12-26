@@ -7,12 +7,15 @@ Item {
     readonly property var ui: ApplicationWindow.window
     readonly property var t: ui.colors
     readonly property bool split: ui.wide && ui.section==="chats"
-    readonly property bool mainVisible: !ui.talking || split
+    readonly property bool mainVisible: !ui.talking || split || ui.slide>0
+    readonly property bool inspector: split && ui.apple && width>=1130 && ui.talking &&
+        ["info","verify","receipt","search"].includes(ui.page)
+    readonly property real side: inspector ? Math.min(390,width*0.3) : 0
     Rectangle {
         id: list
         visible: view.mainVisible
         color:view.t.panel;height:parent.height
-        width:view.split ? Math.min(400,view.width*0.39) : view.width
+        width:view.split ? Math.max(292,Math.min(380,view.width*(view.inspector ? 0.26 : 0.34))) : view.width
         ColumnLayout {
             anchors.fill: parent;spacing:0
             Rectangle {
@@ -53,7 +56,9 @@ Item {
     }
     Rectangle {
         x:view.split ? list.width : 0
-        width:view.width-x;height:view.height
+        width:view.width-x-view.side;height:view.height
+        transform:Translate { x:!view.split && !view.ui.page ? view.ui.slide : 0 }
+        clip:true
         color:view.t.canvas
         visible: view.ui.talking || view.split
         Column {
@@ -62,12 +67,23 @@ Item {
             Brand { t:view.t;implicitWidth:74;anchors.horizontalCenter:parent.horizontalCenter }
             Ink { text:"选择一段会话";size:18;bold:true;anchors.horizontalCenter:parent.horizontalCenter }
         }
-        Loader { anchors.fill:parent;active:view.ui.talking;source:"Room.qml" }
+        Loader {
+            anchors.fill:parent
+            active:view.ui.talking
+            source:"Room.qml"
+            onLoaded:if(view.ui.apple && !view.t.reduced && !view.split) enter.restart()
+            transform:Translate { id:shift }
+            NumberAnimation { id:enter; target:shift;property:"x";from:view.width;to:0;duration:view.t.slide;easing.type:Easing.OutCubic }
+        }
     }
     Rectangle { x:list.width-1;width:1;height:parent.height;visible:view.split;color:view.t.line }
     Loader {
-        anchors.fill:parent
+        width:view.inspector ? view.side : view.width
+        x:view.width-width
+        height:view.height
+        transform:Translate { x:view.ui.slide }
         active:!!view.ui.page && view.ui.page!=="connection"
-        source:active ? "Details.qml" : ""
+        source:"Details.qml"
+        z:2
     }
 }

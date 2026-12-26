@@ -1,10 +1,11 @@
 #include "apple.h"
 #include "attachment.h"
 #include "guard.h"
-#include "panel.h"
 #include "phone.h"
 #include <QPointer>
 #include <QFile>
+#include <QFileInfo>
+#include <QUuid>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <PhotosUI/PhotosUI.h>
@@ -104,7 +105,8 @@ void Phone::picker(const QString &mime,const QString &name) {
     delegate.saving=save;
     delegate.result=^(NSURL *url,NSString *title) {
         const auto file=QString::fromNSString(title);
-        const bool valid=!file.isEmpty() && file!="." && file!=".." && !file.contains('/') &&
+        const Attachment::Description item{QUuid::createUuid(),QUuid::createUuid(),0,file,"application/octet-stream"};
+        const bool valid=item.valid() && !file.isEmpty() && file!="." && file!=".." && !file.contains('/') &&
             !file.contains('\\') && !file.contains(QChar::Null) && file.toUtf8().size()<=255;
         const auto location=valid ? keep->filePath(file) : QString{};
         const bool ok=url && (save || (valid && importFile(url,location,limit)));
@@ -112,7 +114,7 @@ void Phone::picker(const QString &mime,const QString &name) {
             if (!owner || owner->revision!=token) return;
             if (!url || owner->guard.locked()) return owner->reset();
             if (!save) owner->path=location;
-            owner->imported(ok && (save || !owner->panel->suggestion(file).isEmpty()),save);
+            owner->imported(ok,save);
         });
     };
     UIViewController *controller=nil;

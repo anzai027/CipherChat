@@ -108,7 +108,7 @@ void Guard::authenticate(bool enroll) {
             attempt=nil;
             if (!owner || !owner->valid || !owner->enabled() || owner->closed==enroll ||
                 owner->retry>QDateTime::currentSecsSinceEpoch()) return;
-            NSData *state=context.evaluatedPolicyDomainState;
+            NSData *state=context.domainState.biometry.stateHash;
             if (!success || !state.length) {
                 owner->error("未完成生物识别，可输入应用锁口令");
                 return;

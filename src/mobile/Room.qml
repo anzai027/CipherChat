@@ -33,7 +33,11 @@ Rectangle {
             else ui.drafts.delete(draftKey)
         }
     }
-    Connections { target:room.ui;function onCurrentChanged(){room.switchTo()} }
+    Connections {
+        target:room.ui
+        function onCurrentChanged(){room.switchTo()}
+        function onFocusMessage(){message.forceActiveFocus()}
+    }
     Connections {
         target:chat
         function onGroupSent(id,text,ok) {
@@ -41,14 +45,14 @@ Rectangle {
         }
         function onLocated(index,id,author,offset,length) {stream.positionViewAtIndex(index,ListView.Center)}
     }
-    Image { anchors.fill:parent;source:room.ui.prefs.wallpaper ? chat.art.wallpaper(room.ui.prefs.wallpaper,room.t.dark) : "";fillMode:Image.Tile;opacity:0.75 }
+    Image { anchors.fill:parent;source:room.ui.prefs.wallpaper ? chat.art.wallpaper(room.ui.prefs.wallpaper,room.t.dark) : "";fillMode:Image.Tile;opacity:room.t.dark ? 0.13 : 0.15 }
     ColumnLayout {
         anchors.fill:parent;spacing:0
         Rectangle {
             Layout.fillWidth:true;implicitHeight:Math.max(64,bar.implicitHeight+8);color:room.t.panel
             RowLayout {
                 id:bar;anchors.fill:parent;anchors.margins:4;spacing:6
-                Hit { symbol:"back";label:"返回消息";onClicked:room.ui.home("chats") }
+                Hit { visible:!room.ui.wide;symbol:"back";label:"返回消息";onClicked:room.ui.home("chats") }
                 Avatar { t:room.t;visible:!room.group;key:room.ui.current;name:chat.title;glyph:room.person.avatar||"";implicitWidth:40;online:!!room.person.online }
                 GroupAvatar { t:room.t;visible:room.group;name:chat.title;key:room.ui.current;faces:chat.group.faces||[];glyph:room.person.avatar||"";implicitWidth:40 }
                 ColumnLayout {
@@ -67,7 +71,7 @@ Rectangle {
         Hit {
             visible:!room.group && ["changed","new","unverified"].includes(chat.trust);Layout.fillWidth:true
             rounding:0;soft:true;danger:chat.trust==="changed";symbol:"shield-check"
-            text:chat.trust==="changed" ? "身份已变化，暂停发送" : "核对安全号码"
+            text:chat.trust==="changed" ? "身份已变化，暂停发送" : chat.trust==="new" ? "首次聊天，请先确认对方设备" : "核对安全号码"
             onClicked:room.ui.navigate("verify")
         }
         RowLayout {
@@ -77,6 +81,10 @@ Rectangle {
         }
         ListView {
             id:stream
+            add: Transition {
+                enabled: !room.t.reduced && !chat.detached
+                NumberAnimation { properties:"opacity";from:0;to:1;duration:room.t.appear }
+            }
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true
             topMargin:14;bottomMargin:12;spacing:4;model:chat.messages
             onCountChanged: if (!chat.detached) room.latest()
@@ -113,7 +121,7 @@ Rectangle {
             Layout.fillWidth:true;implicitHeight:input.implicitHeight+12;color:room.t.panel
             RowLayout {
                 id:input;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:6;anchors.verticalCenter:parent.verticalCenter;spacing:4
-                Hit { symbol:"paperclip";label:"附件";enabled:chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
+                Hit { symbol:"paperclip";label:"附件";enabled:room.writable && chat.attachments && !phone.busy && !chat.fileBusy && !chat.fileRetry
                     onClicked:room.ui.menu([["photo","选择图片",()=>phone.choose("image")],["file","选择文件",()=>phone.choose("file")]]) }
                 ScrollView {
                     Layout.fillWidth:true;Layout.preferredHeight:Math.max(46,Math.min(message.contentHeight+24,118))
@@ -121,6 +129,10 @@ Rectangle {
                     background:Rectangle { radius:22;color:room.t.sunken }
                     TextArea {
                         id:message
+                        Keys.onReturnPressed: event=>{
+                            event.accepted=event.modifiers===Qt.ControlModifier
+                            if (event.accepted) room.submit()
+                        }
                         placeholderText:room.writable?"输入消息":"暂时无法发送";readOnly:!room.writable
                         color:room.t.ink;placeholderTextColor:room.t.muted
                         font.pixelSize:16*phone.scale;wrapMode:TextEdit.Wrap;leftPadding:14;rightPadding:14;topPadding:11;bottomPadding:11

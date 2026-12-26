@@ -14,6 +14,27 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     clip: true
 
+    Rectangle {
+        width:gate.width
+        height:Math.max(0,box.y+110)
+        gradient:Gradient {
+            GradientStop {position:0;color:gate.t.wash}
+            GradientStop {position:1;color:gate.t.canvas}
+        }
+        Image {
+            anchors.fill:parent
+            source:chat.art.wallpaper(1,gate.t.dark)
+            fillMode:Image.Tile;opacity:0.46
+        }
+        Rectangle {
+            anchors.fill:parent
+            gradient:Gradient {
+                GradientStop {position:0;color:"transparent"}
+                GradientStop {position:1;color:gate.t.canvas}
+            }
+        }
+    }
+
     function submit() {
         if (busy) return
         if (!user.text.trim() || !password.text || (mode===1 && !name.text.trim())) return ui.hint("请填好账号信息")
@@ -42,20 +63,20 @@ Flickable {
     ColumnLayout {
         id:box
         anchors.horizontalCenter:parent.horizontalCenter
-        y:Math.max(24,(gate.height-implicitHeight)*0.43)
-        width:Math.min(410,gate.width-48)
+        y:Math.max(20,(gate.height-implicitHeight)*0.37)
+        width:Math.min(410,gate.width-(gate.width<355 ? 32 : 48))
         spacing:14
         RowLayout {
             spacing:13;Layout.fillWidth:true
-            Brand { t:gate.t;implicitWidth:gate.shortView ? 43 : 54 }
+            Brand { t:gate.t;implicitWidth:gate.shortView ? 44 : 56 }
             Ink { text:"CipherChat";bold:true;size:24;Layout.fillWidth:true }
         }
-        Item { implicitHeight:gate.shortView ? 0 : 11 }
+        Item { implicitHeight:gate.shortView ? 0 : 7 }
         Ink { Layout.fillWidth:true;size:28;bold:true;text:["欢迎回来","创建账号","恢复设备"][gate.mode] }
         Ink {
             Layout.fillWidth:true;wrapMode:Text.Wrap;color:gate.t.muted
             text:gate.mode===2 ? "请输入管理员提供的一次性恢复码。恢复后，旧设备将失去访问权限。" :
-                  gate.mode===1 ? "一个账号绑定一台设备，请妥善保管密码。" : "登录后继续你的加密会话。"
+                  gate.mode===1 ? "每个账号只能绑定一台设备。" : "登录后继续你的加密会话。"
         }
         Field {
             id:user
@@ -87,7 +108,7 @@ Flickable {
             onActiveFocusChanged:gate.reveal(this);onAccepted:gate.submit()
         }
         Ink { visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;text:chat.problem;color:gate.t.danger;size:14 }
-        Hit { Layout.fillWidth:true;solid:true;implicitHeight:54;enabled:!gate.busy;text:gate.busy ? "正在连接…" : ["登录","注册","确认恢复"][gate.mode];onClicked:gate.submit() }
+        Hit { Layout.fillWidth:true;solid:true;implicitHeight:Math.max(54,contentItem.implicitHeight+18);enabled:!gate.busy;text:gate.busy ? "正在连接…" : ["登录","注册","确认恢复"][gate.mode];onClicked:gate.submit() }
         RowLayout {
             Layout.fillWidth:true
             Hit { enabled:!gate.busy;text:gate.mode===0 ? "创建账号" : "返回登录";onClicked:gate.switchTo(gate.mode===0 ? 1 : 0) }

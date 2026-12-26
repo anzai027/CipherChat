@@ -23,9 +23,9 @@ TextField {
     Accessible.name: placeholderText
     background: Rectangle {
         radius: 16
-        color: field.tone.sunken
-        border.color: field.activeFocus ? field.tone.solid : "transparent"
-        border.width: 1.5
+        color: field.tone.panel
+        border.color: field.activeFocus ? field.tone.solid : field.tone.line
+        border.width: field.activeFocus ? 2 : 1
         Glyph {
             visible: !!field.symbol
             symbol: field.symbol

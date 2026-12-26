@@ -109,7 +109,7 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
     }
     const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/checks/";
     auto *timer=new QTimer(&engine);
-    QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{}]() mutable {
+    QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{},last=QByteArray{}]() mutable {
         if (!window->isExposed()) return;
         const auto order=QJsonDocument::fromJson(read("order")).object();
         if (order.value("id").toInt()>seq) {
@@ -124,7 +124,12 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
             } else if (op=="identity") panel->accept();
             else if (op=="verify") panel->verify(panel->property("number").toString());
             else if (op=="send") {
-                if (!panel->send(arg)) write("failed","send");
+                if (panel->property("groupSelected").toBool()) {
+                    QObject::connect(panel,&Panel::groupSent,window,[](QString,QString,bool ok){
+                        if (!ok) write("failed","group send");
+                    },Qt::SingleShotConnection);
+                    panel->send(arg);
+                } else if (!panel->send(arg)) write("failed","send");
             } else if (op=="expect") expected=arg;
             else if (op=="file") {
                 if (!QFile::copy(folder()+arg,root+arg)) write("failed","input");
@@ -160,7 +165,11 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *) {
             QFile file(root+"received-"+expected);
             if (file.open(QIODevice::ReadOnly)) result.insert("digest",QString::fromLatin1(hash(file.readAll())));
         }
-        write("result",QJsonDocument(result).toJson(QJsonDocument::Compact));
+        const auto bytes=QJsonDocument(result).toJson(QJsonDocument::Compact);
+        if (bytes!=last) {
+            write("result",bytes);
+            last=bytes;
+        }
     });
     timer->start(120);
 }

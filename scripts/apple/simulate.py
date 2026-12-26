@@ -60,7 +60,11 @@ class Client:
             if self.proc.poll() is not None:
                 raise RuntimeError(self.role+" exited on "+str(self.seq))
             if (self.path/"result").exists():
-                status = json.loads((self.path/"result").read_text())
+                try:
+                    status = json.loads((self.path/"result").read_text())
+                except (PermissionError, FileNotFoundError):
+                    time.sleep(0.05)
+                    continue
                 if status["seq"] == self.seq and predicate(status):
                     return status
             time.sleep(0.15)
@@ -142,6 +146,9 @@ def run(cert):
     b.file(a, "lake.png", Path("src/network/brand.png").read_bytes())
     for client in (a,b):
         client.shot("chat")
+        client.order("page","info", lambda x: x["page"]=="info")
+        client.shot("details")
+        client.order("page","", lambda x: not x["page"])
         client.order("theme","2")
         client.shot("night")
         client.order("theme","1")

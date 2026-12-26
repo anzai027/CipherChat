@@ -13,7 +13,27 @@ ApplicationWindow {
     property string section: "chats"
     property string page: ""
     property bool talking: false
-    property bool wide: width>=760
+    readonly property bool apple: Qt.platform.os==="ios"
+    readonly property bool wide: width>=760 && (!apple || height>=520)
+    readonly property bool controls: session && !guard.locked && !sheet.visible && !confirm.visible && !viewer.visible
+    readonly property rect keyboard: Qt.inputMethod.keyboardRectangle
+    readonly property real inset: apple && Qt.inputMethod.visible && keyboard.width>=width*0.8
+        && keyboard.y>0 && keyboard.y+keyboard.height>=height-2 ? Math.max(0,height-keyboard.y-bottomPadding) : 0
+    property real slide: 0
+    Behavior on slide { enabled:!edge.active; NumberAnimation { duration:colors.slide; easing.type:Easing.OutCubic } }
+    signal findChat()
+    signal focusMessage()
+    Shortcut { sequence:"Escape"; enabled:!guard.locked; onActivated:app.back() }
+    Shortcut { sequence:"Ctrl+1"; enabled:app.controls; onActivated:app.home("chats") }
+    Shortcut { sequence:"Ctrl+2"; enabled:app.controls; onActivated:app.home("people") }
+    Shortcut { sequence:"Ctrl+3"; enabled:app.controls; onActivated:app.home("settings") }
+    Shortcut { sequence:"Ctrl+F"; enabled:app.controls; onActivated:{
+        if (app.talking) app.navigate("search")
+        else { app.home("chats"); Qt.callLater(()=>app.findChat()) }
+    } }
+    Shortcut { sequence:"Ctrl+L"; enabled:!guard.locked && guard.enabled; onActivated:guard.lock() }
+    Shortcut { sequence:"Ctrl+I"; enabled:app.controls && app.talking; onActivated:app.navigate("info") }
+    Shortcut { sequence:"Ctrl+J"; enabled:app.controls && app.talking && !app.page; onActivated:app.focusMessage() }
     property bool online: chat.state==="online"
     property bool session: false
     property bool activeChat: online && talking && !page && !guard.locked && active && !sheet.visible && !confirm.visible && !viewer.visible
@@ -132,10 +152,31 @@ ApplicationWindow {
     Loader {
         id: surface
         anchors.fill: parent
+        anchors.bottomMargin: app.inset
+        transform: Translate { x:app.page==="connection" ? app.slide : 0 }
         active: !guard.locked
         source: app.page==="connection" ? "Connection.qml" : app.session ? "Workspace.qml" : "SignIn.qml"
     }
-    Loader { anchors.fill:parent; active:guard.locked; source:"Unlock.qml" }
+    Item {
+        width:24;height:parent.height
+        visible:app.apple && !guard.locked && !sheet.visible && !confirm.visible && !viewer.visible &&
+                (!!app.page || (!app.wide && app.talking))
+        DragHandler {
+            id:edge
+            target:null
+            yAxis.enabled:false
+            xAxis.minimum:0
+            dragThreshold:10
+            onActiveTranslationChanged: if (active) app.slide=Math.max(0,activeTranslation.x)
+            onCanceled:app.slide=0
+            onActiveChanged:if(!active) {
+                const back=app.slide>Math.min(108,app.width*0.25)
+                app.slide=0
+                if(back) app.back()
+            }
+        }
+    }
+    Loader { anchors.fill:parent; anchors.bottomMargin:app.inset; active:guard.locked; source:"Unlock.qml" }
     Drawer {
         id: sheet
         parent: Overlay.overlay

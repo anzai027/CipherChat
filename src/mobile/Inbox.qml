@@ -7,6 +7,10 @@ ColumnLayout {
     readonly property var ui: ApplicationWindow.window
     readonly property var t: ui.colors
     spacing:0
+    Connections {
+        target:inbox.ui
+        function onFindChat(){search.visible=true;search.forceActiveFocus();search.selectAll()}
+    }
     RowLayout {
         Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:8;Layout.topMargin:10;Layout.bottomMargin:8
         Ink { Layout.fillWidth:true;text:"消息";size:28;bold:true }
@@ -30,7 +34,12 @@ ColumnLayout {
             leftPadding:16;rightPadding:16
             implicitHeight:Math.max(78,contentItem.implicitHeight+20)
             Accessible.name:entry.name
-            background: Rectangle { color:card.down ? inbox.t.pressed : card.entry.pinned ? inbox.t.over : inbox.t.panel }
+            background: Rectangle {
+                color:card.down ? inbox.t.pressed : inbox.ui.wide && inbox.ui.talking && inbox.ui.current===card.entry.key ?
+                    inbox.t.wash : card.hovered || card.entry.pinned ? inbox.t.over : inbox.t.panel
+                Rectangle { width:3;height:parent.height-18;anchors.verticalCenter:parent.verticalCenter
+                    visible:inbox.ui.wide && inbox.ui.talking && inbox.ui.current===card.entry.key;color:inbox.t.accent;radius:2 }
+            }
             contentItem:RowLayout {
                 spacing:13
                 Avatar { t:inbox.t;visible:!card.entry.group;name:card.entry.name||"";glyph:card.entry.avatar||"";key:card.entry.key;online:!!card.entry.online;implicitWidth:52 }
@@ -56,7 +65,9 @@ ColumnLayout {
                 }
             }
             onClicked:inbox.ui.talk(entry.group ? entry.room : entry.account,!!entry.group)
-            onPressAndHold:{
+            TapHandler { acceptedButtons:Qt.RightButton; onTapped:card.actions() }
+            onPressAndHold:actions()
+            function actions(){
                 const item=entry
                 if (item.invited) return
                 inbox.ui.menu([[item.pinned?"unpin":"pin",item.pinned?"取消置顶":"置顶",()=>chat.configure(item.key,!item.pinned,!!item.muted)],
