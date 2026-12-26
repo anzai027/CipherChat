@@ -278,7 +278,20 @@ void inspect(QQmlApplicationEngine &engine,Panel *panel,Phone *phone) {
             return item && item->isVisible() && item->width()>0 && item->height()>0;
         };
         const auto *room=window->findChild<QQuickItem *>("mobileRoom");
-        QJsonObject result{{"archived",window->property("archived").toBool()},
+        auto *stream=window->findChild<QQuickItem *>("mobileMessages");
+        QQuickItem *lastRow=nullptr;
+        // 直接检查最后一条消息是否完整落在可见区域内。
+        const int count=stream ? stream->property("count").toInt() : 0;
+        if (count && stream->isVisible() && panel->property("groupSelected").toBool())
+            QMetaObject::invokeMethod(stream,"itemAtIndex",Qt::DirectConnection,
+                                      Q_RETURN_ARG(QQuickItem *,lastRow),Q_ARG(int,count-1));
+        const auto bounds=lastRow ? lastRow->mapRectToItem(stream,lastRow->boundingRect()) : QRectF{};
+        const int pixels=stream ? qRound(stream->height()) : 0;
+        QJsonObject result{{"bottom",lastRow && lastRow->isVisible() && lastRow->opacity()>0 &&
+                            bounds.height()>0 && qRound(bounds.top())>=0 && qRound(bounds.bottom())<=pixels},
+            {"top",qRound(bounds.top())},{"edge",qRound(bounds.bottom())},{"viewport",pixels},
+            {"end",stream && stream->property("atYEnd").toBool()},
+            {"archived",window->property("archived").toBool()},
             {"writable",room && room->property("writable").toBool()},{"pid",QCoreApplication::applicationPid()},{"configured",!phone->host().isEmpty()},
             {"locked",gate->locked()},{"enabled",gate->enabled()},
             {"lockView",visible("mobileUnlock")},{"roomView",visible("mobileRoom")},{"inboxView",visible("mobileInbox")},

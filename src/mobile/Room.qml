@@ -22,14 +22,14 @@ Rectangle {
     property string draftKey: ""
     property bool follow:true
     color:t.paper
+    function align() {
+        if (!stream || !visible || !follow || chat.detached || stream.moving) return
+        stream.forceLayout()
+        stream.positionViewAtEnd()
+    }
     function latest() {
         follow=true
-        Qt.callLater(function() {
-            if (stream && room.follow && !chat.detached) {
-                stream.forceLayout()
-                stream.positionViewAtEnd()
-            }
-        })
+        Qt.callLater(align)
     }
     function jump(index) {
         if(index<0 || index>=stream.count) return
@@ -116,8 +116,11 @@ Rectangle {
         }
         ListView {
             id:stream
+            objectName:"mobileMessages"
             Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-            topMargin:room.compact?2:8;bottomMargin:room.mini?1:room.compact?3:10;spacing:3;model:chat.messages
+            topMargin:room.compact?2:8;spacing:3;model:chat.messages
+            // 让滚动定位把底部留白计算在列表内。
+            footer: Item { width:stream.width;height:room.mini?1:room.compact?3:10 }
             boundsBehavior:Flickable.StopAtBounds
             add: Transition {
                 enabled: !room.t.reduced && !chat.detached
@@ -128,8 +131,11 @@ Rectangle {
             currentIndex:-1
             onMovementStarted:room.follow=false
             onMovementEnded:room.follow=atYEnd && !chat.detached
-            onCountChanged: if (room.follow && !chat.detached) room.latest()
-            onHeightChanged: if (room.follow && !chat.detached) room.latest()
+            // 只跟随原本停在底部的人，保留手动翻阅的位置。
+            onVisibleChanged: if (visible && room.follow) Qt.callLater(room.align)
+            onCountChanged: if (room.follow) Qt.callLater(room.align)
+            onHeightChanged: if (room.follow) Qt.callLater(room.align)
+            onContentHeightChanged: if (room.follow && !atYEnd) Qt.callLater(room.align)
             header: Item {
                 width:stream.width;height:chat.older ? 54:0
                 Hit { visible:chat.older;anchors.centerIn:parent;text:"更早的消息";onClicked:{room.follow=false;chat.olderHistory()} }

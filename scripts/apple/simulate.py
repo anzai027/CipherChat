@@ -318,8 +318,6 @@ def run(cert):
     a.pause()
     b = Client("tablet", tablets[0]["udid"], cert)
     exercise(a,b, a.reopen)
-    a.stop()
-    a.pause()
     from rotate import turn
     turn(b)
 
@@ -373,6 +371,16 @@ def exercise(a,b, resume=None):
     for client in (a,b):
         client.wait(lambda x: x["roomView"])
         client.shot("group")
+        before=client.wait(lambda x: x["roomView"] and x["bottom"])
+        client.order("page","info",lambda x:x["page"]=="info" and x["detailsView"])
+        client.shot("group-details")
+        client.order("page","",lambda x:not x["page"] and x["roomView"] and x["bottom"])
+        client.shot("group-returned")
+        row=client.order("checkDraft","")
+        for stage,view in (("before",before),("returned",row)):
+            print(client.role,stage,"last row",view["top"],view["edge"],"of",view["viewport"],"atYEnd",view["end"])
+        require(row["bottom"] and row["peer"]==room and abs(row["edge"]-before["edge"])<=1,
+                client.role+" latest attachment still visible after group details")
         client.order("home")
         client.wait(lambda x: x["inboxView"] and not x["roomView"])
         client.shot("inbox")
@@ -399,23 +407,7 @@ def exercise(a,b, resume=None):
     select(False)
     b.order("checkDraft","")
     require(True,"tablet switching between chats keeps a cleared draft empty")
-    b.stop()
-    a.stop()
-    if resume:
-        # 逐台安装，另一台关机以释放模拟器服务和显存。
-        b.pause()
-        a.install()
-        a.pause()
-        b.wake()
-        b.install()
-    b.update()
-    port = (b.path/"port").read_text()
-    b.login(port, restore=True)
-    if resume:
-        a.wake()
-    a.update()
-    a.login(port, restore=True)
-    for client, other in ((a,b),(b,a)):
+    def history(client,other):
         client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room)
         data = client.order("peer", other.id, lambda x: x["peer"] == other.id and x["trust"] == "verified")
         require(data["number"] == first["number"], client.role+" same Signal safety number and verified trust")
@@ -423,14 +415,23 @@ def exercise(a,b, resume=None):
         client.order("expect", "好啊，九点在北门见。", lambda x: x["found"])
         require(True, client.role+" previous private messages decrypted")
         client.shot("updated")
-    a.message(b, "北门集合，出发前再联系。")
-    for client in (a,b):
         client.order("room", room, lambda x: x["peer"] == room and x["send"])
         client.order("expect", "徒步路线已经确认，记得带水。", lambda x: x["found"])
         client.order("expect", "收到，我带上相机。", lambda x: x["found"])
         require(True, client.role+" previous group messages decrypted")
-    b.message(a, "路线图已保存，明早见。")
-    b.privacy()
+
+    # 平板持续提供服务，手机只升级应用，不重启模拟器。
+    a.stop()
+    if resume:
+        a.install()
+    a.update()
+    a.login(port, restore=True)
+    history(a,b)
+    select(True)
+    b.message(a,"路线图已保存，明早见。")
+    a.order("peer",b.id,lambda x:x["peer"]==b.id and x["writable"])
+    select(False)
+    a.message(b, "北门集合，出发前再联系。")
     a.privacy()
     for client, other in ((a,b),(b,a)):
         client.order("peer", other.id, lambda x: x["peer"]==other.id and x["writable"])
@@ -459,11 +460,26 @@ def exercise(a,b, resume=None):
     b.message(a,"已经到北门了。")
     a.message(b,"看到了，我过来找你。")
     b.shot("rejoined")
-    if getattr(a,"device",None):
-        for client in (b,a):
-            client.acknowledge(True)
-            require("QML " not in (client.path/"progress").read_text().replace("QML OK",""),
-                    client.role+" updated app without QML warnings")
+    a.stop()
+    if resume:
+        a.pause()
+    # 手机退出后，单独覆盖平板并检查升级前后两批消息。
+    b.stop()
+    if resume:
+        b.install()
+    b.update()
+    b.login((b.path/"port").read_text(),restore=True)
+    history(b,a)
+    b.order("expect","路线图已保存，明早见。",lambda x:x["found"])
+    select(False)
+    b.order("expect","北门集合，出发前再联系。",lambda x:x["found"])
+    b.order("expect","看到了，我过来找你。",lambda x:x["found"])
+    require(True,"tablet recovered messages exchanged with the updated phone after rejoining")
+    b.privacy()
+    if resume:
+        b.acknowledge(True)
+        require("QML " not in (b.path/"progress").read_text().replace("QML OK",""),
+                "tablet updated app without QML warnings")
 
 
 if __name__ == "__main__":

@@ -79,9 +79,11 @@ Column {
         }
         Rectangle {
             id:bubble
-            readonly property real col:Math.max(body.implicitWidth, byline.visible?byline.implicitWidth:0,
-                                                 citation.visible?222:0, file.visible?Math.max(226,80+146*phone.scale):0,
-                                                 photo.visible?Math.min(242,Math.max(140,post.ui.height*0.43)):0)
+            // 打开资料页时保持气泡尺寸，避免返回后列表跳动。
+            readonly property real col:Math.max(body.implicitWidth, post.head?byline.implicitWidth:0,
+                                                 post.row.reply?222:0,
+                                                 post.row.file && !post.thumb?Math.max(226,80+146*phone.scale):0,
+                                                 post.thumb?Math.min(242,Math.max(140,post.ui.height*0.43)):0)
             width:Math.min(post.maximum,Math.max(74,Math.ceil(col)+24+(post.tight?meta.implicitWidth+11:0)))
             x:post.mine ? post.width-width-12 : post.group ? 47 : 12
             height:content.implicitHeight+15+(post.tight?0:meta.implicitHeight+2)
@@ -115,7 +117,7 @@ Column {
                 }
                 Image {
                     id:photo
-                    visible:post.thumb;source:visible?post.row.fileSource:""
+                    visible:post.thumb;source:post.thumb?post.row.fileSource:""
                     width:parent.width;height:sourceSize.width?Math.min(width*1.4,width*sourceSize.height/sourceSize.width):135
                     fillMode:Image.PreserveAspectFit;cache:false
                 }
@@ -141,7 +143,7 @@ Column {
                     id:body
                     visible:!post.row.file
                     width:parent.width-(post.tight?meta.implicitWidth+11:0)
-                    text:visible?(post.row.body||""):"";size:16;wrapMode:Text.Wrap;elide:Text.ElideNone
+                    text:post.row.file?"":(post.row.body||"");size:16;wrapMode:Text.Wrap;elide:Text.ElideNone
                 }
             }
             Row {
