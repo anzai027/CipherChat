@@ -54,10 +54,10 @@ def take(device, name):
 
 
 class Native(old.Client):
-    def __init__(self, role, device, case):
+    def __init__(self, role, device, case, path=None):
         self.role = role
         self.device = device
-        self.path = folder(device)
+        self.path = path if path is not None else folder(device)
         self.seq = 0
         self.proc = None
         self.launcher = None
@@ -110,6 +110,7 @@ def migrate(device, cert):
     before = old.Client("tablet", device, cert)
     port = (before.path/"port").read_text()
     old.prepare(before, port)
+    (evidence/"tablet-login.png").rename(evidence/"tablet-old-login.png")
     before.stop()
     sim("install", device, app)
     require(version(sim("get_app_container", device, bundle, "app")) == version(app) != "17", "new app in place")
@@ -134,7 +135,7 @@ def start(device, role, cert, server=True):
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
         shutil.copyfile(cert/name, path/name)
-    client = Native(role, device, role)
+    client = Native(role, device, role, path)
     client.view("setup")
     take(device, role+"-setup-native")
     return client
@@ -284,7 +285,14 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         cert = inputs(Path(temp))
         if sys.argv[1] == "upgrade":
-            run(tablets[0]["udid"], "tablet", migrate, cert)
+            if os.environ.get("SCOPE") == "release":
+                require(len(tablets) >= 2 and tablets[1]["udid"] != tablets[0]["udid"],
+                        "fresh and upgraded iPads have different data containers")
+                print("Upgrade on", tablets[1]["name"], flush=True)
+                device = tablets[1]["udid"]
+            else:
+                device = tablets[0]["udid"]
+            run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
         elif sys.argv[1] == "phone":

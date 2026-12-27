@@ -1,5 +1,7 @@
 """iPhone 先运行原第 17 版，保留沙箱覆盖安装，再和独立的原生 iPad 互通。"""
 import os
+from contextlib import contextmanager
+import select
 from pathlib import Path
 import subprocess
 import tempfile
@@ -24,8 +26,9 @@ def verify(one, two):
 
 
 def team(phone, pad):
-    phone.order("create", pad.id)
-    room = pad.wait(lambda row: row["invited"] and row["room"])["room"]
+    room = phone.order("create", pad.id, lambda row: row["room"] and row["joined"])["room"]
+    require(bool(room), "v17 group creation acknowledged by host")
+    pad.wait(lambda row: row["room"] == room and row["invited"])
     pad.order("room", room, lambda row: row["peer"] == room)
     pad.order("join", until=lambda row: row["joined"])
     phone.wait(lambda row: row["room"] == room)
@@ -34,7 +37,6 @@ def team(phone, pad):
     phone.message(pad, "周末的小组徒步安排确认了。")
     pad.message(phone, "收到，我带上相机。")
     phone.wait(lambda row: row["roomView"] and row["writable"] and row["bottom"])
-    phone.shot("old-group")
     require(True, "joined and decrypted v17 group messages on both simulators")
     return room
 
@@ -54,42 +56,74 @@ def check(client, contact, safety, room):
     require(True, "group history and account checks complete")
 
 
-def run(phone, tablet, cert):
+@contextmanager
+def host(cert):
+    home = Path("build/apple/host")
+    plugins = (home/"plugins").read_text().strip()
+    with subprocess.Popen([home/"sandbox", cert], text=True, stdout=subprocess.PIPE,
+                          env=dict(os.environ, QT_PLUGIN_PATH=plugins)) as process:
+        try:
+            require(bool(select.select([process.stdout], [], [], 25)[0]), "macOS test service started")
+            port = process.stdout.readline().strip()
+            require(port.isdecimal() and 0 < int(port) <= 65535 and process.poll() is None,
+                    "macOS test service, loopback only, TLS 1.3 and isolated database")
+            yield port
+            require(process.poll() is None, "same loopback service throughout both installations")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def reopen(first, port):
+    boot(first.device)
+    require((first.path/"storage").is_file() and not (first.path/"server.key").exists(),
+            "original tablet client container with no server material")
+    pad = Native("tablet", first.device, "tablet-upgrade", first.path)
+    pad.authenticate(port, first.id)
+    return pad
+
+
+def run(phone, tablet, cert, port):
     baseline()
-    first = start(tablet, "tablet", cert)
-    port = (first.path/"port").read_text()
+    first = start(tablet, "tablet", cert, server=False)
     first.configure(port)
     first.authenticate(port)
-    sim("terminate", tablet, bundle)
     sim("shutdown", tablet)
     previous = old.Client("phone", phone, cert)
     previous.configure(port)
-    boot(tablet)
-    pad = Native("tablet", tablet, "tablet-upgrade")
-    pad.authenticate(port, first.id)
     previous.login(port)
+    pad = reopen(first, port)
     safety = verify(previous, pad)
     previous.message(pad, "周六去湖边走走？")
     pad.message(previous, "好啊，九点在北门见。")
     previous.wait(lambda row: row["roomView"] and row["writable"])
-    previous.shot("old-chat")
     room = team(previous, pad)
+    sim("shutdown", tablet)
+    previous.shot("old-group")
+    previous.order("peer", pad.id, lambda row: row["peer"] == pad.id and row["writable"] and row["roomView"])
+    previous.shot("old-chat")
     previous.order("theme", "2")
     previous.order("peer", pad.id, lambda row: row["peer"] == pad.id and row["writable"])
     previous.shot("old-night")
     previous.order("home", until=lambda row: row["inboxView"] and not row["roomView"])
     previous.shot("old-inbox")
     previous.stop()
-    pad.order("peer", previous.id, lambda row: row["peer"] == previous.id and row["trust"] == "verified")
-    offline = "已经到北门啦。"
-    pad.order("send", offline)
-    pad.order("expect", offline, lambda row: row["found"] and row["copies"] == 1 and row["mark"] == "saved")
-    require(True, "server accepted exactly one pending iPhone message while v17 was stopped")
     sim("install", phone, app)
     require(version(sim("get_app_container", phone, bundle, "app")) == version(app) != "17", "iPhone upgraded in place")
     current = Native("phone", phone, "phone-upgrade")
     current.view("login")
     take(phone, "phone-new-login")
+    pad = reopen(first, port)
+    pad.order("peer", previous.id, lambda row: row["peer"] == previous.id and row["trust"] == "verified")
+    offline = "已经到北门啦。"
+    pad.order("send", offline)
+    pad.order("expect", offline, lambda row: row["found"] and row["copies"] == 1 and row["mark"] == "saved")
+    require(True, "server accepted exactly one pending message before upgraded iPhone logged in")
     current.authenticate(port, previous.id)
     state = current.wait(lambda x: x["tls"] and x["certificate"] and x["friends"] == 1)
     require(state["theme"] == 2, "restored v17 dark theme from existing mobile preferences")
@@ -97,8 +131,11 @@ def run(phone, tablet, cert):
     check(current, pad.id, safety, room)
     require(pad.wait(lambda x: x["mark"] == "double")["copies"] == 1,
             "offline message acknowledged after authenticated decryption, no early read")
+    sim("shutdown", tablet)
     exercise.test(current, ["Native/testUpgrade"], ["inbox", "direct", "restored-group"], "upgrade-phone")
-    pad.wait(lambda row: row["mark"] == "read")
+    pad = reopen(first, port)
+    pad.order("peer", current.id, lambda row: row["peer"] == current.id and row["trust"] == "verified")
+    pad.order("expect", offline, lambda row: row["mark"] == "read" and row["copies"] == 1)
     require(True, "iPhone saved to double to read only after native chat opened")
     current.order("peer", pad.id, lambda x: x["peer"] == pad.id and x["trust"] == "verified")
     current.message(pad, "新版已安装，聊天记录还在。")
@@ -113,10 +150,11 @@ def run(phone, tablet, cert):
     current.file(pad, "badge.png", image)
     pad.file(current, "kit.bin", os.urandom(262145))
     require(True, "two native devices exchanged private and group texts, images and documents")
-    exercise.test(pad, ["Native/testPartner"], ["received", "group-received"], "upgrade-pad")
     current.order("audit", until=lambda x: x["tls"] and x["certificate"])
     pad.order("audit", until=lambda x: x["tls"] and x["certificate"])
-    require(True, "same live native processes and pinned TLS peers at exit")
+    require(True, "both native processes still online with verified TLS after transfers")
+    sim("shutdown", phone)
+    exercise.test(pad, ["Native/testPartner"], ["received", "group-received"], "upgrade-pad")
 
 
 if __name__ == "__main__":
@@ -124,7 +162,9 @@ if __name__ == "__main__":
     phone, tablet = phones[0]["udid"], tablets[0]["udid"]
     try:
         with tempfile.TemporaryDirectory() as temp:
-            run(phone, tablet, inputs(Path(temp)))
+            cert = inputs(Path(temp))
+            with host(cert) as port:
+                run(phone, tablet, cert, port)
     except Exception:
         for role, device in (("phone", phone), ("tablet", tablet)):
             try:
