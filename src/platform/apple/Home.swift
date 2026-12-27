@@ -48,6 +48,7 @@ struct Home: View {
     @Environment(Client.self) private var client
     @Environment(\.horizontalSizeClass) private var horizontal
     private var incoming: Int { client.requests.filter { $0.flag("incoming") }.count }
+    private var unread: Int { client.inbox.reduce(0) { $0 + ($1.row.flag("muted") ? 0 : $1.row.int("unread")) } }
 
     var body: some View {
         GeometryReader { frame in
@@ -93,7 +94,7 @@ struct Home: View {
                         room(key).toolbar(.hidden, for: .tabBar)
                     }
                 }
-            }
+            }.badge(unread)
             Tab(Place.people.rawValue, systemImage: Place.people.symbol, value: Place.people) {
                 NavigationStack { Directory() }
             }.badge(incoming)
@@ -115,19 +116,34 @@ struct Home: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 0) {
                     ForEach(Place.allCases, id: \.self) { screen in
+                        let count = screen == .people ? incoming : screen == .chats ? unread : 0
+                        let selected = route.place == screen
                         Button { route.place = screen } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 3) {
                                 Image(systemName: screen.symbol).font(.title3)
-                                Text(screen.rawValue).font(.caption2)
+                                    .symbolVariant(selected ? .fill : .none)
+                                    .overlay(alignment: .topTrailing) {
+                                        if count > 0 {
+                                            Text(count > 99 ? "99+" : String(count))
+                                                .font(.caption2.weight(.bold)).monospacedDigit()
+                                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
+                                                .foregroundStyle(.white).background(.red, in: Capsule())
+                                                .fixedSize().offset(x: 14, y: -5).accessibilityHidden(true)
+                                        }
+                                    }
+                                Text(screen.rawValue).font(.caption2.weight(selected ? .semibold : .regular))
                             }
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(selected ? Color.jade.opacity(0.11) : Color.clear, in: Capsule())
+                            .contentShape(Capsule())
                         }
-                        .foregroundStyle(route.place == screen ? Color.jade : .secondary)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(selected ? Color.jade : .secondary)
                         .hoverEffect(.highlight)
-                        .accessibilityAddTraits(route.place == screen ? .isSelected : [])
+                        .accessibilityValue(count > 0 ? "\(count) 项待查看" : "")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                }.padding(.horizontal, 8).background(.bar)
+                }.padding(8).background(.bar)
             }
             .navigationSplitViewColumnWidth(min: 278, ideal: min(348, width * 0.34), max: 420)
         } detail: {
@@ -153,10 +169,11 @@ struct Home: View {
                 if width >= 1080 && route.inspector && !route.selection.isEmpty && route.selection == client.key {
                     Divider()
                     NavigationStack {
-                        Details().navigationBarTitleDisplayMode(.inline)
+                        Details().id(route.selection).navigationBarTitleDisplayMode(.inline)
                             .toolbar {
                                 ToolbarItem(placement: .confirmationAction) {
                                     Button("完成") { route.inspector = false }
+                                        .accessibilityIdentifier("inspector.done")
                                 }
                             }
                     }

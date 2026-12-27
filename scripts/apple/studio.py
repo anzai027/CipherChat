@@ -128,11 +128,11 @@ def start(device, role, cert, server=True):
     return client
 
 
-def pair(phone):
-    other = phone.order("companion", "robin/江野", lambda x: x.get("other") == "online" and x.get("partner"))["partner"]
+def connect(phone, label, count):
+    other = phone.order("companion", label, lambda x: x.get("other") == "online" and x.get("partner"))["partner"]
     require(other != phone.id, "independent test partner")
     phone.order("peer.request", phone.id, lambda x: x["requests"] == 1)
-    phone.order("accept", other, lambda x: x["friends"] == x["people"] == 1)
+    phone.order("accept", other, lambda x: x["friends"] == count and x["people"] == 1)
     phone.order("peer", other, lambda x: x["peer"] == other and x["trust"] == "new")
     phone.order("peer.select", phone.id, lambda x: x["otherTrust"] == "new")
     phone.order("identity", until=lambda x: x["number"])
@@ -140,6 +140,11 @@ def pair(phone):
     require(state["number"] == state["otherNumber"], "independent safety numbers agree")
     phone.order("peer.verify", until=lambda x: x["otherTrust"] == "verified")
     phone.order("verify", until=lambda x: x["trust"] == "verified")
+    return other
+
+
+def pair(phone):
+    other = connect(phone, "robin/江野", 1)
     for text in ["周六去湖边走走？", "北门的樱花开了 🌸"]:
         phone.order("peer.send", text)
         phone.order("expect", text, lambda x: x["found"] and x["otherMark"] in ("double", "read"))
@@ -155,6 +160,48 @@ def pair(phone):
     phone.order("peer.send", "我把路线图发给你。")
     phone.order("expect", "我把路线图发给你。", lambda x: x["found"])
     return other
+
+
+def group(client, other):
+    client.order("create", other, lambda x: x["room"] and x["room"] == x["otherRoom"])
+    room = client.wait(lambda x: x["room"])["room"]
+    client.order("room", room, lambda x: x["peer"] == room)
+    client.order("peer.room", room)
+    client.order("peer.join", until=lambda x: x["joined"] and x["send"] and x["otherReady"])
+    for sender, text in [("", "徒步路线已经确认，记得带水。"), ("peer.", "收到，我带上相机 📷"),
+                         ("peer.", "这里是上次说的集合点。"), ("", "北门外的咖啡店，周六 09:00。")]:
+        client.order(sender+"send", text)
+        client.order("expect", text, lambda x: x["found"] and x["otherFound"])
+    require(True, "joined an encrypted group and verified messages in both directions")
+    return room
+
+
+def tablet(device, cert):
+    pad = start(device, "tablet", cert)
+    port = (pad.path/"port").read_text()
+    pad.configure(port)
+    pad.view("login")
+    pad.authenticate(port)
+    take(device, "tablet-empty")
+    other = pair(pad)
+    pad.view("thread")
+    group(pad, other)
+    for n, (name, body) in enumerate([("leaf/叶青", "下午在图书馆碰面吧"),
+                                      ("sable/Alex", "See you on Saturday!"),
+                                      ("ava/安然", "图片收到了，谢谢！")], start=2):
+        who = connect(pad, name, n)
+        pad.order("peer.send", body)
+        pad.order("expect", body, lambda x: x["found"] and x["otherFound"])
+        if n == 3:
+            pad.order("mute", who)
+    pad.wait(lambda x: x["listed"] == 5 and x["requests"] == 0)
+    require(True, "four friends and one encrypted group")
+    exercise.test(pad, ["TranscriptTests", "Native/testTablet"],
+                  ["portrait", "sheet", "landscape", "triple", "group", "members", "direct"])
+    sim("ui", device, "appearance", "dark")
+    sim("ui", device, "content_size", "extra-extra-large")
+    exercise.test(pad, ["Native/testDark"], ["night", "night-group"], "tablet-dark")
+    sim("terminate", device, bundle)
 
 
 def fresh(device, cert):
@@ -196,6 +243,8 @@ if __name__ == "__main__":
         cert = inputs(Path(temp))
         if sys.argv[1] == "upgrade":
             run(tablets[0]["udid"], "tablet", migrate, cert)
+        elif sys.argv[1] == "tablet":
+            run(tablets[0]["udid"], "tablet", tablet, cert)
         elif sys.argv[1] == "phone":
             run(phones[0]["udid"], "phone", fresh, cert)
         else:

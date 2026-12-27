@@ -71,6 +71,8 @@ struct Line: Identifiable {
 final class Transcript {
     @ObservationIgnored private(set) var rows: [Line] = []
     @ObservationIgnored private var target = ""
+    @ObservationIgnored private var identifiers = Set<String>()
+    @ObservationIgnored private(set) var revised: Range<Int>?
     private(set) var revision = 0
 
     func apply(_ patch: Fields, key: String, reset: Bool) -> Bool {
@@ -79,17 +81,28 @@ final class Transcript {
         let count = replace ? 0 : rows.count
         guard start >= 0, tail >= 0, start <= count, tail <= count - start else { return false }
         let fresh = patch.rows("items").map { Line($0, revision: revision &+ 1) }
-        // 不接受跨会话或重复标识，防止复用到错误的气泡。
-        var ids = Set<String>()
-        if !replace {
-            for row in rows.prefix(start) { ids.insert(row.id) }
-            for row in rows.suffix(tail) { ids.insert(row.id) }
-        }
-        for line in fresh {
-            guard !line.message.isEmpty, line.id.hasPrefix(key + "/"), ids.insert(line.id).inserted else { return false }
+        let prefix = key + "/"
+        guard fresh.allSatisfy({ !$0.message.isEmpty && $0.id.hasPrefix(prefix) }) else { return false }
+        let range = start..<(count - tail)
+        // 只变回执时，旧行标识已通过校验。
+        if !replace && range.count == fresh.count &&
+            zip(rows[range], fresh).allSatisfy({ $0.0.id == $0.1.id }) {
+            revised = range
+        } else {
+            let added = Set(fresh.map(\.id))
+            guard added.count == fresh.count else { return false }
+            if replace {
+                identifiers = added
+            } else {
+                let removed = Set(rows[range].map(\.id))
+                guard added.allSatisfy({ !identifiers.contains($0) || removed.contains($0) }) else { return false }
+                identifiers.subtract(removed)
+                identifiers.formUnion(added)
+            }
+            revised = nil
         }
         if replace { rows = fresh }
-        else { rows.replaceSubrange(start..<(count - tail), with: fresh) }
+        else { rows.replaceSubrange(range, with: fresh) }
         target = key
         revision &+= 1
         return true

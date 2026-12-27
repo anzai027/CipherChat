@@ -274,7 +274,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 panel->sendFile(QUrl::fromLocalFile(root+arg));
             } else if (op=="download") {
                 panel->saveFile(find(panel,arg).value("id").toString(),QUrl::fromLocalFile(root+"received-"+arg));
-            } else if (op=="create") panel->createGroup("周末徒步","山",{arg});
+            } else if (op=="create") panel->createGroup("周末徒步",{},{arg});
             else if (op=="join") panel->groupAction("accept");
             else if (op=="leave") panel->groupAction("leave");
 

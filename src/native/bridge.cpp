@@ -407,6 +407,7 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
     const auto digits=chat.property("number").toString();
     if (cmd=="lock") guard.lock();
     else if (!active && cmd!="reading" && cmd!="release") return;
+    else if (cmd=="resetForm" && !signedIn) chat.resetForm();
     else if (cmd=="login" && !signedIn && num(3)>=0 && num(3)<=2) {
         if (!chat.passwordIssue(b).isEmpty()) return error("密码需为 12 至 256 字节");
         phone->login(a,b,c,num(3),str(4));

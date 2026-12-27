@@ -27,7 +27,7 @@ struct Composer: View {
                     Button("取消回复", systemImage: "xmark.circle.fill") {
                         client.send("quote", ["", ""])
                         viewport.quoteID = ""
-                    }.labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 38, height: 38)
+                    }.labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44)
                 }
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal).padding(.top, 6)
             }
@@ -38,6 +38,7 @@ struct Composer: View {
                 } label: {
                     Image(systemName: "plus").font(.title3.weight(.medium))
                         .frame(width: 38, height: 38).background(.thinMaterial, in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .accessibilityLabel("附件")
                 .disabled(!client.chat.flag("attachments") || client.device.flag("busy") ||
@@ -46,6 +47,7 @@ struct Composer: View {
                     if text.isEmpty { route.drafts[key] = nil } else { route.drafts[key] = text }
                     client.touch()
                 }), focus: $viewport.writing, composing: $composing, submit: send)
+                .padding(.vertical, 3)
                 .background(alignment: .leading) {
                     if draft.isEmpty && !composing {
                         Text("输入消息").foregroundStyle(.tertiary).padding(.leading, 10).accessibilityHidden(true)
@@ -57,10 +59,12 @@ struct Composer: View {
                     Image(systemName: "arrow.up").font(.title3.weight(.semibold)).foregroundStyle(.white)
                         .frame(width: 38, height: 38)
                         .background(canSend ? Color.pine : Color(uiColor: .systemGray3), in: Circle())
+                        .frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .accessibilityLabel("发送").accessibilityIdentifier("chat.send").disabled(!canSend)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
+            .frame(maxWidth: 850)
+            .padding(.horizontal, 7).padding(.vertical, 4)
         }.background(.bar)
     }
     private func send() {

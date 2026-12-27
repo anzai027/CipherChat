@@ -346,7 +346,7 @@ Panel::~Panel() { thread.quit(); thread.wait(); }
 void Panel::resetForm() {
     // 换表单只清理上次输入错误。
     static const QSet<QString> fields{
-        "invalid_credentials","invalid_registration","invalid_login","empty_name",
+        "invalid_credentials","invalid_registration","invalid_login","empty_name","invalid_nickname",
         "invalid_username","invalid_password","short_password","long_password",
         "missing_recovery","invalid_recovery","registration_unavailable"
     };
@@ -383,6 +383,7 @@ void Panel::loginAccount(QString host,int port,QString ca,QString name,QString u
     else if (create && name.trimmed().isEmpty()) notice="empty_name";
     else if (user.trimmed().isEmpty() || password.isEmpty()) notice="invalid_login";
     else if (create && !validUsername(user)) notice="invalid_username";
+    else if (create && !profileIssue(name,{},{}).isEmpty()) notice="invalid_nickname";
     else notice=passwordIssue(password);
     if (!notice.isEmpty()) { emit changed(); return; }
     state="connecting"; emit changed();
@@ -433,7 +434,7 @@ void Panel::relate(QString account,QString action) { accountAction("contact",{{"
 QString Panel::profileIssue(QString name,QString avatar,QString bio) const {
     static const QRegularExpression nick(QStringLiteral("^[\\p{L}\\p{N}_-]{1,24}\\z"));
     static const QRegularExpression control(QStringLiteral("[\\p{Cc}]"));
-    if (!nick.match(name.trimmed()).hasMatch()) return QStringLiteral("昵称可用中英文、数字、下划线或短横线，最多 24 个字符。");
+    if (!nick.match(name.trimmed()).hasMatch()) return Notice::text("invalid_nickname");
     if (avatar.toUtf8().size()>12 || avatar.contains(control)) return QStringLiteral("头像符号太长或含特殊字符，请换一个。");
     if (bio.toUtf8().size()>192 || bio.contains(control)) return QStringLiteral("简介太长或含特殊字符，请精简后保存。");
     return {};

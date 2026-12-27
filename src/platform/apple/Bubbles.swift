@@ -206,6 +206,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         super.prepareForReuse()
         id = ""
         reply = nil
+        ready = false
         shown = ""
         preview.image = nil
         links?.text = nil
@@ -265,6 +266,14 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         accessibilityLabel = [line.own ? "我" : line.name, line.citation, line.text, line.time, line.status]
             .filter { !$0.isEmpty }.joined(separator: "，")
         accessibilityIdentifier = "message." + (line.own ? "sent" : "received")
+    }
+
+    func lifted() -> UITargetedPreview? {
+        guard bubble.window != nil, !bubble.bounds.isEmpty, let path = corners.path else { return nil }
+        let style = UIPreviewParameters()
+        style.backgroundColor = .clear
+        style.visiblePath = UIBezierPath(cgPath: path)
+        return UITargetedPreview(view: bubble, parameters: style)
     }
 
     func containsQuote(_ point: CGPoint) -> Bool {

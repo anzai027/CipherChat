@@ -97,7 +97,10 @@ struct Login: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .sheet(isPresented: $setup) { Connection() }
             .onAppear { user = client.device.str("username") }
-            .onChange(of: mode) { _, _ in pass = ""; confirm = ""; code = ""; field = nil }
+            .onChange(of: mode) { _, _ in
+                pass = ""; confirm = ""; code = ""; field = nil
+                client.send("resetForm")
+            }
             .onChange(of: scene) { _, phase in
                 if phase == .background { pass = ""; confirm = ""; code = ""; recover = false }
             }
@@ -118,7 +121,7 @@ struct Login: View {
             Divider()
             if mode != 0 {
                 if mode == 1 {
-                    TextField("昵称", text: $name).focused($field, equals: 1)
+                    TextField("昵称（最多 24 个字，不含空格）", text: $name).focused($field, equals: 1)
                         .submitLabel(.next).onSubmit { field = 2 }.frame(minHeight: 54)
                 } else {
                     SecureField("一次性恢复码", text: $code).focused($field, equals: 1)

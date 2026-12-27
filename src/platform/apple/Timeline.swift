@@ -30,7 +30,7 @@ struct Timeline: UIViewControllerRepresentable {
         controller.group = client.key.hasPrefix("g/")
         controller.writable = client.writable
         controller.more = client.chat.flag("older")
-        controller.display(client.feed.rows, revision: client.feed.revision)
+        controller.display(client.feed.rows, revision: client.feed.revision, revised: client.feed.revised)
         controller.jump(viewport.last)
         if !client.focusID.isEmpty {
             let id = client.focusID
@@ -122,10 +122,29 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         if !applying { pin(!reduced); report() }
     }
 
-    func display(_ rows: [Line], revision next: Int) {
+    func display(_ rows: [Line], revision next: Int, revised: Range<Int>? = nil) {
         loadViewIfNeeded()
         guard revision != next else { return }
         guard !applying else { deferred = (rows, next); return }
+        if next == revision &+ 1, let range = revised, ids.count == rows.count,
+           range.allSatisfy({ ids[$0] == rows[$0].id }) {
+            let anchor = freeze()
+            var resize = false
+            for line in rows[range] {
+                values[line.id] = line
+                if let old = sizes.removeValue(forKey: line.id), measure(line).height != old.height { resize = true }
+                if let index = source.indexPath(for: line.id), let cell = list.cellForItem(at: index) as? Bubble {
+                    configure(cell, line.id)
+                }
+            }
+            revision = next
+            if resize {
+                layout.invalidateLayout()
+                list.layoutIfNeeded()
+                restore(anchor)
+            }
+            return
+        }
         let anchor = freeze()
         let previous = ids
         let old = values
@@ -276,6 +295,21 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         } else {
             list.window?.endEditing(true)
         }
+    }
+
+    private func lifted(_ index: IndexPath, _ menu: UIContextMenuConfiguration) -> UITargetedPreview? {
+        guard let cell = list.cellForItem(at: index) as? Bubble, menu.identifier as? String == cell.id else { return nil }
+        return cell.lifted()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration menu: UIContextMenuConfiguration,
+                        highlightPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        lifted(indexPath, menu)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration menu: UIContextMenuConfiguration,
+                        dismissalPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        lifted(indexPath, menu)
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,

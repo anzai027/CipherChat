@@ -101,7 +101,9 @@ struct Inbox: View {
                 Button { route.show(item.id, using: client) } label: {
                     ThreadRow(item: item, draft: route.drafts[item.id] ?? "")
                 }
-                .buttonStyle(.plain).accessibilityIdentifier("thread." + item.row.str("username"))
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(item.room ? "thread.group" : "thread." + item.row.str("username"))
+                .accessibilityAddTraits(wide && route.selection == item.id ? .isSelected : [])
                 .record("thread")
                 .listRowBackground(wide && route.selection == item.id ? Color.jade.opacity(0.13) : Color.clear)
                 .contextMenu { actions(item) }

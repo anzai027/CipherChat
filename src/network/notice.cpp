@@ -42,6 +42,7 @@ const QHash<QString,QString> messages={
     {"invalid_registration","请检查昵称、用户名和密码是否符合要求。"},
     {"invalid_login","请填写用户名和密码。"},
     {"empty_name","请输入显示昵称。"},
+    {"invalid_nickname","昵称可用中英文、数字、下划线或短横线，最多 24 个字符。"},
     {"invalid_username","用户名请使用 3 至 24 个英文字母、数字或下划线。"},
     {"invalid_password","密码长度不合要求，建议使用 12 至 64 个字符。"},
     {"short_password","密码太短，建议至少使用 12 个字符。"},

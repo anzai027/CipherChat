@@ -39,7 +39,18 @@ final class TranscriptTests: XCTestCase {
         XCTAssertTrue(feed.apply(["start": 1, "items": [item(2, mark: "read")]], key: "p/alice", reset: false))
         XCTAssertEqual(feed.rows.first?.revision, rev)
         XCTAssertEqual(feed.rows.last?.mark, "read")
+        XCTAssertEqual(feed.revised, 1..<2)
+        let valid = feed.revision
+        XCTAssertFalse(feed.apply(["items": [a,a]], key: "p/alice", reset: true))
+        XCTAssertFalse(feed.apply(["start": 1, "items": [a]], key: "p/alice", reset: false))
+        XCTAssertEqual(feed.revision, valid)
+        XCTAssertEqual(feed.rows.last?.mark, "read")
         XCTAssertTrue(feed.apply(["tail": 2, "items": [item(0)]], key: "p/alice", reset: false))
+        XCTAssertEqual(feed.rows.map(\.message), ["0", "1", "2"])
+        XCTAssertNil(feed.revised)
+        XCTAssertTrue(feed.apply(["start": 1, "tail": 1], key: "p/alice", reset: false))
+        XCTAssertEqual(feed.rows.map(\.message), ["0", "2"])
+        XCTAssertTrue(feed.apply(["start": 1, "tail": 1, "items": [a]], key: "p/alice", reset: false))
         XCTAssertEqual(feed.rows.map(\.message), ["0", "1", "2"])
         XCTAssertTrue(feed.apply([:], key: "", reset: true))
         XCTAssertTrue(feed.rows.isEmpty)
@@ -122,6 +133,82 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func message(_ app: XCUIApplication, _ part: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "message.", part)).firstMatch
+    }
+
+    @MainActor
+    func testTablet() throws {
+        let app = try screen()
+        let row = try find(app.buttons["thread.robin"].firstMatch, "sidebar")
+        let list = app.collectionViews["chat.timeline"].firstMatch
+        let title = app.buttons["room.title"].firstMatch
+        let input = app.textViews["chat.input"].firstMatch
+        let group = app.buttons["thread.group"].firstMatch
+        let close = app.buttons["inspector.done"].firstMatch
+        XCTAssertFalse(close.exists)
+        XCUIDevice.shared.orientation = .portrait
+        row.tap()
+        try find(message(app, "樱花"), "portrait-message")
+        try find(list, "portrait-chat")
+        XCTAssertLessThanOrEqual(row.frame.maxX, list.frame.minX + 2)
+        XCTAssertGreaterThan(list.frame.width, 300)
+        XCTAssertTrue(row.isHittable && input.isHittable)
+        capture("portrait")
+        try find(title, "portrait-title").tap()
+        let done = try find(app.buttons["完成"].firstMatch, "sheet-done")
+        try find(app.buttons["安全号码与二维码"].firstMatch, "profile-sheet")
+        capture("sheet")
+        done.tap()
+        try find(input, "portrait-resumed")
+        XCUIDevice.shared.orientation = .landscapeRight
+        try find(row, "landscape-sidebar")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertGreaterThanOrEqual(app.frame.width, 1080)
+        XCTAssertTrue(input.isHittable)
+        capture("landscape")
+        try find(title, "landscape-title").tap()
+        try find(close, "inspector")
+        let verify = try find(app.buttons["安全号码与二维码"].firstMatch, "profile-pane")
+        XCTAssertLessThanOrEqual(row.frame.maxX, list.frame.minX + 2)
+        XCTAssertLessThanOrEqual(list.frame.maxX, verify.frame.minX + 2)
+        XCTAssertTrue(row.isHittable && input.isHittable && verify.isHittable)
+        XCTAssertGreaterThan(list.frame.width, 330)
+        capture("triple")
+        close.tap()
+        try find(group, "group-thread").tap()
+        try find(message(app, "带上相机"), "group-message")
+        try find(input, "group-input")
+        capture("group")
+        title.tap()
+        try find(close, "group-done")
+        XCTAssertTrue(row.isHittable && list.isHittable)
+        capture("members")
+        close.tap()
+        row.tap()
+        try find(message(app, "樱花"), "switch-direct")
+        XCTAssertFalse(message(app, "带上相机").exists)
+        capture("direct")
+    }
+
+    @MainActor
+    func testDark() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let friend = try find(app.buttons["thread.robin"].firstMatch, "night-sidebar")
+        friend.tap()
+        try find(message(app, "樱花"), "night-message")
+        let list = try find(app.collectionViews["chat.timeline"].firstMatch, "night-chat")
+        let input = try find(app.textViews["chat.input"].firstMatch, "night-input")
+        XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
+        capture("night")
+        try find(app.buttons["thread.group"].firstMatch, "night-group").tap()
+        try find(message(app, "带上相机"), "night-members")
+        capture("night-group")
+    }
+
+    @MainActor
     func testConversation() throws {
         let app = try screen()
         let row = app.buttons["thread.robin"].firstMatch
@@ -143,6 +230,14 @@ final class Native: XCTestCase {
         reply.tap()
         try find(app.buttons["取消回复"].firstMatch, "citation")
         input.tap()
+        // 空白模拟器第一次打开键盘时，先完成系统滑行输入提示。
+        let keyboard = app.keyboards.firstMatch
+        let tutorial = keyboard.buttons["Continue"].firstMatch
+        if tutorial.waitForExistence(timeout: 3) { tutorial.tap() }
+        else if app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists {
+            try find(app.buttons["Continue"].firstMatch, "quickpath").tap()
+        }
+        try find(keyboard.keys.firstMatch, "keyboard-keys")
         input.typeText("Meet at nine")
         capture("keyboard")
         XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)

@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, upgrade, release]
+        options: [phone, tablet, upgrade, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'phone' }}
+      SCOPE: ${{ inputs.suite || 'tablet' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -87,7 +87,7 @@ jobs:
         run: bash scripts/apple/build.sh simulator 2>&1 | tee evidence/simulator-build.log
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: baseline
-        if: env.SCOPE != 'phone'
+        if: env.SCOPE == 'upgrade' || env.SCOPE == 'release'
         with:
           path: build/apple/products
           key: apple-xcode26.6-products-131f3b147d43402db7a65b37198cb94378d0b1b137c36925252675ef7f27f288
@@ -102,8 +102,11 @@ jobs:
         id: driver
         if: "!cancelled() && env.SCOPE != 'upgrade' && hashFiles('build/apple/simulator.path') != ''"
         run: python3 -c "import sys; sys.path.insert(0, 'scripts/apple'); import rotate; rotate.prepare()"
+      - name: iPad portrait, landscape, inspector and group
+        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
+        run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log
       - name: Fresh install on iPhone
-        if: "!cancelled() && steps.driver.outcome == 'success'"
+        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py phone 2>&1 | tee evidence/phone.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
