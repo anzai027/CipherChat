@@ -88,8 +88,11 @@ void Phone::request() { emit toast("此版本仅在应用内提醒，回到前�
 void Phone::minimize() {}
 void Phone::copy(const QString &text) {
     if (guard.locked() || text.isEmpty()) return;
+    // 异步执行前持有文本副本，避免借用调用方的临时引用。
+    NSString *content=[text.toNSString() copy];
     dispatch_async(dispatch_get_main_queue(),^{
-        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text.toNSString()}]
+        if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":content}]
         options:@{UIPasteboardOptionLocalOnly:@YES,
                   UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:60]}];
     });

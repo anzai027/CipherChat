@@ -291,8 +291,26 @@ QJsonObject Bridge::collect() {
     for (const char *name:{"profile","requests","blocks","match","contact","groupFriends"})
         out[QString::fromLatin1(name)]=person(QJsonValue::fromVariant(panel->property(name)));
     out["group"]=channel(panel->group(),true);
-    for (const char *name:{"messageInfo","targetDetails","matches","security"})
-        out[QString::fromLatin1(name)]=QJsonValue::fromVariant(panel->property(name));
+    const auto pick=[](const QVariantMap &source,const QByteArray &fields){
+        QJsonObject result;
+        for (const auto &field:fields.split(' ')) {
+            const auto name=QString::fromLatin1(field);
+            if (source.contains(name)) result[name]=QJsonValue::fromVariant(source.value(name));
+        }
+        return result;
+    };
+    const auto select=[&](const char *key,const QByteArray &fields) {
+        QJsonArray entries;
+        for (const auto &value:panel->property(key).toList()) entries.append(pick(value.toMap(),fields));
+        return entries;
+    };
+    out["messageInfo"]=pick(panel->property("messageInfo").toMap(),"sent mark group");
+    out["targetDetails"]=select("targetDetails","account name avatar username progress state id");
+    out["matches"]=select("matches","sender time body");
+    const auto info=panel->property("security").toMap();
+    auto security=pick(info,"client server tls certificate identity archive stock signedAt failed pending");
+    if (info.contains("checks")) security["checks"]=person(QJsonValue::fromVariant(info.value("checks")));
+    out["security"]=security;
     const auto inbox=full || threads || !prior.contains("inbox") ?
         list(panel->conversations()) : prior.value("inbox").toArray();
     out["inbox"]=inbox;

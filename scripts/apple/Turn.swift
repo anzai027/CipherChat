@@ -233,10 +233,17 @@ final class Native: XCTestCase {
         input.tap()
         // 空白模拟器第一次打开键盘时，先完成系统滑行输入提示。
         let keyboard = app.keyboards.firstMatch
-        let tutorial = keyboard.buttons["Continue"].firstMatch
-        if tutorial.waitForExistence(timeout: 3) { tutorial.tap() }
-        else if app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists {
-            try find(app.buttons["Continue"].firstMatch, "quickpath").tap()
+        let tutorial = app.buttons["Continue"].firstMatch
+        if tutorial.waitForExistence(timeout: 3) {
+            capture("quickpath")
+            tutorial.tap()
+        } else if !keyboard.keys.firstMatch.exists {
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let tip = system.buttons["Continue"].firstMatch
+            if tip.exists && system.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists {
+                capture("quickpath")
+                tip.tap()
+            }
         }
         try find(keyboard.keys.firstMatch, "keyboard-keys")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists)
@@ -325,6 +332,8 @@ final class Native: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [enlarged], timeout: 5), .completed)
         capture("zoom")
         viewer.doubleTap()
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "100%"), object: viewer)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed)
         viewer.swipeDown()
         XCTAssertTrue(viewer.waitForNonExistence(timeout: 6))
         try find(image, "thumbnail")

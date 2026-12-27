@@ -170,6 +170,7 @@ void Phone::drop(std::shared_ptr<Apple::Drop> offer) {
 
 void Phone::picker(const QString &mime,const QString &name) {
     const bool save=!name.isEmpty();
+    const bool images=!save && mime=="image/*";
     if (!save) {
         folder=std::make_shared<QTemporaryDir>(root+"/scratch/job-XXXXXX");
         if (!folder->isValid() || !Apple::protect(folder->path())) {
@@ -217,7 +218,7 @@ void Phone::picker(const QString &mime,const QString &name) {
         };
         if (offer) { [delegate load:offer->items at:0]; return; }
         UIViewController *controller=nil;
-        if (!save && mime=="image/*") {
+        if (images) {
             delegate.photos=YES;
             PHPickerConfiguration *config=[PHPickerConfiguration new];
             config.selectionLimit=maximum;

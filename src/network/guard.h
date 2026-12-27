@@ -34,9 +34,7 @@ public:
     bool nativeEventFilter(const QByteArray &,void *,qintptr *) override;
     bool eventFilter(QObject *,QEvent *) override;
     void watch(quintptr id);
-#ifdef CIPHERCHAT_NATIVE
     void touch() { if (!closed) idle.restart(); }
-#endif
 signals:
     void changed();
     void switched();

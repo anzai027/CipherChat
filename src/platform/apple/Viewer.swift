@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct Viewer: View {
-    @Environment(Client.self) private var client
     let photo: Picture
+    let finish: (Int?) -> Void
     @State private var image: UIImage?
     @State private var failure = false
     @State private var zoomed = false
@@ -25,9 +25,9 @@ struct Viewer: View {
                 Text(photo.name).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("导出", systemImage: "square.and.arrow.up") {
-                    client.send("save")
-                    client.preview = nil
+                    finish(nil)
                 }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    .accessibilityIdentifier("viewer.export")
             }.foregroundStyle(.white).padding(.horizontal, 10)
         }
         .safeAreaInset(edge: .bottom) {
@@ -62,8 +62,7 @@ struct Viewer: View {
         }
     }
     private func close(_ step: Int = 0) {
-        client.preview = nil
-        client.send("release", [step])
+        finish(step)
     }
 }
 

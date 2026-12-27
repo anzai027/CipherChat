@@ -11,6 +11,7 @@ struct Room: View {
     @State private var viewport = Viewport()
     @State private var visible = false
     @State private var dragging = false
+    @State private var step: Int? = 0
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
     private var watching: Bool {
@@ -107,10 +108,22 @@ struct Room: View {
         ), titleVisibility: .visible, presenting: viewport.retry) { item in
             Button("重新发送") { client.send("resend", [item.message, item.version]) }
         } message: { _ in Text("将使用当前已确认的设备身份和群成员列表。") }
-        .fullScreenCover(item: Binding(get: { client.preview }, set: { client.preview = $0 })) { photo in
-            Viewer(photo: photo)
+        .fullScreenCover(item: Binding(get: { client.preview }, set: { client.preview = $0 }),
+                         onDismiss: finishPreview) { photo in
+            Viewer(photo: photo) { result in
+                step = result
+                client.preview = nil
+            }
         }
         .record("room")
+    }
+
+    // 等预览退场后再让系统接管导出窗口。
+    private func finishPreview() {
+        defer { step = 0 }
+        guard client.epoch == session, client.key == channel else { return }
+        if let step { client.send("release", [step]) }
+        else { client.send("save") }
     }
 
     private func watch(_ shown: Bool) {
@@ -127,10 +140,12 @@ struct Room: View {
                 }.lineLimit(1)
             }.buttonStyle(.plain).accessibilityIdentifier("room.title")
         }
-        ToolbarItem(placement: .primaryAction) {
-            Button { info() } label: {
-                Avatar(key: client.key, name: client.title, glyph: current.str("avatar"), faces: current.rows("faces"), size: 34)
-            }.accessibilityLabel(group ? "群聊资料" : "联系人资料")
+        if !pane || !route.inspector {
+            ToolbarItem(placement: .primaryAction) {
+                Button { info() } label: {
+                    Avatar(key: client.key, name: client.title, glyph: current.str("avatar"), faces: current.rows("faces"), size: 34)
+                }.accessibilityLabel(group ? "群聊资料" : "联系人资料")
+            }
         }
     }
     private func info() {
