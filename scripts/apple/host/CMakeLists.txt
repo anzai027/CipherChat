@@ -14,6 +14,10 @@ set(platform "${root}/src/platform/apple")
 set(network "${root}/src/network")
 set(crypto "${root}/src/crypto")
 include("${platform}/tls.cmake")
+# macOS 套件的 QtNetwork 启用了 DTLS，须同时提供插件实现和基类。
+target_sources(apple_tls PRIVATE
+    ${tls}/openssl/qdtls_openssl.cpp ${tls}/openssl/qdtls_openssl_p.h
+    ${tls}/shared/qdtls_base.cpp ${tls}/shared/qdtls_base_p.h)
 add_executable(sandbox main.cpp
     ${crypto}/engine.cpp ${crypto}/context.cpp ${crypto}/attachment.cpp
     ${network}/network.h ${network}/server.cpp ${network}/protocol.cpp
