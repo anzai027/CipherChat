@@ -235,13 +235,13 @@ struct Transfers: View {
 private struct AttachmentReview: View {
     @Environment(Client.self) private var client
     @Environment(\.dismiss) private var dismiss
-    private var files: [Fields] { client.device.rows("selection") }
-    private var total: Int64 { files.reduce(0) { $0 + Int64($1.int("bytes")) } }
     var body: some View {
+        let files = client.device.rows("selection")
+        let total = files.reduce(Int64(0)) { $0 + Int64($1.int("bytes")) }
         NavigationStack {
             List {
                 Section {
-                    ForEach(Array(files.indices), id: \.self) { index in
+                    ForEach(files.indices, id: \.self) { index in
                         let file = files[index]
                         Label {
                             VStack(alignment: .leading, spacing: 4) {

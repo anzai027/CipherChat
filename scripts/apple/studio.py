@@ -57,6 +57,7 @@ def take(device, name):
 class Native(old.Client):
     def __init__(self, role, device, case, path=None):
         self.role = role
+        self.album = role
         self.device = device
         self.path = path if path is not None else folder(device)
         self.seq = 0
@@ -76,6 +77,11 @@ class Native(old.Client):
         if case.endswith("-upgrade"):
             require("Keychain hidden and restored" in (self.path/"progress").read_text(),
                     role+" refused missing Keychain item without replacing it, then reopened original vault")
+
+    def shot(self, name):
+        if self.album == self.role:
+            return super().shot(name)
+        take(self.device, self.album+"-"+name)
 
     def view(self, name):
         result = ready(self.path/("view-"+name), lambda data: data.startswith(str(self.pid)+" "),
@@ -130,7 +136,8 @@ def migrate(device, cert):
     sim("terminate", device, bundle)
 
 
-def start(device, role, cert, server=True, language=False):
+def start(device, role, cert, server=True, album=None):
+    language = album == "pinyin"
     boot(device)
     sim("install", device, app)
     if language:
@@ -139,9 +146,10 @@ def start(device, role, cert, server=True, language=False):
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
         shutil.copyfile(cert/name, path/name)
-    client = Native(role, device, role, path)
+    client = Native(role, device, "phone-pinyin" if language else role, path)
     client.view("setup")
-    take(device, role+"-setup-native")
+    client.album = album or role
+    take(device, client.album+"-setup-native")
     return client
 
 
@@ -200,6 +208,17 @@ def tablet(device, cert):
     pad.view("login")
     pad.authenticate(port)
     take(device, "tablet-empty")
+    populate(pad)
+    exercise.test(pad, ["TranscriptTests", "Native/testTablet"],
+                  ["portrait", "sheet", "landscape", "triple", "group", "members", "direct"])
+    sim("ui", device, "appearance", "dark")
+    sim("ui", device, "content_size", "extra-extra-large")
+    exercise.test(pad, ["Native/testDark"], ["night", "night-group"], "tablet-dark")
+    exercise.test(pad, ["Native/testDrafts"], ["writing", "separate", "restored"], "tablet-drafts")
+    sim("terminate", device, bundle)
+
+
+def populate(pad):
     other = pair(pad)
     pad.view("thread")
     group(pad, other)
@@ -213,11 +232,25 @@ def tablet(device, cert):
             pad.order("mute", who)
     pad.wait(lambda x: x["listed"] == 5 and x["requests"] == 0)
     require(True, "four friends and one encrypted group")
-    exercise.test(pad, ["TranscriptTests", "Native/testTablet"],
-                  ["portrait", "sheet", "landscape", "triple", "group", "members", "direct"])
-    sim("ui", device, "appearance", "dark")
-    sim("ui", device, "content_size", "extra-extra-large")
-    exercise.test(pad, ["Native/testDark"], ["night", "night-group"], "tablet-dark")
+
+
+def library(device, cert):
+    first = start(device, "phone", cert, album="library")
+    port = (first.path/"port").read_text()
+    first.configure(port)
+    first.authenticate(port)
+    populate(first)
+    sim("terminate", device, bundle)
+    phone = Native("phone", device, "phone-library-upgrade")
+    phone.authenticate(port, first.id)
+    phone.wait(lambda r: r["listed"] == 5 and r["friends"] == 4)
+    guest = phone.order("companion", "indigo/林舟", lambda x: x["other"] == "online" and x["partner"])["partner"]
+    phone.order("peer.request", phone.id, lambda r: r["requests"] == 1)
+    exercise.test(phone, ["Native/testDirectory"], ["people", "accepted", "preferences"], "address")
+    phone.wait(lambda r: r["requests"] == 0 and r["friends"] == 5 and r["people"] == 1)
+    require(guest != phone.id, "contact accepted on screen and confirmed on the other device")
+    exercise.test(phone, ["Native/testInbox"], ["recent", "actions", "groups", "group", "search"], "threads")
+    phone.wait(lambda r: r["friends"] == 5 and r["joined"] and r["listed"] >= 5)
     sim("terminate", device, bundle)
 
 
@@ -279,16 +312,15 @@ def tools(phone):
 
 
 def pinyin(device, cert):
-    phone = start(device, "phone", cert, language=True)
-    if os.environ.get("SCOPE") in ("interaction", "typing"):
-        (evidence/"phone-setup-native.png").rename(evidence/"pinyin-setup-native.png")
+    phone = start(device, "phone", cert, album="pinyin")
     port = (phone.path/"port").read_text()
     phone.configure(port)
-    (evidence/"phone-login.png").rename(evidence/"pinyin-login.png")
     phone.authenticate(port)
     pair(phone)
     phone.view("thread")
     exercise.test(phone, ["Native/testPinyin"], ["before", "languages", "candidate", "chosen", "sent"], "pinyin")
+    marker = phone.path/"pinyin"
+    require(marker.is_file() and marker.read_text() == "marked", "Chinese keyboard with actual marked text in the native editor")
     phone.order("peer.expect", "你好", lambda r: r["otherFound"] and r["copies"] == 1 and r["mark"] == "read")
     require(True, "Apple Pinyin QWERTY: real taps, candidate chosen, single delivery and authenticated read")
     sim("terminate", device, bundle)
@@ -326,7 +358,7 @@ def run(device, role, operation, cert):
             path = folder(device)
             if (path/"progress").is_file():
                 print("Checkpoints", (path/"progress").read_text()[:500])
-            old.diagnosis(role, device)
+            old.diagnosis({library: "library", pinyin: "pinyin"}.get(operation, role), device)
         finally:
             raise
     finally:
@@ -348,8 +380,10 @@ if __name__ == "__main__":
             run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
+        elif sys.argv[1] == "library":
+            run(phones[0]["udid"], "phone", library, cert)
         elif sys.argv[1] == "pinyin":
-            index = 1 if os.environ.get("SCOPE") in ("interaction", "typing") else 0
+            index = 1 if os.environ.get("SCOPE") in ("interaction", "typing", "review") else 0
             require(len(phones) > index and (index == 0 or phones[1]["udid"] != phones[0]["udid"]),
                     "separate phone containers for keyboard and normal tests")
             print("Pinyin on", phones[index]["name"], flush=True)

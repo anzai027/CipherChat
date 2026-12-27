@@ -6,6 +6,15 @@ import UIKit
 final class Probe: NSObject {
     static let enabled = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "tablet-speed-upgrade"
     private static let queue = DispatchQueue(label: "CipherChat.UI.Measure")
+    private static let pinyin = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone-pinyin"
+    private static var recorded = false
+    static func composing(_ view: UITextView) {
+        guard pinyin, !recorded, view.markedTextRange != nil,
+              view.textInputMode?.primaryLanguage?.lowercased().hasPrefix("zh") == true else { return }
+        recorded = true
+        let path = URL.documentsDirectory.appending(path: "Checks/pinyin")
+        queue.async { try? Data("marked".utf8).write(to: path, options: .atomic) }
+    }
     private static var reference: String?
     static func located(_ line: Line) {
         guard ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone" else { return }
@@ -18,6 +27,11 @@ final class Probe: NSObject {
 
     private static var pending: (String, CFTimeInterval)?
     private static var received: CFTimeInterval?
+    private static var rendering: CFTimeInterval?
+    private static var applying: CFTimeInterval?
+    private static var displayed: CFTimeInterval?
+    private static var made = 0
+    private static var updates = 0
     private static var hits = 0
     private static var misses = 0
     private var display: CADisplayLink?
@@ -55,6 +69,11 @@ final class Probe: NSObject {
         guard enabled else { return }
         pending = (key, CACurrentMediaTime())
         received = nil
+        rendering = nil
+        applying = nil
+        displayed = nil
+        made = 0
+        updates = 0
         hits = 0
         misses = 0
     }
@@ -64,19 +83,48 @@ final class Probe: NSObject {
         received = CACurrentMediaTime()
     }
 
+    static func render(_ id: String?) {
+        guard enabled, received != nil, rendering == nil, let item = pending,
+              let id, id.hasPrefix(item.0 + "/") else { return }
+        rendering = CACurrentMediaTime()
+    }
+
+    static func submitted(_ id: String?) {
+        guard enabled, rendering != nil, applying == nil, let item = pending,
+              let id, id.hasPrefix(item.0 + "/") else { return }
+        applying = CACurrentMediaTime()
+    }
+
+    static func complete(_ id: String?) {
+        guard enabled, applying != nil, displayed == nil, let item = pending,
+              let id, id.hasPrefix(item.0 + "/") else { return }
+        displayed = CACurrentMediaTime()
+    }
+
+    static func cell(created: Bool) {
+        guard enabled, applying != nil, pending != nil else { return }
+        if created { made += 1 } else { updates += 1 }
+    }
+
     static func measured(hit: Bool) {
         guard enabled, pending != nil else { return }
         if hit { hits += 1 } else { misses += 1 }
     }
 
     static func ready(_ key: String, count: Int) {
-        guard enabled, let item = pending, key.hasPrefix(item.0 + "/") else { return }
+        guard enabled, let item = pending, key.hasPrefix(item.0 + "/"),
+              let model = received, let render = rendering, let submitted = applying, let complete = displayed else { return }
         pending = nil
         let now = CACurrentMediaTime()
-        let model = received ?? now
-        record("layout", ["ms": 1000 * (now - item.1), "rows": Double(count),
-                          "model": 1000 * (model - item.1), "visible": 1000 * (now - model),
-                          "recorded": received == nil ? 0 : 1, "hits": Double(hits), "misses": Double(misses)])
+        let phases: [String: Double] = [
+            "ms": 1000 * (now - item.1), "rows": Double(count),
+            "model": 1000 * (model - item.1), "visible": 1000 * (now - model),
+            "view": 1000 * (render - model), "prepare": 1000 * (submitted - render),
+            "snapshot": 1000 * (complete - submitted), "present": 1000 * (now - complete),
+            "updates": Double(updates), "created": Double(made), "recorded": 1,
+            "hits": Double(hits), "misses": Double(misses)
+        ]
+        record("layout", phases)
     }
 
     func begin() {

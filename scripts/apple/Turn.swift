@@ -79,6 +79,60 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testReusedBubble() throws {
+        let cell = Bubble(frame: CGRect(x: 0, y: 0, width: 390, height: 180))
+        let geometry = Geometry()
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        func render(_ values: Fields, group: Bool = false) -> Metrics {
+            let line = Line(values, revision: 1)
+            let layout = geometry.size(line, width: 390, traits: traits, group: group)
+            cell.show(line, layout: layout, respond: nil)
+            return layout
+        }
+        let text = item(1)
+        let first = render(text)
+        XCTAssertEqual(cell.bubble.subviews.compactMap { $0 as? UILabel }.count, 2)
+        XCTAssertFalse(cell.bubble.subviews.contains { $0 is UIImageView || $0 is Checks })
+        var reply = item(2)
+        reply["reply"] = "1"
+        reply["citation"] = ["name": "Robin", "text": "先去北门"]
+        reply["mine"] = true
+        let quoted = render(reply)
+        let point = CGPoint(x: quoted.bubble.midX, y: quoted.bubble.minY + quoted.quote.midY)
+        XCTAssertTrue(cell.containsQuote(point))
+        XCTAssertTrue(cell.bubble.subviews.contains { $0 is Checks && !$0.isHidden })
+        var file = item(3)
+        file["file"] = true
+        file["body"] = "report.txt"
+        file["bytes"] = 123
+        file["sender"] = "Robin"
+        file["divider"] = "今天"
+        file["boundary"] = true
+        let document = render(file, group: true)
+        XCTAssertFalse(cell.containsQuote(point))
+        XCTAssertFalse(document.sender.isEmpty)
+        XCTAssertFalse(document.avatar.isEmpty)
+        XCTAssertTrue(cell.bubble.subviews.contains { $0 is UIImageView && !$0.isHidden })
+        var image = file
+        image["fileVerified"] = true
+        image["fileSource"] = "data:image/png;base64,"
+        image["media"] = "image/png"
+        let media = render(image)
+        XCTAssertFalse(media.photo.isEmpty)
+        XCTAssertTrue(media.file.isEmpty)
+        cell.prepareForReuse()
+        XCTAssertNil(cell.accessibilityLabel)
+        let plain = render(text)
+        XCTAssertEqual(first.height, plain.height)
+        XCTAssertFalse(cell.containsQuote(point))
+        XCTAssertEqual(cell.bubble.subviews.filter { !$0.isHidden }.count, 2)
+        XCTAssertFalse(cell.contentView.subviews.contains { $0 is UILabel && !$0.isHidden })
+        XCTAssertFalse(cell.accessibilityLabel?.contains("Robin") ?? true)
+        XCTAssertFalse(cell.bubble.subviews.contains { $0 is UIImageView && !$0.isHidden })
+        XCTAssertFalse(cell.bubble.subviews.contains { $0 is Checks && !$0.isHidden })
+    }
+
+    @MainActor
     func testMarkedText() throws {
         let input = Writer()
         var draft = "", composing = false
@@ -358,6 +412,134 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func typing(_ app: XCUIApplication) throws {
+        // 空白模拟器第一次打开键盘时，先完成系统滑行输入提示。
+        let keyboard = app.keyboards.firstMatch
+        let tutorial = app.buttons["Continue"].firstMatch
+        if tutorial.waitForExistence(timeout: 3) {
+            capture("quickpath")
+            tutorial.tap()
+        } else if !keyboard.keys.firstMatch.exists {
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let tip = system.buttons["Continue"].firstMatch
+            if tip.exists && system.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists {
+                capture("quickpath")
+                tip.tap()
+            }
+        }
+        try find(keyboard.keys.firstMatch, "keyboard-keys")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists)
+    }
+
+    @MainActor
+    func testDrafts() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let friend = app.buttons["thread.robin"].firstMatch
+        let group = app.buttons["thread.group"].firstMatch
+        let input = app.textViews["chat.input"].firstMatch
+        let send = app.buttons["chat.send"].firstMatch
+        try find(friend, "draft-peer").tap()
+        try find(message(app, "樱花"), "draft-direct")
+        try find(input, "draft-input").tap()
+        try typing(app)
+        XCTAssertFalse(send.isEnabled)
+        input.typeText("Map 204")
+        XCTAssertEqual(input.value as? String, "Map 204")
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertTrue(group.isHittable)
+        capture("writing")
+        group.tap()
+        try find(message(app, "带上相机"), "draft-group")
+        try find(input, "draft-other")
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertNotEqual(input.value as? String, "Map 204")
+        input.tap()
+        input.typeText("Book 103")
+        XCTAssertEqual(input.value as? String, "Book 103")
+        capture("separate")
+        friend.tap()
+        try find(message(app, "樱花"), "draft-back")
+        XCTAssertEqual(input.value as? String, "Map 204")
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertFalse(message(app, "Map 204").exists)
+        capture("restored")
+        group.tap()
+        try find(message(app, "带上相机"), "draft-other-back")
+        XCTAssertEqual(input.value as? String, "Book 103")
+        XCTAssertFalse(message(app, "Book 103").exists)
+        XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+    }
+
+    @MainActor
+    func testDirectory() throws {
+        let app = try screen()
+        let tabs = app.tabBars.firstMatch
+        let move = app.buttons["处理"].firstMatch
+        try find(tabs.buttons["联系人"].firstMatch, "contacts-tab").tap()
+        try find(app.buttons["friend.robin"].firstMatch, "known-user")
+        try find(move, "incoming-request")
+        capture("people")
+        move.tap()
+        try find(app.buttons["接受申请"].firstMatch, "accept").tap()
+        XCTAssertTrue(move.waitForNonExistence(timeout: 8))
+        try find(app.buttons["friend.indigo"].firstMatch, "accepted-contact")
+        capture("accepted")
+        try find(tabs.buttons["设置"].firstMatch, "settings-tab").tap()
+        try find(app.buttons["安全中心"].firstMatch, "settings-audit")
+        try find(app.buttons["应用锁"].firstMatch, "settings-lock")
+        capture("preferences")
+        try find(tabs.buttons["聊天"].firstMatch, "chats-tab").tap()
+        try find(app.buttons["thread.group"].firstMatch, "group-row")
+    }
+
+    @MainActor
+    func testInbox() throws {
+        let app = try screen()
+        let row = try find(app.buttons["thread.robin"].firstMatch, "pinned")
+        let group = try find(app.buttons["thread.group"].firstMatch, "joined")
+        let muted = try find(app.buttons["thread.sable"].firstMatch, "muted")
+        let filter = app.buttons["筛选会话"].firstMatch
+        XCTAssertTrue(row.isHittable && group.isHittable && muted.isHittable)
+        XCTAssertLessThan(row.frame.minY, muted.frame.minY)
+        capture("recent")
+        muted.press(forDuration: 0.9)
+        let unmute = try find(app.buttons["取消静音"].firstMatch, "unmute")
+        try find(app.buttons["置顶"].firstMatch, "pin")
+        capture("actions")
+        unmute.tap()
+        try find(filter, "filter").tap()
+        try find(app.buttons["群聊"].firstMatch, "group-filter").tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(muted.exists)
+        XCTAssertTrue(group.isHittable)
+        capture("groups")
+        group.tap()
+        try find(message(app, "带上相机"), "group-received")
+        try find(message(app, "咖啡店"), "group-sent")
+        capture("group")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        try find(filter, "back-filter").tap()
+        try find(app.buttons["全部会话"].firstMatch, "reset-filter").tap()
+        try find(muted, "recovered-row")
+        muted.press(forDuration: 0.9)
+        try find(app.buttons["静音"].firstMatch, "restored-action").tap()
+        let search = try find(app.searchFields.firstMatch, "inbox-search")
+        search.tap()
+        try typing(app)
+        search.typeText("robin")
+        XCTAssertTrue(muted.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(group.exists)
+        XCTAssertTrue(row.isHittable)
+        capture("search")
+        row.tap()
+        try find(message(app, "樱花"), "from-search")
+        XCTAssertFalse(message(app, "咖啡店").exists)
+        XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+    }
+
+    @MainActor
     func testConversation() throws {
         let app = try screen()
         let row = app.buttons["thread.robin"].firstMatch
@@ -379,22 +561,8 @@ final class Native: XCTestCase {
         reply.tap()
         try find(app.buttons["取消回复"].firstMatch, "citation")
         input.tap()
-        // 空白模拟器第一次打开键盘时，先完成系统滑行输入提示。
+        try typing(app)
         let keyboard = app.keyboards.firstMatch
-        let tutorial = app.buttons["Continue"].firstMatch
-        if tutorial.waitForExistence(timeout: 3) {
-            capture("quickpath")
-            tutorial.tap()
-        } else if !keyboard.keys.firstMatch.exists {
-            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let tip = system.buttons["Continue"].firstMatch
-            if tip.exists && system.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists {
-                capture("quickpath")
-                tip.tap()
-            }
-        }
-        try find(keyboard.keys.firstMatch, "keyboard-keys")
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists)
         input.typeText("Meet at nine")
         capture("keyboard")
         XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
@@ -638,18 +806,34 @@ final class Native: XCTestCase {
             globe.press(forDuration: 1)
         } else {
             let outside = named(app, "Next keyboard|Change keyboard|Switch keyboard|Globe|切换键盘")
-            if outside.exists && outside.isHittable { outside.press(forDuration: 1) }
-            else { keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.086, dy: 0.91)).press(forDuration: 1) }
+            if outside.exists && outside.isHittable {
+                outside.press(forDuration: 1)
+            } else {
+                // 地球键位于系统键盘下方，键盘元素左下角其实是数字键。
+                let frame = app.frame
+                let extra = frame.maxY - keyboard.frame.maxY
+                XCTAssertGreaterThan(extra, 24)
+                let dx = min(42, frame.width * 0.105)
+                let dy = keyboard.frame.maxY - frame.minY + min(20, extra * 0.4)
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                origin.withOffset(CGVector(dx: dx, dy: dy)).press(forDuration: 1)
+            }
         }
         capture("languages")
-        let chinese = try find(named(app, ".*(Pinyin|简体拼音|拼音|Chinese.*Simplified).*"), "choose-pinyin")
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let choice = ".*(Pinyin|拼音|Chinese.*Simplified|中文.*简体).*"
+        let inside = named(app, choice)
+        let chinese = try find(inside.exists ? inside : named(system, choice), "choose-pinyin")
         XCTAssertTrue(chinese.isHittable)
         chinese.tap()
         for letter in "nihao" {
             let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(letter))).firstMatch
             try find(key, "letter-" + String(letter)).tap()
         }
-        let suggestion = try find(named(app, "你好"), "candidate")
+        capture("typed")
+        let first = named(app, "你好")
+        let suggestion = try find(first.waitForExistence(timeout: 2) ? first : named(system, "你好"), "candidate")
+        XCTAssertTrue(suggestion.isHittable)
         XCTAssertFalse(send.isEnabled)
         capture("candidate")
         suggestion.tap()

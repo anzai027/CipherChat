@@ -237,8 +237,9 @@ struct History: View {
             if client.chat.flag("looking") { ProgressView("正在查找") }
             else if client.chat.flag("searchFailed") { Text("查找失败，请重试") }
             else if !term.isEmpty && term == query {
-                ForEach(client.hits.indices, id: \.self) { index in
-                    let row = client.hits[index]
+                let results = client.hits
+                ForEach(results.indices, id: \.self) { index in
+                    let row = results[index]
                     Button {
                         client.focusID = ""
                         client.send("hit", [term, index])
@@ -257,7 +258,7 @@ struct History: View {
                         .contentShape(Rectangle())
                     }.accessibilityIdentifier("history.result")
                 }
-                if client.hits.isEmpty { Text("本页没有匹配的消息").foregroundStyle(.secondary) }
+                if results.isEmpty { Text("本页没有匹配的消息").foregroundStyle(.secondary) }
                 if client.chat.flag("moreMatches") {
                     Button("继续查找更早的记录") { client.send("history", [term, true]) }
                 }
@@ -282,8 +283,9 @@ struct MessageInfo: View {
             LabeledContent("状态") { Receipt(mark: row.str("mark")) }
             if row.flag("group") {
                 Section("收件人") {
-                    ForEach(client.targets.indices, id: \.self) { i in
-                        let person = client.targets[i]
+                    let list = client.targets
+                    ForEach(list.indices, id: \.self) { i in
+                        let person = list[i]
                         let progress = person.int("progress")
                         Person(data: person, subtitle: progress == 3 ? "已读" : progress == 2 ? "已认证解密" : person.str("state"))
                         if client.writable && (progress == 0 || progress == 1) {

@@ -24,6 +24,9 @@ struct Editor: UIViewRepresentable {
         init(_ editor: Editor) { self.editor = editor }
         func textViewDidChange(_ view: UITextView) {
             let marked = view.markedTextRange != nil
+#if targetEnvironment(simulator)
+            if marked { Probe.composing(view) }
+#endif
             if editor.composing != marked { editor.composing = marked }
             // 拼音选字期间不回写 UITextView，保留系统标记文本和候选栏。
             if !marked { editor.text = view.text }

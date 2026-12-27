@@ -42,7 +42,7 @@
         };
         C00000000000000000000001 = {
             isa = PBXGroup;
-            children = (E00000000000000000000001, E00000000000000000000007, E00000000000000000000006, E00000000000000000000005, E00000000000000000000004, C00000000000000000000002);
+            children = (E00000000000000000000001, E0000000000000000000000A, E00000000000000000000009, E00000000000000000000008, E00000000000000000000007, E00000000000000000000006, E00000000000000000000005, E00000000000000000000004, C00000000000000000000002);
             sourceTree = "<group>";
         };
         C00000000000000000000002 = {
@@ -54,7 +54,7 @@
         D00000000000000000000001 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (D00000000000000000000003, D00000000000000000000007, D00000000000000000000006, D00000000000000000000005, D00000000000000000000004);
+            files = (D00000000000000000000003, D0000000000000000000000A, D00000000000000000000009, D00000000000000000000008, D00000000000000000000007, D00000000000000000000006, D00000000000000000000005, D00000000000000000000004);
             runOnlyForDeploymentPostprocessing = 0;
         };
         D00000000000000000000002 = {
@@ -72,6 +72,12 @@
         E00000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../src/platform/apple/Editor.swift"; sourceTree = "<group>"; };
         D00000000000000000000007 = {isa = PBXBuildFile; fileRef = E00000000000000000000007; };
         E00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../src/platform/apple/Transcript.swift"; sourceTree = "<group>"; };
+        D00000000000000000000008 = {isa = PBXBuildFile; fileRef = E00000000000000000000008; };
+        E00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../src/platform/apple/Pictures.swift"; sourceTree = "<group>"; };
+        D00000000000000000000009 = {isa = PBXBuildFile; fileRef = E00000000000000000000009; };
+        E00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../src/platform/apple/Probe.swift"; sourceTree = "<group>"; };
+        D0000000000000000000000A = {isa = PBXBuildFile; fileRef = E0000000000000000000000A; };
+        E0000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../../src/platform/apple/Bubbles.swift"; sourceTree = "<group>"; };
         E00000000000000000000001 = {
             isa = PBXFileReference; lastKnownFileType = sourcecode.swift;
             path = Turn.swift; sourceTree = "<group>";

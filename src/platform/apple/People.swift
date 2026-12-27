@@ -1,5 +1,10 @@
 import SwiftUI
 
+private struct Contact: Identifiable {
+    let data: Fields
+    var id: String { data.str("account") }
+}
+
 struct Person: View {
     let data: Fields
     var subtitle: String? = nil
@@ -27,8 +32,8 @@ struct Directory: View {
         List {
             if !client.requests.isEmpty {
                 Section("好友申请") {
-                    ForEach(client.requests.indices, id: \.self) { i in
-                        let item = client.requests[i]
+                    ForEach(client.requests.map { Contact(data: $0) }) { entry in
+                        let item = entry.data
                         HStack {
                             Person(data: item)
                             if item.flag("incoming") {
@@ -47,9 +52,8 @@ struct Directory: View {
                 if friends.isEmpty {
                     Button("通过用户名添加好友", systemImage: "person.crop.circle.badge.plus") { route.sheet = .add }
                 }
-                let items = friends
-                ForEach(items.indices, id: \.self) { i in
-                    let item = items[i]
+                ForEach(friends.map { Contact(data: $0) }) { entry in
+                    let item = entry.data
                     Button { route.show("p/" + item.str("account"), using: client) } label: {
                         HStack {
                             Person(data: item)
@@ -57,13 +61,13 @@ struct Directory: View {
                                 Text("在线").font(.caption).foregroundStyle(Color.jade)
                             }
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityIdentifier("friend." + item.str("username"))
                 }
             }
             if !client.blocks.isEmpty {
                 Section("已屏蔽") {
-                    ForEach(client.blocks.indices, id: \.self) { i in
-                        let item = client.blocks[i]
+                    ForEach(client.blocks.map { Contact(data: $0) }) { entry in
+                        let item = entry.data
                         HStack {
                             Person(data: item)
                             Button("解除") { client.send("relate", [item.str("account"), "unblock"]) }
@@ -156,10 +160,9 @@ struct GroupEditor: View {
             if mode != .rename {
                 Section {
                     TextField("搜索好友", text: $search)
-                    let list = people
-                    ForEach(list.indices, id: \.self) { i in
-                        let item = list[i]
-                        let account = item.str("account")
+                    ForEach(people.map { Contact(data: $0) }) { entry in
+                        let item = entry.data
+                        let account = entry.id
                         let allowed = client.candidates.contains(account)
                         Button {
                             if !allowed {

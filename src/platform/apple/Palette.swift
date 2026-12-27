@@ -1,5 +1,13 @@
 import UIKit
 
+enum Palette {
+    private static let hues: [Double] = [0.456, 0.57, 0.08, 0.64, 0.95, 0.515, 0.77, 0.384]
+    static func hue(_ key: String) -> Double {
+        let id = key.hasPrefix("p/") ? key.dropFirst(2) : key[...]
+        return hues[id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff } % hues.count]
+    }
+}
+
 extension UIColor {
     static let ink = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 0.54, green: 0.9, blue: 0.75, alpha: 1) :

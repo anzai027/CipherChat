@@ -189,64 +189,41 @@ final class Checks: UIView {
 final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
     let bubble = UIView()
     let body = UILabel()
-    private let date = UILabel()
-    private let boundary = UILabel()
-    private let sender = UILabel()
-    private let avatar = UILabel()
-    private let quote = UILabel()
-    private let strip = UIView()
-    private let preview = UIImageView()
-    private let file = UIImageView()
-    private let size = UILabel()
+    private var date: UILabel?
+    private var boundary: UILabel?
+    private var sender: UILabel?
+    private var avatar: UILabel?
+    private var quote: UILabel?
+    private var strip: UIView?
+    private var preview: UIImageView?
+    private var file: UIImageView?
+    private var size: UILabel?
     private let info = UILabel()
-    private let receipt = Checks()
+    private var receipt: Checks?
     private var links: UITextView?
     private var shown = ""
-    private let corners = CAShapeLayer()
+    private lazy var corners = CAShapeLayer()
+    private var shape = -1
     private var reply: (() -> Void)?
     private var ready = false
-    private let feedback = UISelectionFeedbackGenerator()
+    private lazy var feedback = UISelectionFeedbackGenerator()
     var id = ""
     var actions: ((String) -> UIContextMenuConfiguration?)?
     private lazy var swipe = UIPanGestureRecognizer(target: self, action: #selector(pan))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        for v in [date, boundary, avatar, bubble] { contentView.addSubview(v) }
-        for v in [body, quote, strip, preview, file, size, info, receipt, sender] { bubble.addSubview(v) }
-        date.textAlignment = .center
-        date.backgroundColor = .secondarySystemGroupedBackground.withAlphaComponent(0.85)
-        date.textColor = .secondaryLabel
-        date.layer.masksToBounds = true
-        boundary.text = "未读消息"
-        boundary.textAlignment = .center
-        boundary.textColor = .ink
-        boundary.backgroundColor = UIColor.incoming.withAlphaComponent(0.78)
-        avatar.textAlignment = .center
-        avatar.layer.cornerRadius = 16
-        avatar.layer.masksToBounds = true
-        avatar.font = .systemFont(ofSize: 16, weight: .semibold)
-        avatar.textColor = .white
-        sender.textColor = .ink
+#if targetEnvironment(simulator)
+        Probe.cell(created: true)
+#endif
+        contentView.addSubview(bubble)
+        bubble.addSubview(body)
+        bubble.addSubview(info)
         body.lineBreakMode = .byWordWrapping
-        quote.numberOfLines = 2
-        quote.textColor = .ink
-        quote.backgroundColor = UIColor.ink.withAlphaComponent(0.10)
-        quote.layer.cornerRadius = 8
-        quote.layer.masksToBounds = true
-        strip.backgroundColor = .ink
-        strip.layer.cornerRadius = 1.5
-        preview.contentMode = .scaleAspectFit
-        preview.backgroundColor = UIColor.tertiarySystemFill
-        preview.clipsToBounds = true
-        preview.layer.cornerRadius = 12
-        file.tintColor = .ink
-        file.contentMode = .scaleAspectFit
-        size.textColor = .secondaryLabel
         info.textColor = .secondaryLabel
         info.textAlignment = .right
         info.adjustsFontSizeToFitWidth = true
-        bubble.layer.mask = corners
+        if #unavailable(iOS 26.0) { bubble.layer.mask = corners }
         swipe.delegate = self
         swipe.maximumNumberOfTouches = 1
         bubble.addGestureRecognizer(swipe)
@@ -262,30 +239,88 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         actions = nil
         ready = false
         shown = ""
-        preview.image = nil
+        preview?.image = nil
+        body.text = nil
+        info.text = nil
         links?.text = nil
+        accessibilityLabel = nil
+        accessibilityCustomActions = nil
+        for label in [date, boundary, sender, avatar, quote, size] {
+            label?.text = nil
+            label?.isHidden = true
+        }
+        strip?.isHidden = true
+        receipt?.isHidden = true
+        preview?.isHidden = true
+        file?.isHidden = true
         bubble.transform = .identity
         bubble.layer.removeAllAnimations()
     }
 
     func show(_ line: Line, layout m: Metrics, respond: (() -> Void)?) {
+#if targetEnvironment(simulator)
+        Probe.cell(created: false)
+#endif
         id = line.id
         reply = respond
         swipe.isEnabled = respond != nil
-        date.frame = m.date; date.text = line.divider; date.font = m.small
-        date.layer.cornerRadius = m.date.height/2
-        date.isHidden = m.date.isEmpty
-        boundary.frame = m.boundary; boundary.font = m.small
-        boundary.isHidden = m.boundary.isEmpty
-        avatar.frame = m.avatar
-        avatar.text = line.avatar.isEmpty ? String(line.name.prefix(1)).uppercased() : line.avatar
-        avatar.backgroundColor = UIColor(hue: CGFloat(Palette.hue(line.author)), saturation: 0.6, brightness: 0.66, alpha: 1)
+        // 普通文字消息只创建正文和时间，其他控件在首次显示时加入。
+        if let view = label(&date, in: contentView, frame: m.date, style: {
+            $0.textAlignment = .center
+            $0.backgroundColor = .secondarySystemGroupedBackground.withAlphaComponent(0.85)
+            $0.textColor = .secondaryLabel
+            $0.layer.masksToBounds = true
+        }) {
+            view.text = line.divider
+            view.font = m.small
+            view.layer.cornerRadius = m.date.height / 2
+        }
+        if let view = label(&boundary, in: contentView, frame: m.boundary, style: {
+            $0.textAlignment = .center
+            $0.textColor = .ink
+            $0.backgroundColor = UIColor.incoming.withAlphaComponent(0.78)
+        }) {
+            view.text = "未读消息"
+            view.font = m.small
+        }
+        if let view = label(&avatar, in: contentView, frame: m.avatar, style: {
+            $0.textAlignment = .center
+            $0.layer.cornerRadius = 16
+            $0.layer.masksToBounds = true
+            $0.font = .systemFont(ofSize: 16, weight: .semibold)
+            $0.textColor = .white
+        }) {
+            view.text = line.avatar.isEmpty ? String(line.name.prefix(1)).uppercased() : line.avatar
+            view.backgroundColor = UIColor(hue: CGFloat(Palette.hue(line.author)), saturation: 0.6, brightness: 0.66, alpha: 1)
+        }
         bubble.frame = m.bubble
         bubble.backgroundColor = line.own ? .outgoing : .incoming
         path(line)
-        sender.frame = m.sender; sender.text = line.name; sender.font = m.small
-        quote.frame = m.quote; quote.font = m.small; quote.text = "   " + line.citation
-        strip.frame = m.quote.isEmpty ? .zero : CGRect(x: m.quote.minX+1, y: m.quote.minY+3, width: 3, height: m.quote.height-6)
+        if let view = label(&sender, in: bubble, frame: m.sender, style: { $0.textColor = .ink }) {
+            view.text = line.name
+            view.font = m.small
+        }
+        if let view = label(&quote, in: bubble, frame: m.quote, style: {
+            $0.numberOfLines = 2
+            $0.textColor = .ink
+            $0.backgroundColor = UIColor.ink.withAlphaComponent(0.10)
+            $0.layer.cornerRadius = 8
+            $0.layer.masksToBounds = true
+        }) {
+            view.font = m.small
+            view.text = "   " + line.citation
+            if strip == nil {
+                let mark = UIView()
+                mark.backgroundColor = .ink
+                mark.layer.cornerRadius = 1.5
+                bubble.addSubview(mark)
+                strip = mark
+            }
+            strip?.isHidden = false
+            strip?.frame = CGRect(x: m.quote.minX+1, y: m.quote.minY+3, width: 3, height: m.quote.height-6)
+        } else {
+            strip?.isHidden = true
+        }
         body.text = line.text; body.font = m.font; body.frame = m.text
         body.numberOfLines = line.attachment ? 2 : 0
         body.lineBreakMode = line.attachment ? .byTruncatingMiddle : .byWordWrapping
@@ -297,27 +332,66 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
             view.text = line.text
             view.textColor = .label
         }
+        if !link { links?.text = nil }
         links?.isHidden = !link
         body.isHidden = link || m.text.isEmpty
-        file.frame = m.file
-        file.image = m.file.isEmpty ? nil : UIImage(systemName: line.photo ? "photo" : "doc.fill")
-        size.frame = m.file.isEmpty ? .zero : CGRect(x: m.text.minX, y: m.text.maxY+1, width: m.text.width, height: m.small.lineHeight+1)
-        size.font = m.small
-        size.text = m.file.isEmpty ? nil : ByteCountFormatter.string(fromByteCount: Int64(line.bytes), countStyle: .file)
-        preview.frame = m.photo
-        preview.isHidden = m.photo.isEmpty
-        if shown != line.source {
-            preview.image = nil
-            shown = line.source
-            if !shown.isEmpty {
-                Pictures.shared.load(shown, name: line.id) { [weak self] image in
-                    if self?.id == line.id && self?.shown == line.source { self?.preview.image = image }
+        if !m.file.isEmpty {
+            if file == nil {
+                let icon = UIImageView()
+                icon.tintColor = .ink
+                icon.contentMode = .scaleAspectFit
+                bubble.addSubview(icon)
+                file = icon
+            }
+            file?.isHidden = false
+            file?.frame = m.file
+            file?.image = UIImage(systemName: line.photo ? "photo" : "doc.fill")
+            let rect = CGRect(x: m.text.minX, y: m.text.maxY+1, width: m.text.width, height: m.small.lineHeight+1)
+            let amount = label(&size, in: bubble, frame: rect) { $0.textColor = .secondaryLabel }
+            amount?.font = m.small
+            amount?.text = ByteCountFormatter.string(fromByteCount: Int64(line.bytes), countStyle: .file)
+        } else {
+            file?.isHidden = true
+            size?.text = nil
+            size?.isHidden = true
+        }
+        if !m.photo.isEmpty {
+            if preview == nil {
+                let picture = UIImageView()
+                picture.contentMode = .scaleAspectFit
+                picture.backgroundColor = .tertiarySystemFill
+                picture.clipsToBounds = true
+                picture.layer.cornerRadius = 12
+                bubble.addSubview(picture)
+                preview = picture
+            }
+            preview?.frame = m.photo
+            preview?.isHidden = false
+            if shown != line.source {
+                preview?.image = nil
+                shown = line.source
+                Pictures.shared.load(shown, name: line.id) { [weak self, id = line.id, source = line.source] image in
+                    if self?.id == id && self?.shown == source { self?.preview?.image = image }
                 }
             }
+        } else {
+            shown = ""
+            preview?.isHidden = true
+            preview?.image = nil
         }
         info.frame = m.info; info.text = m.label; info.font = m.meta
-        receipt.frame = m.receipt; receipt.mark = line.mark
-        receipt.isHidden = !line.own || line.mark.isEmpty
+        if line.own && !line.mark.isEmpty {
+            if receipt == nil {
+                let checks = Checks()
+                bubble.addSubview(checks)
+                receipt = checks
+            }
+            receipt?.frame = m.receipt
+            receipt?.mark = line.mark
+            receipt?.isHidden = false
+        } else {
+            receipt?.isHidden = true
+        }
         accessibilityLabel = [line.own ? "我" : line.name, line.citation, line.text, line.time, line.status]
             .filter { !$0.isEmpty }.joined(separator: "，")
         accessibilityIdentifier = "message." + (line.own ? "sent" : "received")
@@ -330,7 +404,26 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
     }
 
     func containsQuote(_ point: CGPoint) -> Bool {
-        !quote.frame.isEmpty && quote.frame.contains(convert(point, to: bubble))
+        guard let quote, !quote.isHidden else { return false }
+        return quote.frame.contains(convert(point, to: bubble))
+    }
+
+    private func label(_ stored: inout UILabel?, in parent: UIView, frame: CGRect,
+                       style: (UILabel) -> Void) -> UILabel? {
+        guard !frame.isEmpty else {
+            stored?.isHidden = true
+            stored?.text = nil
+            return nil
+        }
+        let view = stored ?? UILabel()
+        if stored == nil {
+            style(view)
+            parent.addSubview(view)
+            stored = view
+        }
+        view.frame = frame
+        view.isHidden = false
+        return view
     }
 
     private func makeLinks() -> UITextView {
@@ -353,6 +446,16 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         let b: CGFloat = line.own && !line.first ? 6 : 18
         let c: CGFloat = line.own ? (line.last ? 11 : 6) : 18
         let d: CGFloat = !line.own ? (line.last ? 11 : 6) : 18
+        let key = (line.own ? 4 : 0) + (line.first ? 2 : 0) + (line.last ? 1 : 0)
+        if #available(iOS 26.0, *) {
+            guard shape != key else { return }
+            shape = key
+            bubble.cornerConfiguration = .corners(topLeftRadius: .fixed(Double(a)), topRightRadius: .fixed(Double(b)),
+                                                   bottomLeftRadius: .fixed(Double(d)), bottomRightRadius: .fixed(Double(c)))
+            return
+        }
+        guard shape != key || corners.frame != bounds else { return }
+        shape = key
         let w = bounds.width, h = bounds.height
         let path = UIBezierPath()
         path.move(to: CGPoint(x: a, y: 0))

@@ -68,6 +68,12 @@ class Package(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "simulator hooks"):
             verify(info, binary()+b"CIPHERCHAT_CASE")
 
+    def test_simulator_residue(self):
+        for marker in (b"SIMCTL_CHILD_", b"test-account.vault", b"Checks/metrics.jsonl",
+                       b"CipherChat.UI.Measure", b"XCTest.framework", b"server.key"):
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "simulator hooks"):
+                verify(info, binary()+marker)
+
     def test_capabilities(self):
         for key, bad in [("UIRequiredDeviceCapabilities", ["arm64", "telephony"]),
                          ("UISupportedInterfaceOrientations", ["UIInterfaceOrientationPortrait"]),

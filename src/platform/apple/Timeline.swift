@@ -32,6 +32,9 @@ struct Timeline: UIViewControllerRepresentable {
         controller.group = client.key.hasPrefix("g/")
         controller.writable = client.writable
         controller.more = client.chat.flag("older")
+#if targetEnvironment(simulator)
+        Probe.render(client.feed.rows.first?.id)
+#endif
         controller.display(client.feed.rows, revision: client.feed.revision, revised: client.feed.revised)
         let detached = client.chat.flag("detached")
         controller.showLatest(!viewport.bottom || detached, count: viewport.arrivals) {
@@ -291,7 +294,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         snapshot.appendItems(index)
         snapshot.reconfigureItems(changed)
         let animate = appended && !reduced && follow && index.count - previous.count < 4 && !list.isDragging
-        source.apply(snapshot, animatingDifferences: animate) { [weak self] in
+        let finish: () -> Void = { [weak self] in
             guard let self else { return }
             self.list.layoutIfNeeded()
             self.applying = false
@@ -299,6 +302,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 #if targetEnvironment(simulator)
             self.list.layoutIfNeeded()
             self.sample(anchor, prepend: prepend, appended: appended)
+            Probe.complete(index.first)
 #endif
             self.report()
             if let pending = self.deferred {
@@ -309,6 +313,15 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
                 self.target = ""
                 self.locate(id)
             }
+        }
+#if targetEnvironment(simulator)
+        Probe.submitted(index.first)
+#endif
+        // 首屏没有旧消息可比较，后续变化继续按稳定标识增量更新。
+        if previous.isEmpty {
+            source.applySnapshotUsingReloadData(snapshot, completion: finish)
+        } else {
+            source.apply(snapshot, animatingDifferences: animate, completion: finish)
         }
     }
 

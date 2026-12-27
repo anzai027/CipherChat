@@ -28,6 +28,14 @@ def inspect(path):
             "tracked model and visible UI phase independently")
     print("Phase medians, model / visible after model in ms",
           *(round(statistics.median(r[k] for r in events), 3) for k in ("model", "visible")))
+    phases = ("model", "view", "prepare", "snapshot", "present")
+    require(all(min(r[k] for k in phases) >= 0 and abs(sum(r[k] for k in phases) - r["ms"]) < 0.01
+                and r["created"] >= 0 and r["updates"] > 0 for r in events),
+            "all phases from selection to visible cells cover each switch")
+    for phase in phases:
+        spans = [r[phase] for r in events]
+        print("Switch phase median/max ms", phase, round(statistics.median(spans), 3), round(max(spans), 3))
+    print("Bubble allocations / configurations", *(sum(r[k] for r in events) for k in ("created", "updates")))
     print("Layout cache hits / misses", *(sum(r[k] for r in events) for k in ("hits", "misses")))
     require(any(r["rows"] >= 60 and r["hits"] > 0 for r in events), "cached geometry served repeated chat")
     require(drags and sum(r["samples"] for r in drags) > 0, "scroll gestures recorded")
@@ -74,7 +82,7 @@ def measure(device, cert):
     restored.order("peer.select", restored.id, lambda x: x["otherTrust"] == "verified")
     metrics = restored.path/"metrics.jsonl"
     try:
-        exercise.test(restored, ["Native/testSwitching"], ["long", "switched"], "switch")
+        exercise.test(restored, ["TranscriptTests", "Native/testSwitching"], ["long", "switched"], "switch")
         row = restored.wait(lambda x: x["peer"] == robin and x["reading"] and x["more"])
         require(row["count"] == 60, "cold start loaded the latest 60 message page")
         restored.order("onpage", "新的地图已经寄出，明天见。", lambda r: r["armed"])
