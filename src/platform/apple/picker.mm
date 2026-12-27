@@ -100,11 +100,13 @@ bool importFile(NSURL *source,const QString &path,qint64 limit) {
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
-    if (!results.count) { self.result(nil,YES); return; }
     NSMutableArray<NSItemProvider *> *items=[NSMutableArray arrayWithCapacity:results.count];
     for (PHPickerResult *item in results) [items addObject:item.itemProvider];
-    [self load:items at:0];
+    // 等系统相册退出后再打开确认面板，防止两个弹层同时呈现。
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (!items.count) { self.result(nil,YES); return; }
+        [self load:items at:0];
+    }];
 }
 
 - (void)load:(NSArray<NSItemProvider *> *)providers at:(NSUInteger)index {

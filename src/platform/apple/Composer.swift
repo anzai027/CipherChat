@@ -8,9 +8,9 @@ struct Composer: View {
     @State private var composing = false
     var key: String
     private var draft: String { route.draft(key).text }
-    private var waiting: Bool { route.pending.values.contains { $0.key == key } }
     private var canSend: Bool {
-        !waiting && !composing && client.key == key && client.writable &&
+        !route.draft(key).waiting && !composing && client.active && route.selection == key &&
+            client.key == key && client.writable &&
             !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var body: some View {
@@ -40,7 +40,7 @@ struct Composer: View {
                         .frame(width: 38, height: 38).background(.thinMaterial, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }
-                .accessibilityLabel("附件")
+                .accessibilityLabel("附件").accessibilityIdentifier("chat.attach")
                 .disabled(!client.chat.flag("attachments") || client.device.flag("busy") ||
                           client.chat.flag("fileBusy") || client.chat.flag("fileRetry"))
                 Editor(text: Binding(get: { route.draft(key).text }, set: { text in
@@ -70,8 +70,7 @@ struct Composer: View {
     private func send() {
         guard canSend else { return }
         guard draft.utf8.count <= 8192 else { client.notify("消息太长，请分成几条发送"); return }
-        let id = UUID().uuidString
-        route.pending[id] = (key, draft)
+        guard let id = client.outbox.begin(route.draft(key), key: key) else { return }
         client.send("send", [draft, id])
     }
 }

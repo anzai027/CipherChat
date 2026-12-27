@@ -5,6 +5,7 @@
 #endif
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSqlDatabase>
@@ -55,6 +56,31 @@ QJsonObject channel(const QVariantMap &values,bool details) {
 
 QVariantMap row(Rows *rows,int i) {
     return rows->data(rows->index(i),Qt::UserRole).toMap();
+}
+
+QJsonObject changed(const QJsonArray &before,const QJsonArray &after) {
+    QHash<QString,QJsonObject> prior;
+    prior.reserve(before.size());
+    for (const auto &value:before) {
+        const auto item=value.toObject();
+        prior.insert(item.value("key").toString(),item);
+    }
+    bool moved=before.size()!=after.size();
+    QJsonArray items;
+    for (qsizetype i=0;i<after.size();++i) {
+        const auto item=after.at(i).toObject();
+        const auto id=item.value("key").toString();
+        if (!moved && before.at(i).toObject().value("key").toString()!=id) moved=true;
+        if (prior.value(id)!=item) items.append(item);
+    }
+    // 置顶或收到来信导致重新排序时，只额外发送标识序列。
+    QJsonObject result{{"items",items}};
+    if (moved) {
+        QJsonArray order;
+        for (const auto &value:after) order.append(value.toObject().value("key"));
+        result["order"]=order;
+    }
+    return result;
 }
 
 QJsonArray list(Rows *rows) {
@@ -326,7 +352,7 @@ QJsonObject Bridge::collect() {
     };
     out["messageInfo"]=pick(panel->property("messageInfo").toMap(),"sent mark group");
     out["targetDetails"]=select("targetDetails","account name avatar username progress state id");
-    out["matches"]=select("matches","sender time body");
+    out["matches"]=select("matches","sender time body id author");
     const auto info=panel->property("security").toMap();
     auto security=pick(info,"client server tls certificate identity archive stock signedAt failed pending");
     if (info.contains("checks")) security["checks"]=person(QJsonValue::fromVariant(info.value("checks")));
@@ -404,8 +430,13 @@ void Bridge::state() {
     timer.stop();
     const auto snapshot=collect();
     QJsonObject delta;
-    for (auto it=snapshot.begin();it!=snapshot.end();++it)
-        if (full || it.value()!=prior.value(it.key())) delta.insert(it.key(),it.value());
+    for (auto it=snapshot.constBegin();it!=snapshot.constEnd();++it) {
+        const auto old=prior.value(it.key());
+        if (!full && it.value()==old) continue;
+        if (!full && it.key()=="inbox" && old.isArray())
+            delta["threads"]=changed(old.toArray(),it.value().toArray());
+        else delta.insert(it.key(),it.value());
+    }
     messages(delta);
     if (!events.isEmpty()) { delta["events"]=events; events={}; }
     if (delta.isEmpty()) return;
@@ -434,7 +465,15 @@ void Bridge::call(const QByteArray &input) {
         return;
     }
     if (!phone || !panel || !failure.isEmpty()) return;
-    if (cmd!="select" && obj.value("key").toString()!=target()) {
+    const auto key=obj.value("key").toString();
+    if (cmd=="send" && (!active || !signedIn || key.isEmpty() || key!=target())) {
+        // 拒绝旧页面的提交时也要解除原草稿的等待状态。
+        if (key.size()<=128 && args.at(1).isString() && args.at(1).toString().size()<=64)
+            add("sent",{args.at(1),false,key});
+        if (active) error("会话已切换，未发送消息");
+        return;
+    }
+    if (cmd!="select" && key!=target()) {
         // 旧页面退出时的可见性通知不能改变新会话的已读状态。
         if (cmd=="reading") return;
         error("会话已切换，请重新操作");
@@ -567,7 +606,11 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
     else if (cmd=="latest") chat.latestHistory();
     else if (cmd=="history") chat.searchHistory(a,flag(1));
     else if (cmd=="hit") {
-        if (!chat.openHit(a,num(1))) error("请刷新搜索结果");
+        const auto index=num(1);
+        const auto match=chat.property("matches").toList().value(index).toMap();
+        // 同一页的结果可能已更新，校验发送者和消息编号后再定位。
+        if (c.isEmpty() || c!=match.value("id").toString() || str(3)!=match.value("author").toString() ||
+            !chat.openHit(a,index)) error("请刷新搜索结果");
     } else if (cmd=="accept" && chat.property("trust")=="new") chat.accept();
     else if (cmd=="replace" && a==peer && flag(1) && chat.property("trust")=="changed") chat.replaceContact(peer);
     else if (cmd=="verify" && !a.isEmpty() && digits==a && flag(1)) chat.verify(a);

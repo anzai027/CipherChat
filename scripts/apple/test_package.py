@@ -1,6 +1,10 @@
 """检查打包器拒绝条件和模拟器原图尺寸，不代替真机验收。"""
 import struct
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from links import check
 from rotate import geometry

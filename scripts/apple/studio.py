@@ -311,6 +311,43 @@ def tools(phone):
     require(True, "lock on real background, no reading, wrong passphrase rejected, original account restored")
 
 
+def picker(device, cert):
+    phone = start(device, "phone", cert, album="picker")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    image = Path("src/network/brand.png").resolve()
+    sim("addmedia", device, str(image))
+    pair(phone)
+    phone.view("thread")
+    exercise.test(phone, ["Native/testFileSheet"], ["menu", "browser"], "files")
+    state = phone.wait(lambda r: not r["working"] and r["pending"] == 0 and r["jobs"] == 0)
+    require(state["count"] == 4, "document picker cancelled with no submission or scratch directory")
+    exercise.test(phone, ["Native/testPhotoSheet"], ["grid", "selected", "review"], "photos")
+    phone.wait(lambda r: r["pending"] == 1 and r["jobs"] == 1 and r["count"] == 4)
+    data = phone.path.parent.parent.resolve()
+    sources = [p for p in data.rglob("scratch/job-*/0/*") if p.is_file() and not p.is_symlink()]
+    require(len(sources) == 1 and sources[0].resolve().is_relative_to(data),
+            "one file pending in a temporary folder inside the app container")
+    source = sources[0]
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    require(digest == hashlib.sha256(image.read_bytes()).hexdigest(), "photo picker returned the exact isolated sample")
+    name = source.name
+    require(not any(c in name for c in "/\\") and name not in (".", ".."), "safe leaf name for sample")
+    phone.order("peer.expect", name, lambda r: not r["otherFound"] and not r["found"])
+    exercise.test(phone, ["Native/testConfirmPhoto"], [], "photo-send")
+    phone.wait(lambda r: not r["working"] and not r["busy"] and r["jobs"] == 0 and r["pending"] == 0 and
+               r["copies"] == 1 and r["otherFound"] and r["mark"] == "read")
+    require(not source.exists(), "temporary photo removed after submission")
+    target = source.parents[3]/"checks"/("received-"+name)
+    require(target.resolve().is_relative_to(data) and not target.exists(), "fresh receiver destination")
+    phone.order("peer.download", name, lambda r: not r["otherBusy"] and target.is_file())
+    require(not target.is_symlink() and target.resolve().is_relative_to(data), "isolated receiver file")
+    require(hashlib.sha256(target.read_bytes()).hexdigest() == digest, "photo decrypted by peer and SHA256 matched "+digest)
+    take(device, "picker-delivered")
+    sim("terminate", device, bundle)
+
+
 def pinyin(device, cert):
     phone = start(device, "phone", cert, album="pinyin")
     port = (phone.path/"port").read_text()
@@ -358,7 +395,7 @@ def run(device, role, operation, cert):
             path = folder(device)
             if (path/"progress").is_file():
                 print("Checkpoints", (path/"progress").read_text()[:500])
-            old.diagnosis({library: "library", pinyin: "pinyin"}.get(operation, role), device)
+            old.diagnosis({library: "library", pinyin: "pinyin", picker: "picker"}.get(operation, role), device)
         finally:
             raise
     finally:
@@ -380,6 +417,11 @@ if __name__ == "__main__":
             run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
+        elif sys.argv[1] == "picker":
+            require(len(phones) >= 3 and phones[-1]["udid"] not in [p["udid"] for p in phones[:2]],
+                    "separate phone for real system pickers")
+            print("Picker on", phones[-1]["name"], flush=True)
+            run(phones[-1]["udid"], "phone", picker, cert)
         elif sys.argv[1] == "library":
             run(phones[0]["udid"], "phone", library, cert)
         elif sys.argv[1] == "pinyin":

@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, pinyin, interaction, release]
+        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, picker, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'cross' }}
+      SCOPE: ${{ inputs.suite || 'review' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -55,7 +55,11 @@ jobs:
             df -h .
           } | tee evidence/host.log
           test "$(uname -m)" = arm64
-          python3 scripts/apple/test_package.py -v 2>&1 | tee evidence/pack-tests.log
+          python3 -I scripts/apple/test_package.py -v 2>&1 | tee evidence/pack-tests.log
+      - name: Build XCTest driver
+        id: driver
+        if: env.SCOPE != 'upgrade'
+        run: python3 -c "import sys; sys.path.insert(0, 'scripts/apple'); import rotate; rotate.prepare()"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: archives
         with:
@@ -105,6 +109,7 @@ jobs:
           bash scripts/apple/host.sh server 2>&1 | tee evidence/loopback.log
           python3 -u scripts/apple/host/check.py 2>&1 | tee evidence/handshake.log
       - name: Build arm64 simulator
+        id: simulator
         run: bash scripts/apple/build.sh simulator 2>&1 | tee evidence/simulator-build.log
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         id: baseline
@@ -127,29 +132,28 @@ jobs:
         if: env.SCOPE == 'personal' || env.SCOPE == 'typing' || env.SCOPE == 'release'
         run: bash scripts/apple/build.sh device 2>&1 | tee evidence/device-build.log
       - name: Upgrade v17 on iPad
-        if: "!cancelled() && steps.baseline.outcome == 'success' && env.SCOPE != 'cross'"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.baseline.outcome == 'success' && env.SCOPE != 'cross'"
         run: python3 -u scripts/apple/studio.py upgrade 2>&1 | tee evidence/upgrade.log
-      - name: Build XCTest driver
-        id: driver
-        if: "!cancelled() && env.SCOPE != 'upgrade' && hashFiles('build/apple/simulator.path') != ''"
-        run: python3 -c "import sys; sys.path.insert(0, 'scripts/apple'); import rotate; rotate.prepare()"
       - name: Upgrade a populated v17 iPhone and talk to native iPad
-        if: "!cancelled() && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && steps.service.outcome == 'success' && env.SCOPE == 'cross'"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && steps.service.outcome == 'success' && env.SCOPE == 'cross'"
         run: python3 -u scripts/apple/cross.py 2>&1 | tee evidence/cross.log
       - name: Measure iPad switching, pagination and scrolling
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/speed.py 2>&1 | tee evidence/speed.log
       - name: Type with the Apple Simplified Chinese Pinyin keyboard
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction' || env.SCOPE == 'typing' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction' || env.SCOPE == 'typing' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py pinyin 2>&1 | tee evidence/pinyin.log
       - name: Check a populated iPhone inbox, real contact request and group navigation
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py library 2>&1 | tee evidence/library.log
+      - name: System photo selection, file cancellation and encrypted delivery
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review')"
+        run: python3 -u scripts/apple/studio.py picker 2>&1 | tee evidence/picker.log
       - name: iPad portrait, landscape, inspector and group
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log
       - name: Fresh install on iPhone
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'typing' || env.SCOPE == 'interaction' || env.SCOPE == 'personal' || env.SCOPE == 'release')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'typing' || env.SCOPE == 'interaction' || env.SCOPE == 'personal' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py phone 2>&1 | tee evidence/phone.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()

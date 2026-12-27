@@ -35,6 +35,9 @@ def inspect(path):
     for phase in phases:
         spans = [r[phase] for r in events]
         print("Switch phase median/max ms", phase, round(statistics.median(spans), 3), round(max(spans), 3))
+    require(events[0]["reused"] == 0 and all(row["reused"] == 1 for row in events[1:]),
+            "one UIKit stream served all twelve iPad selections")
+    print("New cells by switch", [int(row["created"]) for row in events])
     print("Bubble allocations / configurations", *(sum(r[k] for r in events) for k in ("created", "updates")))
     print("Layout cache hits / misses", *(sum(r[k] for r in events) for k in ("hits", "misses")))
     require(any(r["rows"] >= 60 and r["hits"] > 0 for r in events), "cached geometry served repeated chat")
@@ -92,6 +95,13 @@ def measure(device, cert):
         exercise.test(restored, ["Native/testScrolling"], ["measured"], "scroll")
         ready(metrics, lambda value: '"drag"' in value, "display link output")
         inspect(metrics)
+        exercise.test(restored, ["Native/testEarlierSearch"], ["empty", "early", "located", "recent"], "archive")
+        restored.wait(lambda r: r["peer"] == robin and r["reading"] and r["copies"] == 1 and r["found"])
+        require(True, "second search page found message 125 and returned to the latest arrival")
+        restored.order("peer.reading", "on")
+        exercise.test(restored, ["Native/testKeys"], ["composed", "sent", "new", "find"], "keys")
+        restored.order("peer.expect", "Map 425", lambda r: r["otherFound"] and r["copies"] == 1 and r["mark"] == "read")
+        require(True, "keyboard command posted exactly once, independent peer read it")
     finally:
         if metrics.is_file():
             shutil.copyfile(metrics, evidence/"timing.jsonl")

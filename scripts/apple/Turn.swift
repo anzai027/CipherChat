@@ -26,6 +26,38 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testDraftAcknowledgements() throws {
+        let box = Outbox()
+        let first = Draft(), second = Draft()
+        first.text = "在输入中"
+        second.text = "一段新消息"
+        let a = try XCTUnwrap(box.begin(first, key: "g/garden"))
+        let b = try XCTUnwrap(box.begin(second, key: "p/leaf"))
+        XCTAssertNil(box.begin(first, key: "g/garden"))
+        box.finish(a, key: "p/leaf", accepted: true)
+        XCTAssertTrue(first.waiting)
+        box.finish(b, key: "p/leaf", accepted: false)
+        box.finish(a, key: "g/garden", accepted: true)
+        XCTAssertTrue(first.text.isEmpty)
+        XCTAssertEqual(first.sent, 1)
+        XCTAssertEqual(second.text, "一段新消息")
+        XCTAssertEqual(second.sent, 0)
+        XCTAssertFalse(first.waiting || second.waiting)
+        let c = try XCTUnwrap(box.begin(second, key: "p/leaf"))
+        second.text = ""
+        second.text = "一段新消息"
+        box.finish(c, key: "p/leaf", accepted: true)
+        XCTAssertEqual(second.text, "一段新消息")
+        XCTAssertEqual(second.sent, 1)
+        let d = try XCTUnwrap(box.begin(second, key: "p/leaf"))
+        box.clear()
+        box.finish(d, key: "p/leaf", accepted: true)
+        XCTAssertFalse(second.waiting)
+        XCTAssertEqual(second.sent, 1)
+        XCTAssertEqual(second.text, "一段新消息")
+    }
+
+    @MainActor
     func testConversationBoundary() throws {
         let feed = Transcript()
         let a = item(1), b = item(2)
@@ -54,6 +86,17 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(feed.rows.map(\.message), ["0", "1", "2"])
         XCTAssertTrue(feed.apply([:], key: "", reset: true))
         XCTAssertTrue(feed.rows.isEmpty)
+    }
+
+    func testLongResult() {
+        let line = String(repeating: "远方🌳\n", count: 120)
+        let shown = Excerpt.text(line + "Meet 👩🏽‍💻" + line, term: "meet")
+        let text = String(shown.characters)
+        XCTAssertTrue(text.contains("Meet 👩🏽‍💻"))
+        XCTAssertTrue(text.hasPrefix("…") && text.hasSuffix("…"))
+        XCTAssertLessThan(text.count, 120)
+        XCTAssertFalse(text.prefix(through: text.firstIndex(of: "M") ?? text.startIndex).contains("\n"))
+        XCTAssertEqual(String(Excerpt.text("北门见", term: "北门").characters), "北门见")
     }
 
     @MainActor
@@ -154,6 +197,61 @@ final class TranscriptTests: XCTestCase {
         input.text = text
         observer.textViewDidChange(input)
         XCTAssertEqual(draft, text)
+    }
+
+    @MainActor
+    func testThreadOrder() throws {
+        let list = Threads()
+        let a: Fields = ["key": "p/a", "unread": 3, "username": "leaf"]
+        let b: Fields = ["key": "g/b", "unread": 7, "muted": true]
+        let c: Fields = ["key": "p/c", "unread": 1, "pinned": true]
+        XCTAssertTrue(list.replace([a, b]))
+        let first = list.rows[0]
+        let group = list.rows[1]
+        XCTAssertEqual(list.unread, 3)
+        XCTAssertTrue(list.update(["items": [c], "order": ["p/c", "g/b", "p/a"]]))
+        XCTAssertEqual(list.rows.map(\.id), ["p/c", "g/b", "p/a"])
+        XCTAssertTrue(list.rows[1] === group && list.rows[2] === first)
+        XCTAssertEqual(list.unread, 4)
+        var seen = a
+        seen["unread"] = 0
+        XCTAssertFalse(list.update(["items": [seen], "order": ["p/missing", "p/a"]]))
+        XCTAssertFalse(list.update(["items": [seen], "order": ["p/a", "p/a"]]))
+        XCTAssertFalse(list.update(["items": [a, seen]]))
+        XCTAssertFalse(list.update(["items": [["key": "p/other"]]]))
+        XCTAssertEqual(list.unread, 4)
+        XCTAssertEqual(first.badge, 3)
+        XCTAssertTrue(list.update(["items": [seen]]))
+        XCTAssertEqual(list.unread, 1)
+        XCTAssertEqual(first.badge, 0)
+        XCTAssertTrue(list.update(["items": [Fields](), "order": ["p/a"]]))
+        XCTAssertEqual(list.unread, 0)
+        XCTAssertTrue(list.rows.first === first)
+        XCTAssertTrue(list.replace([a]))
+        XCTAssertFalse(list.rows.first === first)
+        XCTAssertTrue(list.replace([]))
+        XCTAssertTrue(list.rows.isEmpty)
+        XCTAssertEqual(list.unread, 0)
+    }
+
+    @MainActor
+    func testThreadCost() throws {
+        let list = Threads()
+        let rows: [Fields] = (0..<2000).map { ["key": "p/" + String($0), "unread": 1] }
+        XCTAssertTrue(list.replace(rows))
+        let other = list.rows[900]
+        let batch: [Fields] = (0..<100).map { i in
+            let update: Fields = ["key": "p/1999", "unread": i % 2, "muted": i % 2 == 1]
+            return ["items": [update]]
+        }
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        measure(metrics: [XCTClockMetric()], options: options) {
+            for patch in batch { XCTAssertTrue(list.update(patch)) }
+        }
+        XCTAssertEqual(list.unread, 1999)
+        XCTAssertEqual(list.rows.count, 2000)
+        XCTAssertTrue(list.rows[900] === other)
     }
 
     @MainActor
@@ -268,6 +366,9 @@ final class Native: XCTestCase {
                 try find(row, "switch-peer").tap()
                 let line = try find(message(app, text), "switch-message")
                 XCTAssertTrue(line.isHittable)
+                for (_, other) in names where text != other {
+                    XCTAssertFalse(message(app, other).exists, "previous channel is still visible")
+                }
                 XCTAssertTrue(app.textViews["chat.input"].firstMatch.isHittable)
                 XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
                 if pass == 0 && name == "robin" { capture("long") }
@@ -338,6 +439,81 @@ final class Native: XCTestCase {
             list.swipeUp()
         }
         capture("measured")
+    }
+
+    @MainActor
+    func testEarlierSearch() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .portrait
+        try find(app.buttons["room.title"].firstMatch, "archive-title").tap()
+        try find(app.buttons["查找聊天记录"].firstMatch, "archive-open").tap()
+        try find(app.navigationBars["查找聊天记录"].firstMatch, "archive-sheet")
+        let fields = app.searchFields.allElementsBoundByIndex
+        let query = try XCTUnwrap(fields.first(where: { $0.isHittable && $0.placeholderValue == "输入关键字" })
+            ?? fields.last(where: { $0.isHittable }))
+        query.tap()
+        try typing(app)
+        query.typeText("125\n")
+        let empty = try find(app.staticTexts["history.empty"].firstMatch, "empty-scan")
+        let more = try find(app.buttons["history.more"].firstMatch, "earlier-page")
+        XCTAssertTrue(more.isHittable)
+        XCTAssertFalse(app.buttons["history.result"].firstMatch.exists)
+        capture("empty")
+        more.tap()
+        let found = try find(app.buttons["history.result"].firstMatch, "early-result")
+        XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(found.label.contains("湖畔 125"))
+        XCTAssertTrue(found.isHittable)
+        capture("early")
+        found.tap()
+        XCTAssertTrue(found.waitForNonExistence(timeout: 6))
+        let line = try find(message(app, "湖畔 125"), "early-message")
+        XCTAssertTrue(line.isHittable)
+        let end = try find(app.buttons["chat.latest"].firstMatch, "early-latest")
+        let map = message(app, "新的地图")
+        XCTAssertFalse(map.exists && map.isHittable)
+        capture("located")
+        end.tap()
+        try find(map, "newest-message")
+        XCTAssertTrue(end.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(map.isHittable)
+        capture("recent")
+    }
+
+    @MainActor
+    func testKeys() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let latest = try find(message(app, "新的地图"), "keys-thread")
+        let input = try find(app.textViews["chat.input"].firstMatch, "keys-input")
+        input.tap()
+        try typing(app)
+        input.typeText("Map 425")
+        XCTAssertEqual(input.value as? String, "Map 425")
+        let send = try find(app.buttons["chat.send"].firstMatch, "keys-send")
+        XCTAssertTrue(send.isEnabled)
+        capture("composed")
+        input.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        let sent = try find(message(app, "Map 425"), "keys-delivered")
+        XCTAssertTrue(sent.isHittable && latest.isHittable)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertNotEqual(input.value as? String, "Map 425")
+        capture("sent")
+        input.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        app.typeKey("n", modifierFlags: .command)
+        try find(app.navigationBars["添加好友"].firstMatch, "shortcut-add")
+        try find(app.textFields.firstMatch, "shortcut-user")
+        capture("new")
+        try find(app.buttons["完成"].firstMatch, "shortcut-done").tap()
+        try find(sent, "shortcut-resume")
+        app.typeKey("f", modifierFlags: .command)
+        let search = try find(app.searchFields.firstMatch, "shortcut-search")
+        XCTAssertTrue(search.isHittable)
+        search.typeText("robin")
+        XCTAssertTrue(app.buttons["thread.leaf"].firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["thread.robin"].firstMatch.isHittable && sent.isHittable)
+        capture("find")
     }
 
     @MainActor
@@ -847,6 +1023,64 @@ final class Native: XCTestCase {
         XCTAssertTrue(sent.isHittable)
         XCTAssertLessThanOrEqual(sent.frame.maxY, input.frame.minY + 2)
         capture("sent")
+    }
+
+    @MainActor
+    func testFileSheet() throws {
+        let app = try screen()
+        try find(app.buttons["thread.robin"].firstMatch, "file-peer").tap()
+        try find(app.buttons["chat.attach"].firstMatch, "file-plus").tap()
+        try find(app.buttons["照片"].firstMatch, "photo-menu")
+        let file = try find(app.buttons["文件"].firstMatch, "file-menu")
+        capture("menu")
+        file.tap()
+        let cancel = try find(named(app, "Cancel|取消|Close|关闭"), "file-cancel")
+        XCTAssertTrue(cancel.isHittable)
+        capture("browser")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["attachments.send"].firstMatch.exists)
+        try find(app.buttons["chat.attach"].firstMatch, "after-cancel")
+    }
+
+    @MainActor
+    func testPhotoSheet() throws {
+        let app = try screen()
+        try find(app.buttons["chat.attach"].firstMatch, "photo-plus").tap()
+        try find(app.buttons["照片"].firstMatch, "open-photos").tap()
+        try find(named(app, "Cancel|取消|Close|关闭"), "photo-opened")
+        let cells = app.collectionViews.cells
+        try find(cells.firstMatch, "photo-grid")
+        capture("grid")
+        let candidates = cells.allElementsBoundByIndex.filter { item in
+            let rect = item.frame
+            return item.isHittable && rect.width > 54 && abs(rect.height - rect.width) < 5
+        }
+        guard let first = candidates.first else {
+            capture("missing-tile")
+            XCTFail("No photo in the picker")
+            return
+        }
+        first.tap()
+        capture("selected")
+        let choose = try find(named(app, "(Add|添加|完成|Done|Select|选择)( [（(]?[0-9]+[）)]?)?"), "photo-choose")
+        XCTAssertTrue(choose.isEnabled && choose.isHittable)
+        choose.tap()
+        let target = try find(app.staticTexts["attachments.recipient"].firstMatch, "review-recipient")
+        XCTAssertTrue(target.label.contains("江野"))
+        let confirm = try find(app.buttons["attachments.send"].firstMatch, "photo-confirmation")
+        XCTAssertTrue(confirm.isEnabled)
+        capture("review")
+    }
+
+    @MainActor
+    func testConfirmPhoto() throws {
+        let app = try screen()
+        let send = try find(app.buttons["attachments.send"].firstMatch, "photo-send")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        try find(app.buttons["chat.attach"].firstMatch, "photo-return")
     }
 
     @MainActor

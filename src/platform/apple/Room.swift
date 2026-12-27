@@ -8,7 +8,7 @@ struct Room: View {
     let channel: String
     let session: Int
     var pane: Bool
-    @State private var viewport = Viewport()
+    let viewport: Viewport
     @State private var visible = false
     @State private var dragging = false
     @State private var step: Int? = 0
@@ -45,15 +45,17 @@ struct Room: View {
             }
             ZStack(alignment: .bottomTrailing) {
                 Paper(style: client.device.int("wallpaper"))
-                Timeline(client: client, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
+                Timeline(client: client, channel: channel, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
                     .record("timeline")
                 EmptyRoom(client: client)
             }
-            if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers() }
-            bottom
+            if client.key == channel {
+                if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers().id(channel) }
+                bottom.id(channel)
+            }
         }
         .onDrop(of: [.data, .image, .fileURL], isTargeted: $dragging) { items in
-            guard client.key == route.selection, client.writable, !client.device.flag("busy"),
+            guard client.key == channel, client.key == route.selection, client.writable, !client.device.flag("busy"),
                   client.chat.flag("attachments"), !client.chat.flag("fileBusy"),
                   !client.chat.flag("fileRetry") else {
                 client.notify("请先确认收件人身份，或等当前传输完成")
@@ -77,12 +79,12 @@ struct Room: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { title }
+        .toolbar { if client.key == channel { title } }
         .onAppear { visible = true }
         .onDisappear { visible = false; watch(false) }
         .onChange(of: watching, initial: true) { _, shown in watch(shown) }
-        .onChange(of: client.sent) { _, id in
-            if !id.isEmpty, client.destination == channel, route.selection == channel { viewport.last += 1 }
+        .onChange(of: route.draft(channel).sent) { _, _ in
+            if client.key == channel, route.selection == channel { viewport.last += 1 }
         }
         .confirmationDialog("在本机删除此消息？", isPresented: Binding(
             get: { viewport.erase != nil }, set: { if !$0 { viewport.erase = nil } }
@@ -166,7 +168,7 @@ struct Room: View {
         }
     }
     private func choose(_ action: Choice, line: Line) {
-        guard route.selection == client.key && client.key + "/" + line.author + "/" + line.message == line.id else { return }
+        guard channel == client.key, route.selection == client.key && client.key + "/" + line.author + "/" + line.message == line.id else { return }
         switch action {
         case .copy: client.send("copy", [line.text]); client.notify("已复制，剪贴板将在一分钟后清除")
         case .reply:
@@ -249,9 +251,14 @@ private struct AttachmentReview: View {
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.int("bytes")), countStyle: .file))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
-                        } icon: { Image(systemName: "doc.fill").foregroundStyle(Color.jade) }
+                        } icon: {
+                            let image = ["jpg", "jpeg", "heic", "png"].contains((file.str("name") as NSString).pathExtension.lowercased())
+                            Image(systemName: image ? "photo" : "doc.fill").foregroundStyle(Color.jade)
+                        }
                     }
-                } header: { Text("发送给「\(client.title)」") } footer: {
+                } header: {
+                    Text("发送给「\(client.title)」").accessibilityIdentifier("attachments.recipient")
+                } footer: {
                     let bytes = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
                     Text("共 \(files.count) 个附件，\(bytes)。将按所示顺序逐个加密发送。")
                 }

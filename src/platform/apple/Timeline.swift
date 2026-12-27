@@ -7,6 +7,7 @@ enum Choice {
 
 @MainActor @Observable
 final class Viewport {
+    @ObservationIgnored weak var owner: Stream?
     var presented = false
     var bottom = true
     var arrivals = 0
@@ -19,14 +20,16 @@ final class Viewport {
 
 struct Timeline: UIViewControllerRepresentable {
     let client: Client
+    let channel: String
     let viewport: Viewport
     let reduced: Bool
     let onChoice: (Choice, Line) -> Void
     func makeUIViewController(context: Context) -> Stream { Stream() }
     func updateUIViewController(_ controller: Stream, context: Context) {
-        controller.older = { client.send("older") }
+        controller.bind(viewport)
+        guard channel == client.key else { return }
+        controller.older = { if client.key == channel { client.send("older") } }
         controller.onChoice = onChoice
-        controller.viewport = viewport
         controller.reduced = reduced
         controller.geometry = client.geometry
         controller.group = client.key.hasPrefix("g/")
@@ -38,6 +41,7 @@ struct Timeline: UIViewControllerRepresentable {
         controller.display(client.feed.rows, revision: client.feed.revision, revised: client.feed.revised)
         let detached = client.chat.flag("detached")
         controller.showLatest(!viewport.bottom || detached, count: viewport.arrivals) {
+            guard client.key == channel else { return }
             if detached { client.send("latest") }
             viewport.last += 1
         }
@@ -45,7 +49,7 @@ struct Timeline: UIViewControllerRepresentable {
         if !client.focusID.isEmpty {
             let id = client.focusID
             DispatchQueue.main.async { [weak controller] in
-                guard client.focusID == id, let controller else { return }
+                guard client.key == channel, client.focusID == id, let controller, controller.viewport === viewport else { return }
                 controller.locate(id)
                 client.focusID = ""
             }
@@ -54,7 +58,7 @@ struct Timeline: UIViewControllerRepresentable {
 }
 
 final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
-    var viewport: Viewport?
+    private(set) var viewport: Viewport?
     var older: (() -> Void)?
     var onChoice: ((Choice, Line) -> Void)?
     var group = false
@@ -79,6 +83,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private var settling = false
     private var request = ""
     private var applying = false
+    private var replacing = true
     private var deferred: ([Line], Int)?
     private var visible = false
     private var target = ""
@@ -152,6 +157,35 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         }
     }
 
+    func bind(_ page: Viewport) {
+        guard viewport !== page else { return }
+        loadViewIfNeeded()
+#if targetEnvironment(simulator)
+        Probe.binding(reusing: viewport != nil)
+        probe.end()
+#endif
+        // 每次选择都换一份阅读状态，旧的快照完成前不能显示或操作旧内容。
+        replacing = true
+        viewport = page
+        page.owner = self
+        initial = nil
+        deferred = nil
+        request = ""
+        target = ""
+        last = 0
+        follow = true
+        settling = false
+        onChoice = nil
+        older = nil
+        onLatest = nil
+        more = false
+        latest.isHidden = true
+        list.alpha = 0
+        list.accessibilityElementsHidden = true
+        list.isUserInteractionEnabled = false
+        list.stopScrollingAndZooming()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         visible = true
@@ -168,11 +202,12 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        let page = viewport
         let anchor = isViewLoaded ? freeze() : nil
         super.viewWillTransition(to: size, with: coordinator)
         guard let anchor else { return }
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            guard let self, !self.applying, !self.follow, !self.list.isDragging else { return }
+            guard let self, self.viewport === page, !self.applying, !self.follow, !self.list.isDragging else { return }
             self.list.layoutIfNeeded()
             self.restore(anchor)
         }
@@ -190,7 +225,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
             display(next.0, revision: next.1)
             return
         }
-        if !applying {
+        if !applying && !replacing {
             if width {
                 list.layoutIfNeeded()
                 updateVisible()
@@ -240,15 +275,23 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 
     func display(_ rows: [Line], revision next: Int, revised: Range<Int>? = nil) {
         loadViewIfNeeded()
-        guard revision != next else { return }
+        guard replacing || revision != next else { return }
         // 等到窗口给出实际宽度再排版，避免先按零宽度量一遍整页。
-        if revision == -1 && (list.bounds.width <= 1 || list.bounds.height <= 1) {
+        if replacing && (list.bounds.width <= 1 || list.bounds.height <= 1) {
             initial = (rows, next)
             return
         }
         initial = nil
         guard !applying else { deferred = (rows, next); return }
-        if next == revision &+ 1, let range = revised, ids.count == rows.count,
+        let opening = replacing
+        if opening {
+            replacing = false
+            ids.removeAll(keepingCapacity: true)
+            values.removeAll(keepingCapacity: true)
+            sizes.removeAll(keepingCapacity: true)
+            layout.invalidateLayout()
+        }
+        if !opening, next == revision &+ 1, let range = revised, ids.count == rows.count,
            range.allSatisfy({ ids[$0] == rows[$0].id }) {
             let anchor = freeze()
             var resize = false
@@ -280,14 +323,17 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         if prepend { request = "" }
         if !follow && appended {
             let count = rows.suffix(index.count - previous.count).filter { !$0.own }.count
-            DispatchQueue.main.async { [weak self] in self?.viewport?.arrivals += count }
+            let page = viewport
+            DispatchQueue.main.async { [weak self] in
+                if self?.viewport === page { page?.arrivals += count }
+            }
         }
         values = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         ids = index
         revision = next
         for id in changed { sizes.removeValue(forKey: id) }
         if sizes.count > index.count + 64 { sizes = sizes.filter { values[$0.key] != nil } }
-        if index == previous && changed.isEmpty { return }
+        if !opening && index == previous && changed.isEmpty { return }
         applying = true
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
         snapshot.appendSections([0])
@@ -296,9 +342,23 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let animate = appended && !reduced && follow && index.count - previous.count < 4 && !list.isDragging
         let finish: () -> Void = { [weak self] in
             guard let self else { return }
+            if self.replacing {
+                self.applying = false
+                if let pending = self.deferred {
+                    self.deferred = nil
+                    self.display(pending.0, revision: pending.1)
+                }
+                return
+            }
             self.list.layoutIfNeeded()
             self.applying = false
             self.restore(anchor)
+            if opening {
+                self.list.layoutIfNeeded()
+                self.list.alpha = 1
+                self.list.isUserInteractionEnabled = true
+                self.list.accessibilityElementsHidden = false
+            }
 #if targetEnvironment(simulator)
             self.list.layoutIfNeeded()
             self.sample(anchor, prepend: prepend, appended: appended)
@@ -420,12 +480,19 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     private func report() {
+        guard let page = viewport, !replacing, list.alpha > 0 else { return }
         let end = follow && !settling
         DispatchQueue.main.async { [weak self] in
-            guard let self, (self.follow && !self.settling) == end else { return }
+            guard let self, self.viewport === page, page.owner === self, !self.replacing,
+                  self.list.alpha > 0, (self.follow && !self.settling) == end else { return }
             let shown = self.visible && self.list.window != nil && self.list.bounds.height > 0
 #if targetEnvironment(simulator)
-            if shown, let id = self.ids.first, !self.list.indexPathsForVisibleItems.isEmpty {
+            if Probe.enabled, shown, let id = self.ids.first, self.list.visibleCells.contains(where: { view in
+                guard let cell = view as? Bubble, cell.window != nil,
+                      let path = self.list.indexPath(for: cell) else { return false }
+                return cell.frame.intersects(self.list.bounds) && self.source.itemIdentifier(for: path) == cell.id &&
+                    self.values[cell.id] != nil
+            }) {
                 Probe.ready(id, count: self.ids.count)
             }
 #endif
@@ -436,7 +503,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     func scrollViewDidScroll(_ scroll: UIScrollView) {
-        guard !applying && (scroll.isDragging || scroll.isDecelerating || scroll.isTracking) else { return }
+        guard !replacing && !applying && (scroll.isDragging || scroll.isDecelerating || scroll.isTracking) else { return }
         let end = scroll.contentSize.height - scroll.bounds.height - scroll.contentOffset.y <= 36
         if end != follow || settling {
             settling = false

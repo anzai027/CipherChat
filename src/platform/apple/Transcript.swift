@@ -8,6 +8,26 @@ struct Picture: Identifiable {
     var id: String { path }
 }
 
+enum Excerpt {
+    static func text(_ body: String, term: String) -> AttributedString {
+        guard !term.isEmpty, let match = body.range(of: term, options: .caseInsensitive) else {
+            return AttributedString(String(body.prefix(140)))
+        }
+        // 让长消息里的命中词出现在前几行，同时保留整段原文供跳转。
+        let start = body.index(match.lowerBound, offsetBy: -16, limitedBy: body.startIndex) ?? body.startIndex
+        let end = body.index(match.upperBound, offsetBy: 90, limitedBy: body.endIndex) ?? body.endIndex
+        let excerpt = String(body[start..<match.lowerBound]).replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        var result = AttributedString((start == body.startIndex ? "" : "…") + excerpt)
+        var word = AttributedString(String(body[match]))
+        word.backgroundColor = Color.yellow.opacity(0.35)
+        word.font = Font.body.bold()
+        result.append(word)
+        result.append(AttributedString(String(body[match.upperBound..<end]) + (end == body.endIndex ? "" : "…")))
+        return result
+    }
+}
+
 struct Line: Identifiable {
     let id: String
     let message: String

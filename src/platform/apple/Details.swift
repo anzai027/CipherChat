@@ -234,42 +234,56 @@ struct History: View {
     @State private var term = ""
     var body: some View {
         List {
-            if client.chat.flag("looking") { ProgressView("正在查找") }
-            else if client.chat.flag("searchFailed") { Text("查找失败，请重试") }
-            else if !term.isEmpty && term == query {
-                let results = client.hits
-                ForEach(results.indices, id: \.self) { index in
-                    let row = results[index]
-                    Button {
-                        client.focusID = ""
-                        client.send("hit", [term, index])
-                        route.sheet = nil
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(row.str("sender")).font(.headline)
-                                Spacer()
-                                Text(row.str("time")).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Text(row.str("body")).lineLimit(3)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .foregroundStyle(.primary)
-                        .contentShape(Rectangle())
-                    }.accessibilityIdentifier("history.result")
-                }
-                if results.isEmpty { Text("本页没有匹配的消息").foregroundStyle(.secondary) }
-                if client.chat.flag("moreMatches") {
-                    Button("继续查找更早的记录") { client.send("history", [term, true]) }
-                }
+            if query.utf16.count > 256 { Text("关键字太长，请缩短后重试").foregroundStyle(.secondary) }
+            else if client.chat.flag("looking") { ProgressView("正在查找") }
+            else if !term.isEmpty && term == query && client.chat.str("keyword") == term {
+                if client.chat.flag("searchFailed") { Text("查找失败，请重试") }
+                else { matches }
+            } else if query.isEmpty {
+                Label("在本机会话中查找消息或文件名", systemImage: "text.magnifyingglass")
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("查找聊天记录")
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "输入关键字")
+        .autocorrectionDisabled()
         .onSubmit(of: .search) {
+            guard !client.chat.flag("looking") else { return }
             term = query.trimmingCharacters(in: .whitespacesAndNewlines)
             query = term
-            if !term.isEmpty { client.send("history", [term, false]) }
+            if !term.isEmpty && term.utf16.count <= 256 { client.send("history", [term, false]) }
+        }
+    }
+
+    @ViewBuilder private var matches: some View {
+        let results = client.hits
+        ForEach(results.indices, id: \.self) { index in
+            let row = results[index]
+            Button {
+                client.focusID = ""
+                client.send("hit", [term, index, row.str("id"), row.str("author")])
+                route.sheet = nil
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(row.str("sender")).font(.headline)
+                        Spacer()
+                        Text(row.str("time")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(Excerpt.text(row.str("body"), term: term)).lineLimit(4)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
+            }.accessibilityIdentifier("history.result")
+        }
+        if results.isEmpty {
+            Text(client.chat.flag("moreMatches") ? "本页没有匹配的消息" : "没有更多匹配的消息")
+                .foregroundStyle(.secondary).accessibilityIdentifier("history.empty")
+        }
+        if client.chat.flag("moreMatches") {
+            Button("继续查找更早的记录") { client.send("history", [term, true]) }
+                .accessibilityIdentifier("history.more")
         }
     }
 }

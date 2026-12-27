@@ -30,6 +30,7 @@ final class Probe: NSObject {
     private static var rendering: CFTimeInterval?
     private static var applying: CFTimeInterval?
     private static var displayed: CFTimeInterval?
+    private static var reused = false
     private static var made = 0
     private static var updates = 0
     private static var hits = 0
@@ -72,6 +73,7 @@ final class Probe: NSObject {
         rendering = nil
         applying = nil
         displayed = nil
+        reused = false
         made = 0
         updates = 0
         hits = 0
@@ -101,6 +103,11 @@ final class Probe: NSObject {
         displayed = CACurrentMediaTime()
     }
 
+    static func binding(reusing value: Bool) {
+        guard enabled, pending != nil else { return }
+        reused = value
+    }
+
     static func cell(created: Bool) {
         guard enabled, applying != nil, pending != nil else { return }
         if created { made += 1 } else { updates += 1 }
@@ -122,7 +129,7 @@ final class Probe: NSObject {
             "view": 1000 * (render - model), "prepare": 1000 * (submitted - render),
             "snapshot": 1000 * (complete - submitted), "present": 1000 * (now - complete),
             "updates": Double(updates), "created": Double(made), "recorded": 1,
-            "hits": Double(hits), "misses": Double(misses)
+            "hits": Double(hits), "misses": Double(misses), "reused": reused ? 1 : 0
         ]
         record("layout", phases)
     }

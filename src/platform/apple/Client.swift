@@ -1,21 +1,6 @@
 import SwiftUI
 import Observation
 
-struct ThreadItem: Identifiable {
-    let id: String
-    let row: Fields
-    init(_ value: Fields) {
-        id = value.str("key")
-        row = value
-    }
-    var room: Bool { id.hasPrefix("g/") }
-    var peer: String { String(id.dropFirst(2)) }
-    var name: String {
-        let name = row.str("name")
-        return name.isEmpty ? (room ? "群聊" : row.str("username")) : name
-    }
-}
-
 @MainActor @Observable
 final class Client {
     var ready = false
@@ -25,7 +10,8 @@ final class Client {
     var device = Fields()
     var chat = Fields()
     var profile = Fields()
-    var inbox = [ThreadItem]()
+    let threads = Threads()
+    var inbox: [ThreadItem] { threads.rows }
     var people = [Fields]()
     var friends = [Fields]()
     var contact = Fields()
@@ -41,9 +27,7 @@ final class Client {
     var digits = ""
     var qr = ""
     var compared = ""
-    var ticket = ""
-    var sent = ""
-    var destination = ""
+    let outbox = Outbox()
     var focusID = ""
     var preview: Picture?
     let geometry = Geometry()
@@ -131,9 +115,7 @@ final class Client {
             preview = nil
             created = ""
             focusID = ""
-            ticket = ""
-            sent = ""
-            destination = ""
+            if data.int("epoch") != epoch { outbox.clear() }
             alert = ""
             probe = ""
         }
@@ -162,7 +144,14 @@ final class Client {
         }
         if reset || data["profile"] != nil { profile = data.row("profile") }
         if reset || data["key"] != nil { key = data.str("key") }
-        if reset || data["inbox"] != nil { inbox = data.rows("inbox").map(ThreadItem.init) }
+        if reset || data["inbox"] != nil {
+            if !threads.replace(data.rows("inbox")) {
+                _ = threads.replace([])
+                notify("会话列表有误，请重新连接")
+            }
+        } else if data["threads"] != nil && !threads.update(data.row("threads")) {
+            send("refresh")
+        }
         if reset || data["people"] != nil { people = data.rows("people") }
         if reset || data["photos"] != nil { photos = data.row("photos") }
         if reset || data["requests"] != nil { requests = data.rows("requests") }
@@ -182,11 +171,9 @@ final class Client {
             case "saved": saved = true
             case "room": created = text
             case "sent":
-                if args.count == 3, args[1] as? Bool == true, let target = args[2] as? String {
-                    destination = target
-                    sent = text
+                if args.count == 3, let ok = args[1] as? Bool, let target = args[2] as? String {
+                    outbox.finish(text, key: target, accepted: ok)
                 }
-                ticket = text
             case "qr", "compared":
                 guard args.count == 3, text == chat.str("peer"), args[1] as? String == digits, !digits.isEmpty else { continue }
                 if event.str("type") == "qr" { qr = args[2] as? String ?? "" }

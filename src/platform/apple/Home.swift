@@ -17,17 +17,13 @@ enum Sheet: String, Identifiable {
 }
 
 @MainActor @Observable
-final class Draft {
-    var text = ""
-}
-
-@MainActor @Observable
 final class Route {
     var place = Place.chats
     var path = [String]()
     var sheet: Sheet?
     var inspector = false
     var find = 0
+    private(set) var viewport = Viewport()
     // 草稿按会话订阅，输入一个字只更新输入框和对应的侧栏行。
     @ObservationIgnored private var drafts = [String: Draft]()
     func draft(_ key: String) -> Draft {
@@ -37,7 +33,6 @@ final class Route {
         return value
     }
     var selection: String { path.last ?? "" }
-    var pending: [String: (key: String, text: String)] = [:]
     func show(_ value: String, using client: Client) {
         guard value.count > 2, client.online else { return }
         sheet = nil
@@ -47,6 +42,7 @@ final class Route {
         Probe.opening(value)
 #endif
         client.send("select", [String(value.dropFirst(2)), value.hasPrefix("g/")])
+        viewport = Viewport()
         path = [value]
     }
     func step(_ delta: Int, using client: Client) {
@@ -63,7 +59,7 @@ struct Home: View {
     @Environment(Client.self) private var client
     @Environment(\.horizontalSizeClass) private var horizontal
     private var incoming: Int { client.requests.filter { $0.flag("incoming") }.count }
-    private var unread: Int { client.inbox.reduce(0) { $0 + ($1.row.flag("muted") ? 0 : $1.row.int("unread")) } }
+    private var unread: Int { client.threads.unread }
 
     var body: some View {
         GeometryReader { frame in
@@ -76,7 +72,7 @@ struct Home: View {
                 }
             }
             .environment(route)
-            .overlay(alignment: .top) { shortcuts }
+            .overlay(alignment: .top) { shortcuts(wide: wide) }
             .sheet(item: $route.sheet) { sheet in
                 NavigationStack {
                     destination(sheet)
@@ -91,12 +87,6 @@ struct Home: View {
             }
             .onChange(of: client.created) { _, room in
                 if !room.isEmpty { route.show("g/" + room, using: client); client.created = "" }
-            }
-            .onChange(of: client.ticket) { _, id in
-                if let draft = route.pending.removeValue(forKey: id), client.sent == id,
-                   route.draft(draft.key).text == draft.text {
-                    route.draft(draft.key).text = ""
-                }
             }
         }
     }
@@ -181,7 +171,13 @@ struct Home: View {
                             }.frame(maxWidth: 330).padding(.horizontal, 28)
                         }
                     } else {
-                        room(route.selection, pane: width >= 1080)
+                        // 分栏只替换消息内容，保留 UIKit 列表和可复用的单元。
+                        let ready = route.selection == client.key
+                        Room(channel: route.selection, session: client.epoch, pane: width >= 1080, viewport: route.viewport)
+                            .disabled(!ready)
+                            .accessibilityHidden(!ready)
+                            .opacity(ready ? 1 : 0)
+                            .overlay { if !ready { waiting } }
                     }
                 }
                 if width >= 1080 && route.inspector && !route.selection.isEmpty && route.selection == client.key {
@@ -204,19 +200,27 @@ struct Home: View {
         }.navigationSplitViewStyle(.balanced)
     }
 
-    @ViewBuilder private func room(_ key: String, pane: Bool = false) -> some View {
+    @ViewBuilder private func room(_ key: String) -> some View {
         if key == client.key {
-            Room(channel: key, session: client.epoch, pane: pane).id(key)
-        } else if client.online {
+            Room(channel: key, session: client.epoch, pane: false, viewport: route.viewport).id(key)
+        } else { waiting }
+    }
+
+    @ViewBuilder private var waiting: some View {
+        if client.online {
             ProgressView("正在打开会话")
         } else {
             ContentUnavailableView("连接已中断", systemImage: "wifi.exclamationmark")
         }
     }
 
-    private var shortcuts: some View {
+    private func shortcuts(wide: Bool) -> some View {
         HStack {
-            Button("查找会话") { route.place = .chats; route.path = []; route.find += 1 }.keyboardShortcut("f")
+            Button("查找会话") {
+                route.place = .chats
+                if !wide { route.path = [] }
+                route.find += 1
+            }.keyboardShortcut("f")
             Button("添加好友") { route.sheet = .add }.keyboardShortcut("n")
             Button("新建群聊") { route.sheet = .group }.keyboardShortcut("n", modifiers: [.command, .shift])
             Button("下一个会话") { route.step(1, using: client) }.keyboardShortcut(.downArrow, modifiers: [.option])
