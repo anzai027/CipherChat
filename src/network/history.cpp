@@ -181,6 +181,35 @@ QVariantMap History::page(const QString &peer,qint64 before,const QString &searc
     return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
 }
 
+bool History::erase(const QString &peer,const QString &id,const QString &author,bool group) {
+    if (!active || !uuid(peer) || !uuid(id) || !uuid(author)) return false;
+    const bool own=author==owner.toString(QUuid::WithoutBraces);
+    QSqlQuery query(db);
+    if (!group) {
+        if (!own && author!=peer) return false;
+        query.prepare("DELETE FROM history WHERE peer=? AND message=? AND mine=? "
+                      "AND (mine=0 OR progress NOT IN (0,1))");
+        query.addBindValue(peer);
+        query.addBindValue(id);
+        query.addBindValue(own);
+        return query.exec() && query.numRowsAffected()==1;
+    }
+    if (!db.transaction()) return false;
+    // 保留去重键，只有终态群发才能清理本机正文。
+    query.prepare("UPDATE room_history SET hidden=1,seen=1,cipher=CASE WHEN ? THEN cipher ELSE X'' END "
+                  "WHERE room=? AND message=? AND sender=? AND hidden=0 "
+                  "AND NOT EXISTS(SELECT 1 FROM room_delivery d WHERE d.seq=room_history.seq AND d.state IN (0,1))");
+    query.addBindValue(own);
+    query.addBindValue(peer);
+    query.addBindValue(id);
+    query.addBindValue(author);
+    const bool ok=query.exec() && query.numRowsAffected()==1;
+    query.finish();
+    if (ok && (!own || groupScrub(peer,id)) && db.commit()) return true;
+    db.rollback();
+    return false;
+}
+
 bool History::clear(const QString &peer) {
     QSqlQuery query(db);
     query.prepare("DELETE FROM history WHERE peer=?");

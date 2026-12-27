@@ -29,6 +29,9 @@ jobs:
           mkdir -p evidence
           echo "$GITHUB_SHA" > evidence/source.txt
           xcrun swiftc -frontend -parse src/platform/apple/*.swift
+          xcrun swiftc -parse-as-library -typecheck -swift-version 5 -target arm64-apple-ios18.0-simulator \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -import-objc-header src/platform/apple/Core.h \
+            src/platform/apple/*.swift 2>&1 | tee evidence/swift.log
           python3 -m compileall -q scripts/apple
           {
             uname -m
@@ -81,7 +84,10 @@ jobs:
           path: build/apple/products
           key: apple-xcode26.6-products-131f3b147d43402db7a65b37198cb94378d0b1b137c36925252675ef7f27f288
           fail-on-cache-miss: true
+      - name: Build unsigned personal device IPA
+        run: bash scripts/apple/build.sh device 2>&1 | tee evidence/device-build.log
       - name: Upgrade v17 on iPad
+        if: "!cancelled() && steps.baseline.outcome == 'success'"
         run: python3 -u scripts/apple/studio.py upgrade 2>&1 | tee evidence/upgrade.log
       - name: Fresh install on iPhone
         if: "!cancelled() && hashFiles('build/apple/simulator.path') != ''"

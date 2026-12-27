@@ -1,31 +1,196 @@
 import SwiftUI
 
+enum Place: String, Hashable, CaseIterable {
+    case chats = "聊天", people = "联系人", settings = "设置"
+    var symbol: String {
+        switch self {
+        case .chats: return "bubble.left.and.bubble.right"
+        case .people: return "person.2"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+enum Sheet: String, Identifiable {
+    case add, group, profile, security, lock, details, verify, history, invite, rename, attachment, message
+    var id: String { rawValue }
+}
+
+@MainActor @Observable
+final class Route {
+    var place = Place.chats
+    var path = [String]()
+    var sheet: Sheet?
+    var inspector = false
+    var find = 0
+    var drafts = [String: String]()
+    var selection: String { path.last ?? "" }
+    var pending: [String: (key: String, text: String)] = [:]
+    func show(_ value: String, using client: Client) {
+        guard value.count > 2, client.online else { return }
+        sheet = nil
+        place = .chats
+        guard value != selection || client.key != value else { return }
+        client.send("select", [String(value.dropFirst(2)), value.hasPrefix("g/")])
+        path = [value]
+    }
+    func step(_ delta: Int, using client: Client) {
+        let rows = client.inbox
+        guard !rows.isEmpty else { return }
+        let index = rows.firstIndex { $0.id == selection } ?? (delta == 1 ? -1 : 0)
+        show(rows[(index + delta + rows.count) % rows.count].id, using: client)
+    }
+}
+
 struct Home: View {
+    @State private var route = Route()
     @Environment(Client.self) private var client
-    @State private var search = ""
+    @Environment(\.horizontalSizeClass) private var horizontal
+    private var incoming: Int { client.requests.filter { $0.flag("incoming") }.count }
+
     var body: some View {
+        GeometryReader { frame in
+            let wide = horizontal == .regular && frame.size.width >= 700
+            Group {
+                if wide {
+                    split(frame.size.width)
+                } else {
+                    compact
+                }
+            }
+            .environment(route)
+            .overlay(alignment: .top) { shortcuts }
+            .sheet(item: $route.sheet) { sheet in
+                NavigationStack {
+                    destination(sheet)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { route.sheet = nil }
+                            }
+                        }
+                        .overlay(alignment: .top) { Banner() }
+                }.environment(route)
+            }
+            .onChange(of: client.created) { _, room in
+                if !room.isEmpty { route.show("g/" + room, using: client); client.created = "" }
+            }
+            .onChange(of: client.ticket) { _, id in
+                if let draft = route.pending.removeValue(forKey: id), client.sent == id,
+                   route.drafts[draft.key] == draft.text {
+                    route.drafts[draft.key] = nil
+                }
+            }
+        }
+    }
+
+    private var compact: some View {
+        TabView(selection: $route.place) {
+            Tab(Place.chats.rawValue, systemImage: Place.chats.symbol, value: Place.chats) {
+                NavigationStack(path: $route.path) {
+                    Inbox().navigationDestination(for: String.self) { key in
+                        room(key).toolbar(.hidden, for: .tabBar)
+                    }
+                }
+            }
+            Tab(Place.people.rawValue, systemImage: Place.people.symbol, value: Place.people) {
+                NavigationStack { Directory() }
+            }.badge(incoming)
+            Tab(Place.settings.rawValue, systemImage: Place.settings.symbol, value: Place.settings) {
+                NavigationStack { Settings() }
+            }
+        }
+    }
+
+    private func split(_ width: CGFloat) -> some View {
         NavigationSplitView {
-            List(client.inbox.filter { search.isEmpty || $0.name.localizedStandardContains(search) }) { item in
-                VStack(alignment: .leading) {
-                    Text(item.name).font(.headline)
-                    Text(item.row.str("preview")).lineLimit(1).foregroundStyle(.secondary)
+            Group {
+                switch route.place {
+                case .chats: Inbox(wide: true)
+                case .people: Directory()
+                case .settings: Settings()
                 }
             }
-            .listStyle(.plain).navigationTitle("聊天")
-            .searchable(text: $search, prompt: "搜索会话")
-            .toolbar {
-                Button("退出登录", systemImage: "rectangle.portrait.and.arrow.right") {
-                    client.send("logout")
-                }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 0) {
+                    ForEach(Place.allCases, id: \.self) { screen in
+                        Button { route.place = screen } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: screen.symbol).font(.title3)
+                                Text(screen.rawValue).font(.caption2)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(route.place == screen ? Color.jade : .secondary)
+                        .hoverEffect(.highlight)
+                        .accessibilityAddTraits(route.place == screen ? .isSelected : [])
+                    }
+                }.padding(.horizontal, 8).background(.bar)
             }
-            .overlay {
-                if client.inbox.isEmpty {
-                    ContentUnavailableView("暂无会话", systemImage: "bubble.left.and.bubble.right")
-                }
-            }
-            .record("inbox")
+            .navigationSplitViewColumnWidth(min: 278, ideal: min(348, width * 0.34), max: 420)
         } detail: {
-            ContentUnavailableView("选择一个会话", systemImage: "text.bubble")
+            NavigationStack {
+                if route.selection.isEmpty {
+                    VStack(spacing: 20) {
+                        Brand(size: 70)
+                        Text("选择一个会话").font(.title2.weight(.semibold))
+                        Button("发起对话", systemImage: "square.and.pencil") { route.sheet = .add }
+                            .buttonStyle(.bordered)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemGroupedBackground))
+                } else {
+                    room(route.selection)
+                }
+            }
+            .inspector(isPresented: $route.inspector) {
+                NavigationStack {
+                    Details()
+                        .inspectorColumnWidth(min: 280, ideal: 306, max: 380)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { route.inspector = false }
+                            }
+                        }
+                }
+            }
+        }.navigationSplitViewStyle(.balanced)
+    }
+
+    @ViewBuilder private func room(_ key: String) -> some View {
+        if key == client.key {
+            Room().id(key)
+        } else if client.online {
+            ProgressView("正在打开会话")
+        } else {
+            ContentUnavailableView("连接已中断", systemImage: "wifi.exclamationmark")
+        }
+    }
+
+    private var shortcuts: some View {
+        HStack {
+            Button("查找会话") { route.place = .chats; route.path = []; route.find += 1 }.keyboardShortcut("f")
+            Button("添加好友") { route.sheet = .add }.keyboardShortcut("n")
+            Button("新建群聊") { route.sheet = .group }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("下一个会话") { route.step(1, using: client) }.keyboardShortcut(.downArrow, modifiers: [.option])
+            Button("上一个会话") { route.step(-1, using: client) }.keyboardShortcut(.upArrow, modifiers: [.option])
+            Button("设置") { route.place = .settings }.keyboardShortcut(",")
+            Button("锁定") { client.send("lock") }.keyboardShortcut("l").disabled(!client.gate.flag("enabled"))
+        }.frame(width: 0, height: 0).clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func destination(_ value: Sheet) -> some View {
+        switch value {
+        case .add: AddFriend()
+        case .group, .invite, .rename: GroupEditor(mode: value)
+        case .profile: Profile()
+        case .security: Security()
+        case .lock: LockSettings()
+        case .details: Details()
+        case .verify: Verification()
+        case .history: History()
+        case .attachment: Transfers()
+        case .message: MessageInfo()
         }
     }
 }

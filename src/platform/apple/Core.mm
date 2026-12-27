@@ -1,3 +1,6 @@
+#if !__has_feature(objc_arc)
+#error Objective-C++ requires ARC
+#endif
 #import "Core.h"
 #include "apple.h"
 #include "bridge.h"
@@ -80,13 +83,13 @@ void Apple::post(std::function<void()> job) {
 }
 + (void)send:(NSDictionary<NSString *, id> *)command {
     if (!dispatcher || ![NSJSONSerialization isValidJSONObject:command]) return;
-    Apple::post([command]{
-        if (!bridge) return;
-        NSMutableData *data=[[NSJSONSerialization dataWithJSONObject:command options:0 error:nil] mutableCopy];
-        if (!data || data.length>128*1024) return;
-        auto bytes=QByteArray::fromRawData(static_cast<const char *>(data.bytes),qsizetype(data.length));
-        bridge->call(bytes);
-        sodium_memzero(data.mutableBytes,data.length);
+    // 先取值再跨线程，不捕获来自 Swift 的临时字典或借用缓冲区。
+    NSData *data=[NSJSONSerialization dataWithJSONObject:command options:0 error:nil];
+    if (!data || data.length>128*1024) return;
+    auto bytes=std::make_shared<QByteArray>(static_cast<const char *>(data.bytes),qsizetype(data.length));
+    Apple::post([bytes]{
+        if (bridge) bridge->call(*bytes);
+        sodium_memzero(bytes->data(),size_t(bytes->size()));
     });
 }
 @end

@@ -1,0 +1,113 @@
+import SwiftUI
+
+struct Viewer: View {
+    @Environment(Client.self) private var client
+    let photo: Picture
+    @State private var image: UIImage?
+    @State private var failure = false
+    @State private var zoomed = false
+    @State private var distance: CGFloat = 0
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let image {
+                Zoom(image: image, zoomed: $zoomed)
+                    .offset(y: distance).simultaneousGesture(drag)
+            } else if failure {
+                Text("无法预览此图片，请尝试导出文件。").foregroundStyle(.white)
+            } else { ProgressView().tint(.white) }
+        }
+        .safeAreaInset(edge: .top) {
+            HStack {
+                Button("关闭", systemImage: "xmark") { close() }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                Spacer()
+                Text(photo.name).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button("导出", systemImage: "square.and.arrow.up") {
+                    client.send("save")
+                    client.preview = nil
+                }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }.foregroundStyle(.white).padding(.horizontal, 10)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if photo.previous || photo.next {
+                HStack {
+                    Button("上一张", systemImage: "chevron.left") { close(-1) }.disabled(!photo.previous)
+                    Spacer()
+                    Button("下一张", systemImage: "chevron.right") { close(1) }.disabled(!photo.next)
+                }.padding()
+            }
+        }
+        .background(.black).preferredColorScheme(.dark)
+        .task(id: photo.id) {
+            let url = URL(fileURLWithPath: photo.path)
+            let result = await Task.detached(priority: .userInitiated) {
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                      size <= 100 * 1024 * 1024,
+                      let bytes = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil as UIImage? }
+                return Pictures.decode(data: bytes, pixels: 3200)
+            }.value
+            if !Task.isCancelled { image = result; failure = result == nil }
+        }
+    }
+    private var drag: some Gesture {
+        DragGesture().onChanged { gesture in
+            if !zoomed && abs(gesture.translation.height) > abs(gesture.translation.width) {
+                distance = gesture.translation.height
+            }
+        }.onEnded { _ in
+            if abs(distance) > 100 && !zoomed { close() }
+            else { withAnimation(.snappy) { distance = 0 } }
+        }
+    }
+    private func close(_ step: Int = 0) {
+        client.preview = nil
+        client.send("release", [step])
+    }
+}
+
+private struct Zoom: UIViewRepresentable {
+    let image: UIImage
+    @Binding var zoomed: Bool
+    final class Canvas: UIScrollView, UIScrollViewDelegate {
+        let photo = UIImageView()
+        var changed: ((Bool) -> Void)?
+        private var prior = CGSize.zero
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            delegate = self
+            minimumZoomScale = 1
+            maximumZoomScale = 6
+            showsHorizontalScrollIndicator = false
+            showsVerticalScrollIndicator = false
+            photo.contentMode = .scaleAspectFit
+            addSubview(photo)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
+            tap.numberOfTapsRequired = 2
+            addGestureRecognizer(tap)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if prior != bounds.size {
+                prior = bounds.size
+                zoomScale = 1
+                photo.frame = CGRect(origin: .zero, size: prior)
+                contentSize = prior
+            }
+        }
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { changed?(zoomScale > 1.01) }
+        @objc private func toggle(_ gesture: UITapGestureRecognizer) {
+            let point = gesture.location(in: photo)
+            if zoomScale > 1 { setZoomScale(1, animated: true) }
+            else { zoom(to: CGRect(x: point.x-bounds.width/5, y: point.y-bounds.height/5,
+                                   width: bounds.width/2.5, height: bounds.height/2.5), animated: true) }
+        }
+    }
+    func makeUIView(context: Context) -> Canvas { Canvas() }
+    func updateUIView(_ view: Canvas, context: Context) {
+        view.photo.image = image
+        view.changed = { active in if zoomed != active { zoomed = active } }
+    }
+}

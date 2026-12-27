@@ -36,6 +36,38 @@ final class Client {
     var profile = Fields()
     var inbox = [ThreadItem]()
     var people = [Fields]()
+    var friends = [Fields]()
+    var groups = [Fields]()
+    var contact = Fields()
+    var group = Fields()
+    var match = Fields()
+    var blocks = [Fields]()
+    var candidates = [String]()
+    var created = ""
+    var security = Fields()
+    var details = Fields()
+    var targets = [Fields]()
+    var hits = [Fields]()
+    var digits = ""
+    var qr = ""
+    var compared = ""
+    var ticket = ""
+    var sent = ""
+    var focusID = ""
+    var preview: Picture?
+    var feed = Transcript()
+    var online: Bool { chat.str("state") == "online" }
+    var archived: Bool {
+        !key.isEmpty && !key.hasPrefix("g/") && chat.flag("contactsReady") && contact.str("username").isEmpty
+    }
+    var writable: Bool {
+        online && (key.hasPrefix("g/") ? group.flag("canSend") :
+            chat.flag("contactsReady") && !archived && ["verified", "unverified"].contains(chat.str("trust")))
+    }
+    var title: String {
+        let text = chat.str("title")
+        return text.isEmpty || text == chat.str("peer") ? (archived ? "旧会话" : "正在同步…") : text
+    }
     var photos = Fields()
     var requests = [Fields]()
     var key = ""
@@ -64,6 +96,7 @@ final class Client {
     func focus(_ scene: ScenePhase) {
         active = scene == .active
         if !active { alert = "" }
+        if scene == .background { Pictures.shared.clear() }
         send("focus", [active, scene == .background])
     }
 
@@ -89,6 +122,12 @@ final class Client {
         guard data.int("v") == 1 else { return }
         let reset = data.flag("reset")
         if reset {
+            Pictures.shared.clear()
+            preview = nil
+            created = ""
+            focusID = ""
+            ticket = ""
+            sent = ""
             alert = ""
             prints = ""
             probe = ""
@@ -98,12 +137,31 @@ final class Client {
         if let value = data["signedIn"] as? Bool { signed = value }
         if reset || data["device"] != nil { device = data.row("device") }
         if reset || data["chat"] != nil { chat = data.row("chat") }
+        if reset || data["contact"] != nil { contact = data.row("contact") }
+        if reset || data["group"] != nil { group = data.row("group") }
+        if reset || data["groups"] != nil { groups = data.rows("groups") }
+        if reset || data["groupFriends"] != nil { friends = data.rows("groupFriends") }
+        if reset || data["blocks"] != nil { blocks = data.rows("blocks") }
+        if reset || data["match"] != nil { match = data.row("match") }
+        if reset || data["candidates"] != nil { candidates = data["candidates"] as? [String] ?? [] }
+        if reset || data["security"] != nil { security = data.row("security") }
+        if reset || data["messageInfo"] != nil { details = data.row("messageInfo") }
+        if reset || data["targetDetails"] != nil { targets = data.rows("targetDetails") }
+        if reset || data["matches"] != nil { hits = data.rows("matches") }
+        if reset || digits != chat.str("number") {
+            qr = ""
+            compared = ""
+            digits = chat.str("number")
+        }
         if reset || data["profile"] != nil { profile = data.row("profile") }
         if reset || data["key"] != nil { key = data.str("key") }
         if reset || data["inbox"] != nil { inbox = data.rows("inbox").map(ThreadItem.init) }
         if reset || data["people"] != nil { people = data.rows("people") }
         if reset || data["photos"] != nil { photos = data.row("photos") }
         if reset || data["requests"] != nil { requests = data.rows("requests") }
+        if reset || data["patch"] != nil {
+            if !feed.apply(data.row("patch"), key: key, reset: reset) { send("refresh") }
+        }
         for event in data.rows("events") {
             let args = event["args"] as? [Any] ?? []
             let text = args.first as? String ?? ""
@@ -113,6 +171,20 @@ final class Client {
                 probe = args.first as? Bool == true ? "连接成功，已核对服务器身份" : (args.last as? String ?? "未能连接")
             case "prints": prints = args.last as? String ?? ""
             case "saved": saved = true
+            case "room": created = text
+            case "sent":
+                if args.count == 3, args[1] as? Bool == true { sent = text }
+                ticket = text
+            case "qr", "compared":
+                guard args.count == 3, text == chat.str("peer"), args[1] as? String == digits, !digits.isEmpty else { continue }
+                if event.str("type") == "qr" { qr = args[2] as? String ?? "" }
+                else { compared = args[2] as? Bool == true ? "二维码与当前身份一致" : "核验失败，请核实双方身份" }
+            case "located":
+                if args.count > 1, let id = args[1] as? String { focusID = id }
+            case "preview":
+                if args.count == 4, let name = args[1] as? String, let previous = args[2] as? Bool, let next = args[3] as? Bool {
+                    preview = Picture(path: text, name: name, previous: previous, next: next)
+                }
             default: break
             }
         }

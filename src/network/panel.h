@@ -110,6 +110,7 @@ public:
     Q_INVOKABLE QVariantMap excerpt(const QString &body,const QString &word) const;
     Q_INVOKABLE void clearHistory();
     Q_INVOKABLE void markRead(QString key);
+    void erase(QString id,QString author);
     Q_INVOKABLE void clearConversation(QString key);
     Q_INVOKABLE void configure(QString key,bool pinned,bool muted);
     Q_INVOKABLE void settings(bool pinned,bool muted);

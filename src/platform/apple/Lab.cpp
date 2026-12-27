@@ -183,21 +183,68 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
 #else
     const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/checks/";
 #endif
+    // 测试伙伴各有独立的设备、历史和真实 TLS 连接。
+    auto *peers=new QObject(panel);
     auto *timer=new QTimer(panel);
-    QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{},last=QByteArray{},pin=QString{}]() mutable {
+    QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{},last=QByteArray{},pin=QString{},
+        other=QPointer<Panel>{},label=QString{}]() mutable {
 
         const auto order=QJsonDocument::fromJson(read("order")).object();
         if (order.value("id").toInt()>seq) {
             if (!QFile::remove(folder()+"order")) return;
             seq=order.value("id").toInt();
             const auto op=order.value("op").toString(),arg=order.value("arg").toString();
-            if (op=="configure") {
+            if (op=="companion") {
+                label=arg.section('/',0,0);
+                if (!QStringList{"robin","sable","leaf","bruno","indigo","kevin","vale","ava"}.contains(label))
+                    return write("failed","unknown peer");
+                other=peers->findChild<Panel *>(label);
+                if (!other) {
+                    const auto base=root+"peer-"+label;
+                    if (!QDir().mkpath(base)) return write("failed","peer folder");
+                    other=new Panel(base+"/device.vault",true,base);
+                    other->setParent(peers);
+                    other->setObjectName(label);
+                    other->setReading(false);
+                    Vault login(base+"/pass.vault");
+                    QByteArray secret;
+                    auto status=login.load(secret);
+                    const bool create=status==Vault::Status::Missing;
+                    if (create) {
+                        secret=QUuid::createUuid().toByteArray();
+                        if (login.save(secret)!=Vault::Status::Ok) return write("failed","peer save");
+                    } else if (status!=Vault::Status::Ok) return write("failed","peer load");
+                    other->loginAccount("127.0.0.1",phone->port(),folder()+"ca.pem",
+                        arg.section('/',1),label,QString::fromLatin1(secret),create);
+                    secret.fill(0);
+                }
+            } else if (op.startsWith("peer.") && other) {
+                const auto cmd=op.mid(5);
+                if (cmd=="request" || cmd=="accept") other->relate(arg,cmd);
+                else if (cmd=="select") other->select(arg);
+                else if (cmd=="identity") other->accept();
+                else if (cmd=="verify") other->verify(other->property("number").toString());
+                else if (cmd=="reading") other->setReading(arg=="on");
+                else if (cmd=="room") other->selectGroup(arg);
+                else if (cmd=="join") other->groupAction("accept");
+                else if (cmd=="expect") expected=arg;
+                else if (cmd=="send") {
+                    const auto accepted=other->send(arg);
+                    if (!accepted && !other->submitting()) return write("failed","peer send");
+                } else if (cmd=="file" && (arg=="badge.png" || arg=="kit.bin")) {
+                    const auto file=root+arg;
+                    if (!QFile::copy(folder()+arg,file)) return write("failed","attachment source");
+                    other->sendFile(QUrl::fromLocalFile(file));
+                } else if (cmd=="download") {
+                    other->saveFile(find(other,arg).value("id").toString(),QUrl::fromLocalFile(root+"received-"+arg));
+                } else return write("failed","peer operation");
+            } else if (op=="configure") {
                 if (!phone->trust(folder()+"ca.pem") || phone->prints().value(2).isEmpty())
                     return write("failed","root import");
                 phone->configure(2,"127.0.0.1",arg.toInt());
                 return;
             }
-            if (op=="probe") phone->probe();
+            else if (op=="probe") phone->probe();
             else if (op=="login" || op=="restore") {
                 // 仅模拟器测试账号在升级后复用随机口令。
                 Vault login(root+"test-account.vault");
@@ -244,6 +291,13 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 pin.clear();
             }
 
+            else if (op=="pin") panel->configure("p/"+arg,true,false);
+            else if (op=="mute") panel->configure("p/"+arg,false,true);
+            else if (op=="reading") panel->setReading(arg=="on");
+            else if (op=="older") panel->olderHistory();
+            else if (op=="latest") panel->latestHistory();
+            else if (op=="search") panel->searchHistory(arg,false);
+            else if (op=="quote") panel->quoteMessage(find(panel,arg).value("id").toString(),arg);
             else if (op=="path") phone->network(arg=="ready");
             else write("failed","operation");
         }
@@ -266,6 +320,23 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             {"send",panel->group().value("canSend").toBool()},{"page",window->property("page").toString()},
             {"tls",security.value("tls").toBool()},{"certificate",security.value("certificate").toBool()},
             {"notice",panel->property("notice").toString()}};
+        if (other) {
+            const auto value=other->property("number").toString();
+            const auto item=find(other,expected);
+            result["partner"]=other->property("profile").toMap().value("account").toString();
+            result["other"]=other->property("state").toString();
+            result["people"]=int(other->groupFriends().size());
+            result["otherRoom"]=other->groups().value(0).toMap().value("room").toString();
+            result["otherReady"]=other->group().value("canSend").toBool();
+            result["otherBusy"]=other->property("fileBusy").toBool();
+            result["otherFound"]=!expected.isEmpty() && !item.isEmpty();
+            result["otherMark"]=item.value("mark").toString();
+            result["otherTrust"]=other->property("trust").toString();
+            result["otherNumber"]=value.isEmpty() ? QString{} : QString::fromLatin1(hash(value.toUtf8()));
+        }
+        result["more"]=panel->property("older").toBool();
+        result["matches"]=int(panel->property("matches").toList().size());
+        result["quote"]=!found.value("reply").toString().isEmpty();
         if (expected=="trail.txt" || expected=="lake.png" || expected=="kit.bin" || expected=="badge.png") {
             QFile file(root+"received-"+expected);
             if (file.open(QIODevice::ReadOnly)) result.insert("digest",QString::fromLatin1(hash(file.readAll())));

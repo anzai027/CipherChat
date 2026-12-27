@@ -46,7 +46,7 @@ add_library(chatcore STATIC
     ${mobile}/paths.cpp ${mobile}/session.cpp ${mobile}/phone.cpp ${mobile}/phone.h)
 set_source_files_properties("${assets}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_compile_definitions(chatcore PRIVATE CIPHERCHAT_NATIVE CIPHERCHAT_VERSION="${PROJECT_VERSION}")
-target_compile_options(chatcore PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+set_target_properties(chatcore PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
 target_include_directories(chatcore PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${crypto}" "${native}" "${mobile}" "${platform}" "${deps}/include")
 target_link_libraries(chatcore PRIVATE Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent
     apple_tls "${deps}/lib/libcipherchat_crypto.a" "${deps}/lib/libsodium.a" ZXing::ZXing

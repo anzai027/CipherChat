@@ -428,6 +428,7 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
         add("sent",{args.at(1),accepted,target()});
         if (!accepted) error("消息未发送，请检查连接、身份和消息长度");
     } else if (cmd=="quote") chat.quoteMessage(a,b);
+    else if (cmd=="erase" && flag(2)) chat.erase(a,b);
     else if (cmd=="retry") chat.retry(a);
     else if (cmd=="resend") chat.resend(a,args.at(1).toInteger());
     else if (cmd=="details") chat.groupDetails(a);

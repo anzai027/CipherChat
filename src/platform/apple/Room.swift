@@ -1,0 +1,191 @@
+import SwiftUI
+
+struct Room: View {
+    @Environment(Client.self) private var client
+    @Environment(Route.self) private var route
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.horizontalSizeClass) private var size
+    @State private var viewport = Viewport()
+    @State private var visible = false
+    private var group: Bool { client.key.hasPrefix("g/") }
+    private var current: Fields { group ? client.group : client.contact }
+    private var watching: Bool {
+        visible && viewport.bottom && !client.chat.flag("detached") && route.sheet == nil &&
+            client.active && client.online && !client.gate.flag("locked") && client.preview == nil &&
+            route.selection == client.key
+    }
+    private var subtitle: String {
+        if !client.online { return "正在重新连接…" }
+        if group { return "\(current.rows("members").count) 位成员" }
+        if client.archived { return "已非好友" }
+        if current.flag("online") { return "在线" }
+        let username = current.str("username")
+        return username.isEmpty ? "" : "@" + username
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !client.chat.str("warning").isEmpty {
+                Button {
+                    client.send("acknowledge")
+                } label: {
+                    HStack {
+                        Image(systemName: "exclamationmark.shield")
+                        Text(client.chat.str("warning")).multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "xmark")
+                    }.font(.footnote).padding(12)
+                }.background(.thinMaterial)
+            }
+            ZStack(alignment: .bottomTrailing) {
+                Paper(style: client.device.int("wallpaper"))
+                Timeline(client: client, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
+                    .record("timeline")
+                EmptyRoom(client: client)
+                if !viewport.bottom || client.chat.flag("detached") {
+                    Button {
+                        if client.chat.flag("detached") { client.send("latest") }
+                        viewport.last += 1
+                    } label: {
+                        HStack {
+                            Image(systemName: "arrow.down")
+                            if viewport.arrivals > 0 { Text(String(viewport.arrivals)).font(.footnote.bold()) }
+                        }
+                        .frame(minWidth: 24, minHeight: 24).padding(10)
+                        .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.1), radius: 5)
+                    }
+                    .accessibilityLabel("回到最新消息").padding(14)
+                }
+            }
+            if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers() }
+            bottom
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { title }
+        .onAppear { visible = true }
+        .onDisappear { visible = false; client.send("reading", [false]) }
+        .onChange(of: watching, initial: true) { _, shown in client.send("reading", [shown]) }
+        .onChange(of: client.sent) { _, id in
+            if !id.isEmpty { viewport.last += 1 }
+        }
+        .confirmationDialog("在本机删除此消息？", isPresented: Binding(
+            get: { viewport.erase != nil }, set: { if !$0 { viewport.erase = nil } }
+        ), titleVisibility: .visible, presenting: viewport.erase) { item in
+            Button("删除", role: .destructive) { client.send("erase", [item.message, item.author, true]) }
+        } message: { _ in Text("其他人的设备上仍会保留这条消息。") }
+        .confirmationDialog("重新发送这条消息？", isPresented: Binding(
+            get: { viewport.retry != nil }, set: { if !$0 { viewport.retry = nil } }
+        ), titleVisibility: .visible, presenting: viewport.retry) { item in
+            Button("重新发送") { client.send("resend", [item.message, item.version]) }
+        } message: { _ in Text("将使用当前已确认的设备身份和群成员列表。") }
+        .fullScreenCover(item: Binding(get: { client.preview }, set: { client.preview = $0 })) { photo in
+            Viewer(photo: photo)
+        }
+        .record("room")
+    }
+
+    @ToolbarContentBuilder private var title: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Button { info() } label: {
+                VStack(spacing: 2) {
+                    Text(client.title).font(.headline).foregroundStyle(.primary)
+                    if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(.secondary) }
+                }.lineLimit(1)
+            }.buttonStyle(.plain).accessibilityIdentifier("room.title")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { info() } label: {
+                Avatar(key: client.key, name: client.title, glyph: current.str("avatar"), faces: current.rows("faces"), size: 34)
+            }.accessibilityLabel(group ? "群聊资料" : "联系人资料")
+        }
+    }
+    private func info() {
+        viewport.writing = false
+        if size == .regular { route.inspector.toggle() }
+        else { route.sheet = .details }
+    }
+    @ViewBuilder private var bottom: some View {
+        if group && current.flag("invited") {
+            HStack {
+                Button("拒绝邀请", role: .destructive) { client.send("group", ["decline"]) }
+                Spacer()
+                Button("加入群聊") { client.send("group", ["accept"]) }.buttonStyle(.borderedProminent)
+            }.padding().background(.bar)
+        } else if client.writable {
+            if !group && client.chat.str("trust") == "unverified" {
+                Button("核对安全号码后可发送文件", systemImage: "shield") { route.sheet = .verify }
+                    .font(.footnote).padding(.vertical, 8)
+            }
+            Composer(viewport: viewport, key: client.key)
+        } else if !group && !client.archived && ["new", "changed"].contains(client.chat.str("trust")) {
+            Button(client.chat.str("trust") == "new" ? "确认对方设备" : "设备身份已变化，请重新核验", systemImage: "lock.shield") {
+                route.sheet = .verify
+            }
+            .buttonStyle(.bordered).controlSize(.large).padding(.vertical, 10)
+        } else {
+            Text(!client.online ? "正在重新连接…" : client.archived ? "已非好友，保留本机记录" :
+                 group ? "当前群聊暂不可发送消息" : "正在检查会话…")
+                .font(.callout).foregroundStyle(.secondary).padding()
+        }
+    }
+    private func choose(_ action: Choice, line: Line) {
+        guard route.selection == client.key && client.key + "/" + line.author + "/" + line.message == line.id else { return }
+        switch action {
+        case .copy: client.send("copy", [line.text]); client.notify("已复制，剪贴板将在一分钟后清除")
+        case .reply:
+            client.send("quote", [line.message, line.text])
+            viewport.quoteID = line.id
+            viewport.writing = true
+        case .retry: client.send("retry", [line.message])
+        case .details: client.send("details", [line.message]); route.sheet = .message
+        case .receive, .preview: client.send("receive", [line.message, line.text, action == .preview])
+        case .resend: viewport.retry = line
+        case .erase: viewport.erase = line
+        case .locate:
+            if client.chat.flag("older") { client.send("older"); client.notify("正在载入更早的消息") }
+            else { client.notify("找不到唯一的原消息") }
+        }
+    }
+}
+
+private struct EmptyRoom: View {
+    let client: Client
+    var body: some View {
+        let _ = client.feed.revision
+        if client.feed.rows.isEmpty {
+            VStack(spacing: 8) {
+                Text(client.title).font(.headline)
+                if client.group.flag("invited") {
+                    Text("邀请你加入群聊")
+                } else if client.archived {
+                    Text("本机暂无历史记录")
+                } else {
+                    Label("端到端加密", systemImage: "lock.fill").font(.subheadline).foregroundStyle(.secondary)
+                }
+            }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
+        }
+    }
+}
+
+struct Transfers: View {
+    @Environment(Client.self) private var client
+    var body: some View {
+        HStack {
+            if client.chat.flag("fileBusy") {
+                if let value = client.chat["fraction"] as? Double, value >= 0 {
+                    ProgressView(value: min(value, 1)).frame(maxWidth: 100)
+                } else { ProgressView() }
+            }
+            Text(client.device.flag("pending") ? "等待恢复传输" : client.chat.str("fileStatus")).font(.footnote)
+            Spacer()
+            if client.chat.flag("fileRetry") { Button("重试") { client.send("retryFile") } }
+            if client.device.flag("pending") { Button("继续") { client.send("resume", [false]) } }
+            Button("关闭", systemImage: "xmark.circle.fill") {
+                if client.device.flag("pending") { client.send("resume", [true]) }
+                else if client.chat.flag("fileBusy") || client.chat.flag("fileRetry") { client.send("cancelFile") }
+                else { client.send("dismiss") }
+            }.labelStyle(.iconOnly)
+        }.padding(.horizontal).padding(.vertical, 8).background(.bar)
+    }
+}

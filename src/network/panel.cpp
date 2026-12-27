@@ -1008,6 +1008,43 @@ void Panel::searchHistory(QString search,bool more) {
     });
     emit changed();
 }
+void Panel::erase(QString id,QString author) {
+    if (!accountMode || suspended || state!="online" || peer.isEmpty() || id.isEmpty() || author.isEmpty() ||
+        fileBusy || fileRetry || groupSubmitting) return;
+    const auto account=peer;
+    const bool group=roomSelected;
+    const bool own=author==profile.value("account").toString();
+    auto matches=[account,id,author,group,own](const QVariantMap &row) {
+        return row.value("account")==account && row.value("id")==id &&
+            row.value("mine").toBool()==own && (!group || row.value("author")==author);
+    };
+    const auto &rows=displayed();
+    const auto found=std::find_if(rows.cbegin(),rows.cend(),matches);
+    if (found==rows.cend() || found->value("pending").toBool() || (!own && !group && author!=account))
+        return emit feedback("消息状态已变化，请稍后重试");
+    QMetaObject::invokeMethod(worker,[this,account,id,author,group,matches]{
+        const bool ok=!suspended.load() && wire->erase(account,id,author,group);
+        QMetaObject::invokeMethod(this,[this,account,id,group,ok,matches]{
+            if (!ok) { emit feedback("未能删除，请检查消息是否仍在发送"); return; }
+            if (group) groupRows.removeIf(matches);
+            else history.removeIf(matches);
+            authenticatedFiles.remove(account+"/"+id);
+            filePreviews.remove(account+"/"+id);
+            filePreviews.remove(account+"/sent/"+id);
+            if (peer==account && roomSelected==group) {
+                ++revision;
+                pages.request=0; pages.hit.clear();
+                pages.rows.removeIf(matches);
+                resetMatches();
+                if (quoted==id) { quote.clear(); quoted.clear(); }
+                if (detailId==id) { detailId.clear(); messageInfo.clear(); targets.clear(); }
+                if (boundary==id) { boundary.clear(); incoming=0; }
+            }
+            refresh();
+        });
+    });
+}
+
 void Panel::clearHistory() {
     if (accountMode && !suspended && !peer.isEmpty()) clear(peer,roomSelected);
 }

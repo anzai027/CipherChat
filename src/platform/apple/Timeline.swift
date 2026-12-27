@@ -1,0 +1,306 @@
+import SwiftUI
+import UIKit
+
+enum Choice {
+    case reply, copy, details, receive, preview, retry, resend, erase, locate
+}
+
+@MainActor @Observable
+final class Viewport {
+    var bottom = true
+    var arrivals = 0
+    var last = 0
+    var erase: Line?
+    var retry: Line?
+    var writing = false
+    var quoteID = ""
+}
+
+struct Timeline: UIViewControllerRepresentable {
+    let client: Client
+    let viewport: Viewport
+    let reduced: Bool
+    let onChoice: (Choice, Line) -> Void
+    func makeUIViewController(context: Context) -> Stream { Stream() }
+    func updateUIViewController(_ controller: Stream, context: Context) {
+        controller.older = { client.send("older") }
+        controller.onChoice = onChoice
+        controller.viewport = viewport
+        controller.reduced = reduced
+        controller.group = client.key.hasPrefix("g/")
+        controller.writable = client.writable
+        controller.more = client.chat.flag("older")
+        controller.display(client.feed.rows, revision: client.feed.revision)
+        controller.jump(viewport.last)
+        if !client.focusID.isEmpty {
+            let id = client.focusID
+            DispatchQueue.main.async { [weak controller] in
+                guard client.focusID == id, let controller else { return }
+                controller.locate(id)
+                client.focusID = ""
+            }
+        }
+    }
+}
+
+final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
+    var viewport: Viewport?
+    var older: (() -> Void)?
+    var onChoice: ((Choice, Line) -> Void)?
+    var group = false
+    var writable = false
+    var more = false
+    var reduced = false
+    private let layout = UICollectionViewFlowLayout()
+    private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
+    private var source: UICollectionViewDiffableDataSource<Int, String>!
+    private var values = [String: Line]()
+    private var ids = [String]()
+    private var sizes = [String: Metrics]()
+    private var revision = -1
+    private var last = 0
+    private var measured = CGSize.zero
+    private var follow = true
+    private var request = ""
+    private var applying = false
+    private var deferred: ([Line], Int)?
+    private var finger: CGPoint?
+    private var target = ""
+
+    override func loadView() {
+        layout.minimumInteritemSpacing = 0
+        layout.minimumLineSpacing = 0
+        layout.estimatedItemSize = .zero
+        layout.sectionInset = UIEdgeInsets(top: 4, left: 0, bottom: 10, right: 0)
+        list.backgroundColor = .clear
+        list.alwaysBounceVertical = true
+        list.contentInsetAdjustmentBehavior = .never
+        list.keyboardDismissMode = .interactive
+        list.delegate = self
+        list.accessibilityIdentifier = "chat.timeline"
+        list.register(Bubble.self, forCellWithReuseIdentifier: "line")
+        view = list
+        source = UICollectionViewDiffableDataSource<Int, String>(collectionView: list) { [weak self] list, index, key in
+            let cell = list.dequeueReusableCell(withReuseIdentifier: "line", for: index) as! Bubble
+            self?.configure(cell, key)
+            return cell
+        }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        list.addGestureRecognizer(tap)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (owner: Stream, _) in
+            owner.reflow()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let size = list.bounds.size
+        guard size.width > 1, size.height > 1, size != measured else { return }
+        let width = measured.width != size.width
+        measured = size
+        if width { sizes.removeAll(keepingCapacity: true); layout.invalidateLayout() }
+        if !applying {
+            if width { updateVisible() }
+            if follow { pin(false) }
+        }
+    }
+
+    private func reflow() {
+        let anchor = freeze()
+        sizes.removeAll()
+        layout.invalidateLayout()
+        list.layoutIfNeeded()
+        updateVisible()
+        restore(anchor)
+    }
+
+    func jump(_ value: Int) {
+        guard last != value else { return }
+        last = value
+        follow = true
+        if !applying { pin(!reduced); report() }
+    }
+
+    func display(_ rows: [Line], revision next: Int) {
+        loadViewIfNeeded()
+        guard revision != next else { return }
+        guard !applying else { deferred = (rows, next); return }
+        let anchor = freeze()
+        let previous = ids
+        let old = values
+        let index = rows.map(\.id)
+        let appended = !previous.isEmpty && index.count > previous.count && index.starts(with: previous)
+        let prepend = !previous.isEmpty && index.count > previous.count && index.last == previous.last
+        let changed = rows.compactMap { row -> String? in
+            guard let prior = old[row.id], prior.revision != row.revision else { return nil }
+            return row.id
+        }
+        if prepend { request = "" }
+        if !follow && appended {
+            let count = rows.suffix(index.count - previous.count).filter { !$0.own }.count
+            DispatchQueue.main.async { [weak self] in self?.viewport?.arrivals += count }
+        }
+        values = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        ids = index
+        revision = next
+        for id in changed { sizes.removeValue(forKey: id) }
+        if sizes.count > index.count + 64 { sizes = sizes.filter { values[$0.key] != nil } }
+        if index == previous && changed.isEmpty { return }
+        applying = true
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(index)
+        snapshot.reconfigureItems(changed)
+        let animate = appended && !reduced && follow && index.count - previous.count < 4 && !list.isDragging
+        source.apply(snapshot, animatingDifferences: animate) { [weak self] in
+            guard let self else { return }
+            self.list.layoutIfNeeded()
+            self.applying = false
+            self.restore(anchor)
+            self.report()
+            if let pending = self.deferred {
+                self.deferred = nil
+                self.display(pending.0, revision: pending.1)
+            } else if !self.target.isEmpty {
+                let id = self.target
+                self.target = ""
+                self.locate(id)
+            }
+        }
+    }
+
+    private func measure(_ line: Line) -> Metrics {
+        if let saved = sizes[line.id] { return saved }
+        let value = Metrics(line, width: max(1, list.bounds.width), traits: traitCollection, group: group)
+        if list.bounds.width > 1 { sizes[line.id] = value }
+        return value
+    }
+
+    private func configure(_ cell: Bubble, _ key: String) {
+        guard let line = values[key] else { return }
+        let reply: (() -> Void)? = writable ? { [weak self] in self?.onChoice?(.reply, line) } : nil
+        cell.show(line, layout: measure(line), respond: reply)
+        var actions: [UIAccessibilityCustomAction] = []
+        if writable {
+            actions.append(UIAccessibilityCustomAction(name: "回复") { [weak self] _ in
+                self?.onChoice?(.reply, line); return true
+            })
+        }
+        actions.append(UIAccessibilityCustomAction(name: line.attachment ? "导出文件" : "复制") { [weak self] _ in
+            self?.onChoice?(line.attachment ? .receive : .copy, line); return true
+        })
+        cell.accessibilityCustomActions = actions
+    }
+
+    private func updateVisible() {
+        for case let cell as Bubble in list.visibleCells { configure(cell, cell.id) }
+    }
+
+    private func freeze() -> (String, CGFloat)? {
+        guard !follow, let index = list.indexPathsForVisibleItems.min(),
+              let id = source.itemIdentifier(for: index), let attrs = layout.layoutAttributesForItem(at: index) else { return nil }
+        return (id, attrs.frame.minY - list.contentOffset.y)
+    }
+
+    private func restore(_ anchor: (String, CGFloat)?) {
+        if follow { pin(false); return }
+        if let (id, offset) = anchor, let index = source.indexPath(for: id),
+           let attr = layout.layoutAttributesForItem(at: index) {
+            let value = min(max(0, attr.frame.minY - offset), max(0, list.contentSize.height - list.bounds.height))
+            list.setContentOffset(CGPoint(x: 0, y: value), animated: false)
+        }
+    }
+
+    private func pin(_ animated: Bool) {
+        let end = max(0, list.contentSize.height - list.bounds.height)
+        guard abs(end - list.contentOffset.y) > 0.5 else { return }
+        list.setContentOffset(CGPoint(x: 0, y: end), animated: animated)
+    }
+
+    func locate(_ id: String) {
+        if applying { target = id; return }
+        let hits = ids.filter { $0 == id || values[$0]?.message == id }
+        guard hits.count == 1, let item = hits.first, let index = source.indexPath(for: item) else { return }
+        follow = false
+        list.scrollToItem(at: index, at: .centeredVertically, animated: false)
+        list.layoutIfNeeded()
+        if let cell = list.cellForItem(at: index) as? Bubble {
+            let color = cell.bubble.backgroundColor
+            cell.bubble.backgroundColor = .systemYellow.withAlphaComponent(0.42)
+            UIView.animate(withDuration: reduced ? 0 : 0.65, delay: 0.2, options: [.allowUserInteraction]) {
+                cell.bubble.backgroundColor = color
+            }
+        }
+        report()
+    }
+
+    private func report() {
+        let end = follow
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.follow == end else { return }
+            if self.viewport?.bottom != end { self.viewport?.bottom = end }
+            if end && self.viewport?.arrivals != 0 { self.viewport?.arrivals = 0 }
+        }
+    }
+
+    func scrollViewDidScroll(_ scroll: UIScrollView) {
+        guard !applying && (scroll.isDragging || scroll.isDecelerating || scroll.isTracking) else { return }
+        let end = scroll.contentSize.height - scroll.bounds.height - scroll.contentOffset.y <= 36
+        if end != follow { follow = end; report() }
+        if scroll.contentOffset.y < 100, more, let id = ids.first, id != request {
+            request = id
+            older?()
+        }
+    }
+
+    func collectionView(_ view: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt index: IndexPath) -> CGSize {
+        let width = max(1, view.bounds.width)
+        guard ids.indices.contains(index.item), let line = values[ids[index.item]] else {
+            return CGSize(width: width, height: 1)
+        }
+        return CGSize(width: width, height: measure(line).height)
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: list)
+        guard let index = list.indexPathForItem(at: point),
+              let cell = list.cellForItem(at: index) as? Bubble, let line = values[cell.id] else {
+            list.window?.endEditing(true)
+            return
+        }
+        if !line.reply.isEmpty && cell.containsQuote(gesture.location(in: cell)) {
+            let count = values.values.filter { $0.message == line.reply }.count
+            if count == 1 { locate(line.reply) }
+            else { onChoice?(.locate, line) }
+        } else if line.attachment && cell.bubble.frame.contains(gesture.location(in: cell)) {
+            onChoice?(line.photo ? .preview : .receive, line)
+        } else {
+            list.window?.endEditing(true)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let id = source.itemIdentifier(for: indexPath), let line = values[id] else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            func item(_ name: String, _ image: String, _ event: Choice, destructive: Bool = false) -> UIAction {
+                UIAction(title: name, image: UIImage(systemName: image), attributes: destructive ? .destructive : []) { [weak self] _ in
+                    guard let current = self?.values[id] else { return }
+                    self?.onChoice?(event, current)
+                }
+            }
+            var items: [UIMenuElement] = []
+            if self.writable { items.append(item("回复", "arrowshape.turn.up.left", .reply)) }
+            if !line.attachment { items.append(item("复制", "doc.on.doc", .copy)) }
+            if line.photo { items.append(item("查看图片", "photo", .preview)) }
+            if line.attachment { items.append(item("导出到文件", "square.and.arrow.up", .receive)) }
+            if line.own { items.append(item("消息详情", "info.circle", .details)) }
+            if self.writable && line.retry { items.append(item("重试", "arrow.clockwise", .retry)) }
+            if self.writable && line.resend { items.append(item("重新发送", "paperplane", .resend)) }
+            if !line.pending { items.append(item("在本机删除", "trash", .erase, destructive: true)) }
+            return UIMenu(children: items)
+        }
+    }
+}

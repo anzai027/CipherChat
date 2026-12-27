@@ -127,6 +127,35 @@ def start(device, role, cert, server=True):
     return client
 
 
+def pair(phone):
+    other = phone.order("companion", "robin/江野", lambda x: x.get("other") == "online" and x.get("partner"))["partner"]
+    require(other != phone.id, "independent test partner")
+    phone.order("peer.request", phone.id, lambda x: x["requests"] == 1)
+    phone.order("accept", other, lambda x: x["friends"] == x["people"] == 1)
+    phone.order("peer", other, lambda x: x["peer"] == other and x["trust"] == "new")
+    phone.order("peer.select", phone.id, lambda x: x["otherTrust"] == "new")
+    phone.order("identity", until=lambda x: x["number"])
+    state = phone.order("peer.identity", until=lambda x: x["otherNumber"])
+    require(state["number"] == state["otherNumber"], "independent safety numbers agree")
+    phone.order("peer.verify", until=lambda x: x["otherTrust"] == "verified")
+    phone.order("verify", until=lambda x: x["trust"] == "verified")
+    for text in ["周六去湖边走走？", "北门的樱花开了 🌸"]:
+        phone.order("peer.send", text)
+        phone.order("expect", text, lambda x: x["found"] and x["otherMark"] in ("double", "read"))
+    require(True, "Signal authenticated delivery from independent partner")
+    phone.order("reading", "on", lambda x: x["otherMark"] == "read")
+    phone.order("peer.reading", "on")
+    text = "好，九点见！"
+    phone.order("send", text)
+    phone.order("peer.expect", text, lambda x: x["otherFound"] and x["mark"] == "read")
+    require(True, "Signal plaintext exchange and read receipts in both directions")
+    phone.order("reading", "off")
+    phone.order("pin", other)
+    phone.order("peer.send", "我把路线图发给你。")
+    phone.order("expect", "我把路线图发给你。", lambda x: x["found"])
+    return other
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -134,6 +163,9 @@ def fresh(device, cert):
     phone.view("login")
     phone.authenticate(port)
     take(device, "phone-inbox-native")
+    pair(phone)
+    take(device, "phone-active")
+    sim("terminate", device, bundle)
 
 
 def run(device, role, operation, cert):

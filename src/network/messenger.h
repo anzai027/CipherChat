@@ -45,6 +45,7 @@ public:
     QString send(const QString &account, const QString &text, QString id = {}, const QString &reply = {});
     QVariantMap historyPage(const QString &account,qint64 before,const QString &search={});
     QJsonArray cachedContacts() { return history ? history->contacts() : QJsonArray{}; }
+    bool erase(const QString &peer,const QString &id,const QString &author,bool group);
     bool historyClear(const QString &account);
     void historySeen(const QString &account);
     void historySettings(const QString &account,bool pinned,bool muted);
