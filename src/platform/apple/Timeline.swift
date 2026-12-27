@@ -19,6 +19,7 @@ final class Viewport {
 }
 
 struct Timeline: UIViewControllerRepresentable {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var words
     let client: Client
     let channel: String
     let viewport: Viewport
@@ -32,6 +33,7 @@ struct Timeline: UIViewControllerRepresentable {
         controller.onChoice = onChoice
         controller.reduced = reduced
         controller.geometry = client.geometry
+        controller.words = words
         controller.group = client.key.hasPrefix("g/")
         controller.writable = client.writable
         controller.more = client.chat.flag("older")
@@ -66,6 +68,13 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     var more = false
     var reduced = false
     var geometry: Geometry?
+    var words = false {
+        didSet {
+            guard oldValue != words else { return }
+            if isViewLoaded && !replacing && !applying { reflow() }
+            else { sizes.removeAll(keepingCapacity: true) }
+        }
+    }
     private let layout = UICollectionViewFlowLayout()
     private let latest = UIButton(type: .system)
     private var arrivals = -1
@@ -388,8 +397,8 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private func measure(_ line: Line) -> Metrics {
         if let saved = sizes[line.id] { return saved }
         let width = max(1, list.bounds.width)
-        let value = geometry?.size(line, width: width, traits: traitCollection, group: group)
-            ?? Metrics(line, width: width, traits: traitCollection, group: group)
+        let value = geometry?.size(line, width: width, traits: traitCollection, group: group, words: words)
+            ?? Metrics(line, width: width, traits: traitCollection, group: group, words: words)
         if list.bounds.width > 1 { sizes[line.id] = value }
         return value
     }

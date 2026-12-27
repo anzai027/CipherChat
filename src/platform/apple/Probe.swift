@@ -15,6 +15,21 @@ final class Probe: NSObject {
         let path = URL.documentsDirectory.appending(path: "Checks/pinyin")
         queue.async { try? Data("marked".utf8).write(to: path, options: .atomic) }
     }
+    private static let checking = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone-resume-upgrade"
+    private static var checked = false
+    static func contrast(_ info: UILabel) {
+        guard checking, !checked, UIAccessibility.shouldDifferentiateWithoutColor,
+              info.text?.hasPrefix("已读 · ") == true else { return }
+        DispatchQueue.main.async { [weak info] in
+            guard !checked, let info, let window = info.window, info.traitCollection.accessibilityContrast == .high,
+                  info.text?.hasPrefix("已读 · ") == true, !info.isHidden,
+                  info.convert(info.bounds, to: window).intersects(window.bounds) else { return }
+            checked = true
+            let path = URL.documentsDirectory.appending(path: "Checks/contrast")
+            queue.async { try? Data("visible".utf8).write(to: path, options: .atomic) }
+        }
+    }
+
     private static var reference: String?
     static func located(_ line: Line) {
         guard ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone" else { return }

@@ -77,18 +77,23 @@ private struct Tile: View {
 }
 
 struct Receipt: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var words
     let mark: String
     var body: some View {
         Group {
             switch mark {
             case "saved", "double", "read":
-                ZStack {
-                    Image(systemName: "checkmark").offset(x: mark == "saved" ? 0 : -2.7)
-                    if mark != "saved" {
-                        Image(systemName: "checkmark").offset(x: 2.7)
-                    }
+                HStack(spacing: 4) {
+                    if words { Text(Palette.status(mark)).fixedSize() }
+                    ZStack {
+                        Image(systemName: "checkmark").offset(x: mark == "saved" ? 0 : -2.7)
+                        if mark != "saved" {
+                            Image(systemName: "checkmark").offset(x: 2.7)
+                        }
+                    }.frame(width: 18)
                 }
-                .foregroundStyle(mark == "read" ? Color.blue : .secondary)
+                .accessibilityElement(children: .ignore)
+                .foregroundStyle(Color(uiColor: mark == "read" ? .receipt : .stamp))
                 .accessibilityLabel(mark == "saved" ? "服务器已确认" : mark == "read" ? "对方已读" : "对方设备已解密")
             case "sending":
                 Image(systemName: "clock").accessibilityLabel("发送中")

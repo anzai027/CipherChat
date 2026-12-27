@@ -122,6 +122,56 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testReadableReceipts() {
+        func light(_ color: UIColor, _ traits: UITraitCollection) -> Double {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+            XCTAssertTrue(color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &alpha))
+            XCTAssertEqual(alpha, 1)
+            func channel(_ value: Double) -> Double {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(Double(r)) + 0.7152 * channel(Double(g)) + 0.0722 * channel(Double(b))
+        }
+        var worst = 21.0
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for contrast in [UIAccessibilityContrast.normal, .high] {
+                let traits = UITraitCollection { value in
+                    value.userInterfaceStyle = style
+                    value.accessibilityContrast = contrast
+                }
+                for background in [UIColor.outgoing, .incoming] {
+                    for color in [UIColor.stamp, .receipt] {
+                        let a = light(background, traits)
+                        let b = light(color, traits)
+                        let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                        worst = min(worst, ratio)
+                        XCTAssertGreaterThanOrEqual(ratio, 4.5)
+                    }
+                }
+            }
+        }
+        print("Minimum sRGB contrast for time and read marks against bubble fills", worst)
+        let geometry = Geometry()
+        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+            let traits = UITraitCollection(preferredContentSizeCategory: category)
+            for (mark, status) in [("saved", "服务器已收"), ("double", "已解密"), ("read", "已读")] {
+                var values = item(3, mark: mark)
+                values["mine"] = true
+                values["body"] = "好。"
+                let line = Line(values, revision: 1)
+                let normal = geometry.size(line, width: 320, traits: traits, group: false)
+                let words = geometry.size(line, width: 320, traits: traits, group: false, words: true)
+                XCTAssertEqual(normal.label, "12:31")
+                XCTAssertEqual(words.label, status + " · 12:31")
+                XCTAssertFalse(words.info.intersects(words.receipt))
+                XCTAssertFalse(words.text.intersects(words.info))
+                XCTAssertLessThanOrEqual(words.info.maxY, words.bubble.height)
+                XCTAssertLessThanOrEqual(words.receipt.maxX, words.bubble.width)
+            }
+        }
+    }
+
+    @MainActor
     func testReusedBubble() throws {
         let cell = Bubble(frame: CGRect(x: 0, y: 0, width: 390, height: 180))
         let geometry = Geometry()
@@ -767,6 +817,36 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    func testRecoveredChat() throws {
+        let app = try screen()
+        let direct = try find(app.buttons["thread.robin"].firstMatch, "offline-contact")
+        let group = try find(app.buttons["thread.group"].firstMatch, "offline-room")
+        XCTAssertTrue(direct.isHittable && group.isHittable)
+        XCTAssertFalse(app.staticTexts["正在重新连接"].firstMatch.exists)
+        capture("unread")
+        direct.tap()
+        let line = try find(message(app, "回程的车票"), "queued-private")
+        XCTAssertTrue(line.isHittable)
+        XCTAssertFalse(message(app, "集合地点改到").exists)
+        try find(message(app, "北门的樱花"), "private-history")
+        capture("private")
+    }
+
+    @MainActor
+    func testRecoveredGroup() throws {
+        let app = try screen()
+        try find(message(app, "回程的车票"), "reopened-private")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        try find(app.buttons["thread.group"].firstMatch, "open-queued-group").tap()
+        let line = try find(message(app, "集合地点改到"), "queued-group")
+        XCTAssertTrue(line.isHittable)
+        XCTAssertFalse(message(app, "回程的车票").exists)
+        try find(message(app, "徒步路线"), "room-history")
+        capture("group")
+    }
+
+    @MainActor
     func testUpgrade() throws {
         let app = try screen()
         let row = try find(app.buttons["thread.tablet"].firstMatch, "restored-friend")
@@ -921,6 +1001,35 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    func testSystemContrast() throws {
+        let app = try screen()
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
+        try option(settings, "Accessibility", "accessibility", scroll: 4).tap()
+        try option(settings, "Display.*Text Size", "contrast-panel").tap()
+        for (name, stage) in [("Increase Contrast", "contrast"), ("Differentiate Without Color", "differentiate")] {
+            let control = settings.switches.matching(NSPredicate(format: "label BEGINSWITH[c] %@", name)).firstMatch
+            if !control.waitForExistence(timeout: 2) || !control.isHittable { settings.swipeUp() }
+            try find(control, stage)
+            XCTAssertTrue(control.isHittable)
+            if control.value as? String != "1" {
+                control.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.5)).tap()
+            }
+            let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [on], timeout: 5), .completed)
+        }
+        capture("enabled")
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        try find(app.buttons["thread.robin"].firstMatch, "contrast-contact").tap()
+        let row = try find(message(app, "好，九点见"), "contrast-ticks")
+        XCTAssertTrue(row.isHittable)
+        try find(message(app, "回程的车票"), "contrast-history")
+        capture("marks")
+    }
+
+    @MainActor
     func testPinyinSettings() throws {
         continueAfterFailure = false
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -1026,6 +1135,18 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func action(_ app: XCUIApplication, _ pattern: String, _ stage: String) throws -> XCUIElement {
+        let buttons = app.buttons.matching(NSPredicate(format: "label MATCHES[c] %@", pattern))
+        let first = buttons.firstMatch
+        if first.wait(for: \.isHittable, toEqual: true, timeout: 12) { return first }
+        // 只操作最上层系统面板中可点击的按钮。
+        if let visible = buttons.allElementsBoundByIndex.first(where: { $0.isHittable }) { return visible }
+        capture(stage + "-blocked")
+        XCTFail("No hittable system button for " + stage)
+        throw Failure.missing
+    }
+
+    @MainActor
     func testFileSheet() throws {
         let app = try screen()
         try find(app.buttons["thread.robin"].firstMatch, "file-peer").tap()
@@ -1034,10 +1155,12 @@ final class Native: XCTestCase {
         let file = try find(app.buttons["文件"].firstMatch, "file-menu")
         capture("menu")
         file.tap()
-        let cancel = try find(named(app, "Cancel|取消|Close|关闭"), "file-cancel")
+        let recent = try find(named(app, "Recents|最近项目|Browse|浏览"), "file-browser")
+        let cancel = try action(app, "Cancel|取消|Close|关闭|Dismiss", "file-cancel")
         XCTAssertTrue(cancel.isHittable)
         capture("browser")
         cancel.tap()
+        XCTAssertTrue(recent.waitForNonExistence(timeout: 6))
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
         XCTAssertFalse(app.buttons["attachments.send"].firstMatch.exists)
         try find(app.buttons["chat.attach"].firstMatch, "after-cancel")
@@ -1045,7 +1168,7 @@ final class Native: XCTestCase {
 
     @MainActor
     private func firstPhoto(_ app: XCUIApplication) throws {
-        try find(named(app, "Cancel|取消|Close|关闭"), "photo-opened")
+        _ = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
         let cells = app.collectionViews.cells
         try find(cells.firstMatch, "photo-grid")
         capture("grid")
@@ -1138,7 +1261,7 @@ final class Native: XCTestCase {
         try find(app.buttons["照片"].firstMatch, "open-photos").tap()
         try firstPhoto(app)
         capture("selected")
-        let choose = try find(named(app, "(Add|添加|完成|Done|Select|选择)( [（(]?[0-9]+[）)]?)?"), "photo-choose")
+        let choose = try action(app, "(Add|添加|完成|Done|Select|选择)( [（(]?[0-9]+[）)]?)?", "photo-choose")
         XCTAssertTrue(choose.isEnabled && choose.isHittable)
         choose.tap()
         let target = try find(app.staticTexts["attachments.recipient"].firstMatch, "review-recipient")

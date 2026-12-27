@@ -15,7 +15,7 @@ import simulate as old
 import exercise
 from simulate import sim, require, devices, bundle, evidence, boot
 
-app = Path("build/apple/simulator.path").read_text().strip()
+app = Path("build/apple/simulator.path").read_text().strip() if sys.platform == "darwin" else None
 prior = Path("build/apple/products")
 source = "0ec0d4f30f8f0f8c03484fe181034888c7ba30ab"
 
@@ -315,11 +315,7 @@ def tools(phone):
     require(True, "lock on real background, no reading, wrong passphrase rejected, original account restored")
 
 
-def identity(device, cert):
-    phone = start(device, "phone", cert, album="identity")
-    port = (phone.path/"port").read_text()
-    phone.configure(port)
-    phone.authenticate(port)
+def card(phone):
     leaf = connect(phone, "leaf/叶青", 1, verify=False)
     robin = connect(phone, "robin/江野", 2, verify=False)
     require(leaf != robin, "two distinct peers awaiting local verification")
@@ -330,6 +326,15 @@ def identity(device, cert):
             state["trust"] == "unverified", "active partner generated the independent image")
     require(not source.is_symlink() and source.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n",
             "valid partner PNG in isolated test container")
+    return leaf, robin, state, source
+
+
+def identity(device, cert):
+    phone = start(device, "phone", cert, album="identity")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    leaf, robin, state, source = card(phone)
     sim("addmedia", device, str(source))
     source.unlink()
     phone.view("thread")

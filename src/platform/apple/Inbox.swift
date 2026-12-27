@@ -43,7 +43,7 @@ struct ThreadRow: View {
                     if muted { Image(systemName: "bell.slash.fill").accessibilityLabel("已静音") }
                     Spacer(minLength: 4)
                     if !row.str("mark").isEmpty { Receipt(mark: row.str("mark")) }
-                    Text(item.timestamp).font(.caption).foregroundStyle(unread > 0 && !muted ? Color.jade : .secondary)
+                    Text(item.timestamp).font(.caption).foregroundStyle(unread > 0 && !muted ? Color.jade : Color(uiColor: .stamp))
                         .lineLimit(1).layoutPriority(1)
                 }
                 HStack(spacing: 5) {

@@ -1,4 +1,5 @@
 """iPhone 先运行原第 17 版，保留沙箱覆盖安装，再和独立的原生 iPad 互通。"""
+import configparser
 import os
 import time
 from host.check import host, verify as handshake
@@ -19,7 +20,7 @@ def verify(one, two):
         a.order("peer", b.id, lambda row: row["peer"] == b.id and row["trust"] == "new")
     before = one.order("identity", until=lambda row: row["number"])["number"]
     after = two.order("identity", until=lambda row: row["number"])["number"]
-    require(before == after, "safety number computed independently by v17 iPhone and native iPad")
+    require(before == after, "safety number computed independently by Qt mobile and native bridge")
     for client in [one, two]:
         client.order("verify", until=lambda row: row["trust"] == "verified")
     return before
@@ -27,7 +28,7 @@ def verify(one, two):
 
 def team(phone, pad):
     room = phone.order("create", pad.id, lambda row: row["room"] and row["joined"])["room"]
-    require(bool(room), "v17 group creation acknowledged by host")
+    require(bool(room), "Qt mobile group creation acknowledged by host")
     pad.wait(lambda row: row["room"] == room and row["invited"])
     pad.order("room", room, lambda row: row["peer"] == room)
     pad.order("join", until=lambda row: row["joined"])
@@ -37,14 +38,14 @@ def team(phone, pad):
     phone.message(pad, "周末的小组徒步安排确认了。")
     pad.message(phone, "收到，我带上相机。")
     phone.wait(lambda row: row["roomView"] and row["writable"] and row["bottom"])
-    require(True, "joined and decrypted v17 group messages on both simulators")
+    require(True, "joined and decrypted Qt group messages on both clients")
     return room
 
 
 def check(client, contact, safety, room):
     client.wait(lambda x: x["friends"] == 1 and x["joined"] and x["room"] == room and x["listed"] == 2)
     state = client.order("peer", contact, lambda row: row["peer"] == contact and row["trust"] == "verified")
-    require(state["number"] == safety, "same verified safety number and contact after installing over v17")
+    require(state["number"] == safety, "same verified safety number and contact after the upgrade")
     for body in ["周六去湖边走走？", "好啊，九点在北门见。", "已经到北门啦。"]:
         client.order("expect", body, lambda row: row["found"] and row["copies"] == 1)
     require(True, "both old private messages and the offline message, one copy each")
@@ -66,6 +67,26 @@ def reopen(first, port, cold=True):
     pad.authenticate(port, first.id)
     print("iPad session restored in seconds", round(time.monotonic()-start, 3), flush=True)
     return pad
+
+
+def written(root):
+    # 旧版异步保存外观设置，只有原文件实际写入后才能终止旧进程。
+    start = time.monotonic()
+    while time.monotonic()-start < 10:
+        for path in root.glob("**/profiles/*/device.vault.connection.ini"):
+            if path.is_symlink() or path.stat().st_size > 65536:
+                continue
+            prefs = configparser.ConfigParser(interpolation=None)
+            try:
+                prefs.read_string(path.read_text(encoding="utf-8-sig"))
+            except (OSError, UnicodeError, configparser.Error):
+                continue
+            if prefs.get("mobile", "theme", fallback="") == "2":
+                print("PASS dark theme persisted to disk by Qt mobile in ms",
+                      round(1000*(time.monotonic()-start), 2), flush=True)
+                return
+        time.sleep(0.08)
+    raise RuntimeError("Qt mobile did not persist the dark theme before shutdown")
 
 
 def checkup(cert, port, *clients):
@@ -108,6 +129,7 @@ def run(phone, tablet, cert, port):
     previous.shot("old-night")
     previous.order("home", until=lambda row: row["inboxView"] and not row["roomView"])
     previous.shot("old-inbox")
+    written(previous.path.parents[1])
     previous.stop()
     checkup(cert, port, pad)
     pad.order("peer", previous.id, lambda row: row["peer"] == previous.id and row["trust"] == "verified")

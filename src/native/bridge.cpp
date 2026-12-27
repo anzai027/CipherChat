@@ -1,6 +1,6 @@
 #include "bridge.h"
 #include "panel.h"
-#ifdef Q_OS_IOS
+#if defined(Q_OS_IOS) || defined(CIPHERCHAT_SIMULATOR)
 #include "apple.h"
 #endif
 #include <QCoreApplication>

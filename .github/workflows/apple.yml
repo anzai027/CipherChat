@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, picker, identity, photos, pinyin, interaction, release]
+        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, picker, identity, photos, offline, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'cross' }}
+      SCOPE: ${{ inputs.suite || 'photos' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -152,8 +152,11 @@ jobs:
       - name: System photo selection, file cancellation and encrypted delivery
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review' || env.SCOPE == 'photos')"
         run: python3 -u scripts/apple/studio.py picker 2>&1 | tee evidence/picker.log
+      - name: Verify disconnected direct and group messages with independent read receipts
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'offline' || env.SCOPE == 'photos')"
+        run: python3 -u scripts/apple/offline.py 2>&1 | tee evidence/offline.log
       - name: iPad portrait, landscape, inspector and group
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'photos' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log
       - name: Fresh install on iPhone
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'typing' || env.SCOPE == 'interaction' || env.SCOPE == 'personal' || env.SCOPE == 'release')"

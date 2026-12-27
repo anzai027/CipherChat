@@ -11,7 +11,7 @@ final class Geometry {
     init() { cache.countLimit = 640 }
     func clear() { cache.removeAllObjects() }
 
-    func size(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool) -> Metrics {
+    func size(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool, words: Bool = false) -> Metrics {
         var code = Hasher()
         code.combine(width)
         code.combine(traits.preferredContentSizeCategory.rawValue)
@@ -29,6 +29,8 @@ final class Geometry {
         code.combine(!line.source.isEmpty && line.photo)
         code.combine(line.aspect)
         if group && line.first && !line.own { code.combine(line.name) }
+        code.combine(words)
+        if words && line.own { code.combine(line.mark) }
         switch line.mark {
         case "invalid", "failed", "expired", "unknown": code.combine(line.mark)
         default: break
@@ -43,7 +45,7 @@ final class Geometry {
 #if targetEnvironment(simulator)
         Probe.measured(hit: false)
 #endif
-        let value = Metrics(line, width: width, traits: traits, group: group)
+        let value = Metrics(line, width: width, traits: traits, group: group, words: words)
         cache.setObject(Entry(value), forKey: key)
         return value
     }
@@ -67,7 +69,7 @@ struct Metrics {
     let meta: UIFont
     let label: String
 
-    init(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool) {
+    init(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool, words: Bool = false) {
         font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         small = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
         meta = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
@@ -76,7 +78,9 @@ struct Metrics {
         case "failed": label = "发送失败 · " + line.time
         case "expired": label = "已过期 · " + line.time
         case "unknown": label = "待确认 · " + line.time
-        default: label = line.time
+        default:
+            let status = words && line.own ? Palette.status(line.mark) : ""
+            label = status.isEmpty ? line.time : [status, line.time].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let leading = group && !line.own
         let side = max(12, (width - 850) / 2)
@@ -100,14 +104,14 @@ struct Metrics {
             boundary = CGRect(x: 0, y: y+2, width: width, height: small.lineHeight+12)
             y = boundary.maxY+6
         }
-        let infoWidth = size(label, meta, cap).width
         let checks: CGFloat = line.own ? 22 : 0
-        let total = min(cap, infoWidth+checks)
+        let stamp = size(label, meta, max(1, cap-checks))
+        let total = min(cap, stamp.width+checks)
         let preview = !line.source.isEmpty && line.photo
         let fileWidth: CGFloat = line.attachment && !preview ? 46 : 0
         let message = size(line.text, font, max(20, cap - fileWidth))
         let short = message.height < font.lineHeight * 1.5 && !line.attachment
-        let inline = short && message.width + total + 10 <= cap
+        let inline = short && stamp.height < meta.lineHeight * 1.5 && message.width + total + 10 <= cap
         let name = leading && line.first ? size(line.name, small, cap).width : 0
         let fileLength = line.attachment ? min(cap, max(156, message.width + fileWidth)) : message.width
         let body = preview ? min(cap, min(248, max(150, 192 * line.aspect))) : fileLength
@@ -139,7 +143,7 @@ struct Metrics {
                           height: message.height)
             offset = text.maxY
         }
-        let last = ceil(meta.lineHeight)+2
+        let last = max(ceil(meta.lineHeight)+2, stamp.height+1)
         let infoY = inline ? max(7,offset-last+1) : offset+2
         info = CGRect(x: length-inset-total, y: infoY, width: max(0,total-checks), height: last)
         if line.own {
@@ -158,11 +162,14 @@ final class Checks: UIView {
         isOpaque = false
         contentMode = .redraw
         isUserInteractionEnabled = false
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: Checks, _) in
+            view.setNeedsDisplay()
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ rect: CGRect) {
         if ["saved","double","read"].contains(mark) {
-            (mark == "read" ? UIColor.systemBlue : UIColor.secondaryLabel).setStroke()
+            (mark == "read" ? UIColor.receipt : UIColor.stamp).setStroke()
             let path = UIBezierPath()
             path.lineWidth = 1.5
             path.lineCapStyle = .round
@@ -179,7 +186,7 @@ final class Checks: UIView {
             path.stroke()
         } else {
             let name = mark == "sending" ? "clock" : mark == "unknown" ? "questionmark.circle" : "exclamationmark.circle"
-            let color: UIColor = mark == "sending" ? .secondaryLabel : mark == "unknown" ? .systemOrange : .systemRed
+            let color: UIColor = mark == "sending" ? .stamp : mark == "unknown" ? .systemOrange : .systemRed
             UIImage(systemName: name)?.withTintColor(color, renderingMode: .alwaysOriginal)
                 .draw(in: CGRect(x: 3, y: 1.5, width: 13, height: 13))
         }
@@ -220,9 +227,10 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         bubble.addSubview(body)
         bubble.addSubview(info)
         body.lineBreakMode = .byWordWrapping
-        info.textColor = .secondaryLabel
+        info.textColor = .stamp
         info.textAlignment = .right
-        info.adjustsFontSizeToFitWidth = true
+        info.numberOfLines = 0
+        info.lineBreakMode = .byWordWrapping
         if #unavailable(iOS 26.0) { bubble.layer.mask = corners }
         swipe.delegate = self
         swipe.maximumNumberOfTouches = 1
@@ -268,7 +276,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         if let view = label(&date, in: contentView, frame: m.date, style: {
             $0.textAlignment = .center
             $0.backgroundColor = .secondarySystemGroupedBackground.withAlphaComponent(0.85)
-            $0.textColor = .secondaryLabel
+            $0.textColor = .stamp
             $0.layer.masksToBounds = true
         }) {
             view.text = line.divider
@@ -347,7 +355,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
             file?.frame = m.file
             file?.image = UIImage(systemName: line.photo ? "photo" : "doc.fill")
             let rect = CGRect(x: m.text.minX, y: m.text.maxY+1, width: m.text.width, height: m.small.lineHeight+1)
-            let amount = label(&size, in: bubble, frame: rect) { $0.textColor = .secondaryLabel }
+            let amount = label(&size, in: bubble, frame: rect) { $0.textColor = .stamp }
             amount?.font = m.small
             amount?.text = ByteCountFormatter.string(fromByteCount: Int64(line.bytes), countStyle: .file)
         } else {
@@ -389,6 +397,9 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
             receipt?.frame = m.receipt
             receipt?.mark = line.mark
             receipt?.isHidden = false
+#if targetEnvironment(simulator)
+            if line.mark == "read" { Probe.contrast(info) }
+#endif
         } else {
             receipt?.isHidden = true
         }
