@@ -57,10 +57,21 @@ def check(client, contact, safety, room):
     require(True, "group history and account checks complete")
 
 
-def reopen(first, port):
+def marker(client, existing):
+    name = "Existing protected marker" if existing else "New protected marker"
+    require(name in (client.path/"progress").read_text(), client.role+" "+name)
+
+
+def reopen(first, port, cold=False):
     require((first.path/"storage").is_file() and not (first.path/"server.key").exists(),
             "original tablet client container with no server material")
     pad = Native("tablet", first.device, "tablet-upgrade", first.path)
+    marker(pad, True)
+    if cold:
+        pad.view("login")
+        exercise.test(pad, ["Native/testRestoredInstallation"], ["version"], "cold-pad")
+        pad.wait(lambda row: row["pid"] == pad.pid and row["state"] == "offline" and not row["working"])
+        require(True, "login screen displayed previous installation after a cold iPad boot")
     start = time.monotonic()
     pad.authenticate(port, first.id)
     print("iPad session restored in seconds", round(time.monotonic()-start, 3), flush=True)
@@ -109,9 +120,10 @@ def retained(restored, contact, safety, room, offline):
     require(True, "read state, membership and private and group file records preserved after restarting partner")
 
 
-def run(phone, tablet, cert, port):
+def run(phone, tablet, cert, port, stopped):
     baseline()
     first = start(tablet, "tablet", cert, server=False)
+    marker(first, False)
     first.configure(port)
     first.authenticate(port)
     # 先单独完成原账号恢复，iPhone 启动期间不在另一台模拟器重复登录。
@@ -148,6 +160,7 @@ def run(phone, tablet, cert, port):
     sim("install", phone, app)
     require(version(sim("get_app_container", phone, bundle, "app")) == version(app) != "17", "iPhone upgraded in place")
     current = Native("phone", phone, "phone-upgrade")
+    marker(current, True)
     current.view("login")
     take(phone, "phone-new-login")
     checkup(cert, port, pad)
@@ -183,13 +196,14 @@ def run(phone, tablet, cert, port):
     pad.order("audit", until=lambda x: x["tls"] and x["certificate"])
     require(True, "both native processes still online with verified TLS after transfers")
     sim("shutdown", phone)
+    stopped.add(phone)
     exercise.test(pad, ["Native/testPartner"], ["received", "group-received"], "upgrade-pad")
     # 单独测试整机冷启动，重启前后都独立检查宿主服务。
     checkup(cert, port, pad)
     sim("shutdown", tablet)
     boot(tablet)
     checkup(cert, port)
-    restored = reopen(first, port)
+    restored = reopen(first, port, cold=True)
     checkup(cert, port, restored)
     retained(restored, current.id, safety, room, offline)
     require(True, "iPad cold boot and authenticated session restored")
@@ -198,13 +212,17 @@ def run(phone, tablet, cert, port):
 if __name__ == "__main__":
     phones, tablets = devices()
     phone, tablet = phones[0]["udid"], tablets[0]["udid"]
+    stopped = set()
     try:
         with tempfile.TemporaryDirectory() as temp:
             cert = inputs(Path(temp))
             with host(cert) as port:
-                run(phone, tablet, cert, port)
+                run(phone, tablet, cert, port, stopped)
     except Exception:
         for role, device in (("phone", phone), ("tablet", tablet)):
+            if device in stopped:
+                print("Already shut down", role, flush=True)
+                continue
             try:
                 old.diagnosis(role, device)
             except Exception as error:
@@ -212,4 +230,6 @@ if __name__ == "__main__":
         raise
     finally:
         for device in (phone, tablet):
+            if device in stopped:
+                continue
             subprocess.run(["xcrun", "simctl", "shutdown", device], timeout=120, check=False)

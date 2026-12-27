@@ -4,6 +4,7 @@ import Observation
 @MainActor @Observable
 final class Client {
     var ready = false
+    var existing: Bool?
     var signed = false
     var failure = ""
     var gate = Fields()
@@ -111,6 +112,7 @@ final class Client {
     }
 
     func receive(_ data: Fields) {
+        if let value = data["existing"] as? Bool { existing = value }
         if let value = data["failure"] as? String { failure = value }
         guard data.int("v") == 1 else { return }
         let reset = data.flag("reset")

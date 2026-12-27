@@ -46,6 +46,10 @@ final class TranscriptTests: XCTestCase {
         XCTAssertTrue(Password.fits(String(repeating: "界", count: 4)))
         XCTAssertTrue(Password.fits(String(repeating: "🌱", count: 64)))
         XCTAssertFalse(Password.fits(String(repeating: "🌱", count: 64) + "x"))
+        XCTAssertFalse(Password.lock(String(repeating: "界", count: 7)))
+        XCTAssertTrue(Password.lock(String(repeating: "界", count: 8)))
+        XCTAssertTrue(Password.lock(String(repeating: "🌱", count: 64)))
+        XCTAssertFalse(Password.lock(String(repeating: "🌱", count: 64) + "x"))
     }
 
     @MainActor
@@ -120,6 +124,28 @@ final class TranscriptTests: XCTestCase {
         XCTAssertLessThan(text.count, 120)
         XCTAssertFalse(text.prefix(through: text.firstIndex(of: "M") ?? text.startIndex).contains("\n"))
         XCTAssertEqual(String(Excerpt.text("北门见", term: "北门").characters), "北门见")
+    }
+
+    func testExportSource() {
+        let photo = Picture(path: "/one", name: "map.png", previous: false, next: true)
+        let picture = Export(photo)
+        XCTAssertTrue(picture.matches(photo))
+        XCTAssertNotEqual(picture.id, Export(photo).id)
+        XCTAssertFalse(picture.matches(Picture(path: "/two", name: photo.name, previous: true, next: false)))
+        var row = item(0)
+        row["file"] = true
+        row["bytes"] = 4096
+        let line = Line(row, revision: 1)
+        let document = Export(line)
+        XCTAssertTrue(document.matches(line))
+        XCTAssertNotEqual(document.id, Export(line).id)
+        XCTAssertFalse(document.matches(photo))
+        XCTAssertFalse(picture.matches(line))
+        row["bytes"] = 8192
+        XCTAssertFalse(document.matches(Line(row, revision: 2)))
+        row["bytes"] = 4096
+        row["key"] = "p/bob/author/0"
+        XCTAssertFalse(document.matches(Line(row, revision: 3)))
     }
 
     @MainActor
@@ -415,10 +441,11 @@ final class Native: XCTestCase {
     }
 
     @MainActor @discardableResult
-    private func find(_ element: XCUIElement, _ name: String) throws -> XCUIElement {
+    private func find(_ element: XCUIElement, _ name: String,
+                      file: StaticString = #filePath, line: UInt = #line) throws -> XCUIElement {
         guard element.waitForExistence(timeout: 12) else {
             capture(name + "-failure")
-            XCTFail("Missing " + name)
+            XCTFail("Missing " + name, file: file, line: line)
             throw Failure.missing
         }
         return element
@@ -432,6 +459,16 @@ final class Native: XCTestCase {
 
     @MainActor
     func testInstallation() throws {
+        try inspectInstallation(existing: false)
+    }
+
+    @MainActor
+    func testRestoredInstallation() throws {
+        try inspectInstallation(existing: true)
+    }
+
+    @MainActor
+    private func inspectInstallation(existing: Bool) throws {
         let app = try screen()
         try find(app.buttons["account.connection"].firstMatch, "about-connection").tap()
         let host = try find(app.textFields["server.host"].firstMatch, "about-host")
@@ -446,6 +483,10 @@ final class Native: XCTestCase {
         let version = try find(app.staticTexts["installation.version"].firstMatch, "about-version")
         XCTAssertTrue(version.label.contains("1.0.0"))
         XCTAssertNotNil(version.label.range(of: "构建 [0-9]+$", options: .regularExpression))
+        let record = try find(app.staticTexts["installation.record"].firstMatch, "installation-record")
+        XCTAssertEqual(record.label, existing ? "已读到原有安装记录" : "本次启动新建了安装记录")
+        if !record.isHittable { app.swipeUp() }
+        XCTAssertTrue(record.wait(for: \.isHittable, toEqual: true, timeout: 6))
         capture("version")
         try find(app.buttons["installation.close"].firstMatch, "about-close").tap()
         XCTAssertTrue(identity.waitForNonExistence(timeout: 6))

@@ -62,7 +62,23 @@ struct CipherChatApp: App {
 }
 
 struct Installation: View {
+    @Environment(Client.self) private var client
     @State private var opened = false
+    private var record: Bool? { client.failure.isEmpty ? client.existing : nil }
+    private var status: String {
+        switch record {
+        case .some(true): return "已读到原有安装记录"
+        case .some(false): return "本次启动新建了安装记录"
+        case nil: return "未能确认原有安装记录"
+        }
+    }
+    private var hint: String {
+        switch record {
+        case .some(true): return "本次启动用钥匙串中的密钥打开了已有记录。更新后还请核对原账号、安全号码和聊天历史。"
+        case .some(false): return "首次安装时这是正常的。如果刚刚覆盖安装，请先核对原图标、应用标识和签名团队，暂时不要重新注册或换机。"
+        case nil: return "请保留原应用。解锁设备，核对安装所用的账号、团队和应用标识，再尝试打开。"
+        }
+    }
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知" }
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知" }
     private var tablet: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -98,6 +114,17 @@ struct Installation: View {
                         }
                     } footer: {
                         Text("这里显示当前安装包的标识。即使标识相同，换签名团队也可能无法读取原来的钥匙串。")
+                    }
+                    Section {
+                        HStack(alignment: .firstTextBaseline) {
+                            Image(systemName: record == true ? "checkmark.shield" : "info.circle")
+                                .foregroundStyle(Color.jade).accessibilityHidden(true)
+                            Text(status).accessibilityIdentifier("installation.record")
+                        }
+                    } header: {
+                        Text("本机资料")
+                    } footer: {
+                        Text(hint)
                     }
                     Section("个人签名") {
                         Label("查看侧载工具中的到期时间，提前用原工具、原 Apple 账号和同一团队原位续签。", systemImage: "calendar")

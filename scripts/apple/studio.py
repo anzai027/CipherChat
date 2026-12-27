@@ -523,6 +523,7 @@ def fresh(device, cert):
     port = (phone.path/"port").read_text()
     phone.configure(port)
     phone.view("login")
+    exercise.test(phone, ["Native/testInstallation"], ["version"], "first-phone")
     phone.order("stage", until=lambda row: row["provisional"])
     exercise.test(phone, ["Native/testConnection"], ["register", "pending", "verified", "edited"], "setup")
     phone.wait(lambda row: not row["provisional"] and not row["working"])

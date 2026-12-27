@@ -18,7 +18,7 @@ void checkpoint(const QByteArray &step);
 #endif
 
 namespace Apple {
-bool prepare(const QString &root);
+bool prepare(const QString &root,bool *existing=nullptr);
 bool protect(const QString &path);
 bool activate();
 void shield();

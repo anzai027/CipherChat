@@ -1,12 +1,5 @@
 import SwiftUI
 
-struct Export: Identifiable {
-    let id = UUID()
-    let message: String
-    let name: String
-    let bytes: Int?
-}
-
 struct ExportSheet: ViewModifier {
     @Binding var file: Export?
     let save: (Export) -> Void
@@ -83,7 +76,7 @@ struct Viewer: View {
                 Text(photo.name).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("导出", systemImage: "square.and.arrow.up") {
-                    file = Export(id: photo.id, name: photo.name, bytes: nil)
+                    file = Export(photo)
                 }.labelStyle(.iconOnly).frame(width: 44, height: 44)
                     .accessibilityIdentifier("viewer.export")
             }.foregroundStyle(.white).padding(.horizontal, 10)
@@ -99,7 +92,7 @@ struct Viewer: View {
         }
         .background(.black).preferredColorScheme(.dark)
         .modifier(ExportSheet(file: $file) { item in
-            if item.id == photo.id { finish(nil) }
+            if item.matches(photo) { finish(nil) }
         })
         .task(id: photo.id) {
             let url = URL(fileURLWithPath: photo.path)

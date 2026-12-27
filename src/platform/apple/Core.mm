@@ -30,16 +30,20 @@ void setup() {
 #ifdef CIPHERCHAT_SIMULATOR
         checkpoint("core");
 #endif
-        if (!Apple::activate() || !Mobile::prepare(root) || !Apple::prepare(root) || !Apple::protect(root+"/scratch")) {
+        bool existing=false;
+        if (!Apple::activate() || !Mobile::prepare(root) || !Apple::prepare(root,&existing) || !Apple::protect(root+"/scratch")) {
             deliver(@{@"failure":@"无法安全打开本机资料。请先解锁设备，确认沿用原签名和应用标识。保留应用，不要卸载。"});
             return;
         }
 #ifdef CIPHERCHAT_SIMULATOR
+        checkpoint(existing ? "Existing protected marker" : "New protected marker");
         if (!Apple::validate(root)) {
             deliver(@{@"failure":@"模拟器存储核验失败"});
             return;
         }
 #endif
+        // 只告知是否读回了原有标记，不传密钥和系统账号。
+        deliver(@{@"existing":@(existing)});
         bridge=new Mobile::Bridge(root,[](const QByteArray &bytes){
             @autoreleasepool {
                 id data=[NSJSONSerialization JSONObjectWithData:bytes.toNSData() options:0 error:nil];

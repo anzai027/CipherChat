@@ -8,6 +8,30 @@ struct Picture: Identifiable {
     var id: String { path }
 }
 
+// 每次弹窗使用独立标识，保存前仍要核对原附件。
+struct Export: Identifiable {
+    let id = UUID()
+    let source: String
+    let name: String
+    let bytes: Int?
+    init(_ photo: Picture) {
+        source = photo.id
+        name = photo.name
+        bytes = nil
+    }
+    init(_ line: Line) {
+        source = line.id
+        name = line.text
+        bytes = line.bytes
+    }
+    func matches(_ photo: Picture) -> Bool {
+        bytes == nil && source == photo.id && name == photo.name
+    }
+    func matches(_ line: Line) -> Bool {
+        line.attachment && source == line.id && name == line.text && bytes == line.bytes
+    }
+}
+
 enum Excerpt {
     static func text(_ body: String, term: String) -> AttributedString {
         guard !term.isEmpty, let match = body.range(of: term, options: .caseInsensitive) else {

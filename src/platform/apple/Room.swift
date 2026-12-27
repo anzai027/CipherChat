@@ -102,8 +102,7 @@ struct Room: View {
             // 确认期间可能已切换会话、退出账号或锁定应用。
             guard session == client.epoch, channel == client.key, channel == route.selection,
                   client.active, !client.gate.flag("locked"),
-                  let line = client.feed.rows.first(where: { $0.id == item.message }),
-                  line.attachment, line.text == item.name else { return }
+                  let line = client.feed.rows.first(where: { item.matches($0) }) else { return }
             client.send("receive", [line.message, line.text, false])
         })
         .fullScreenCover(item: Binding(get: { client.preview }, set: { client.preview = $0 }),
@@ -121,7 +120,8 @@ struct Room: View {
         defer { step = 0 }
         guard client.epoch == session, client.key == channel else { return }
         if let step { client.send("release", [step]) }
-        else { client.send("save") }
+        else if client.active && route.selection == channel && !client.gate.flag("locked") { client.send("save") }
+        else { client.send("release", [0]) }
     }
 
     private func watch(_ shown: Bool) {
@@ -189,7 +189,7 @@ struct Room: View {
         case .details: client.send("details", [line.message]); route.sheet = .message
         case .receive:
             guard line.attachment else { return }
-            file = Export(message: line.id, name: line.text, bytes: line.bytes)
+            file = Export(line)
         case .preview: client.send("receive", [line.message, line.text, true])
         case .resend: viewport.retry = line
         case .erase: viewport.erase = line

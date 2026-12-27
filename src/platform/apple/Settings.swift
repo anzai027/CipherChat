@@ -142,7 +142,9 @@ struct LockSettings: View {
                     .accessibilityIdentifier("lock.input")
                 SecureField("再次输入口令", text: $confirm)
                     .accessibilityIdentifier("lock.confirm")
-                if !confirm.isEmpty && !Password.same(pass, confirm) {
+                if pass.utf8.count > 256 {
+                    Text("口令超过 256 字节，请缩短后再试。").foregroundStyle(.red)
+                } else if !confirm.isEmpty && !Password.same(pass, confirm) {
                     Text("两次口令不一致").foregroundStyle(.red)
                 }
                 Picker("闲置自动锁定", selection: $minutes) {
@@ -153,10 +155,10 @@ struct LockSettings: View {
                 Button(enabled ? "更新口令和时间" : "启用应用锁") {
                     client.send("guard", [previous, pass, minutes, false])
                     pass = ""; confirm = ""; previous = ""
-                }.disabled(!Password.same(pass, confirm) || pass.count < 8 || (enabled && previous.isEmpty))
+                }.disabled(!Password.same(pass, confirm) || !Password.lock(pass) || (enabled && previous.isEmpty))
                 .accessibilityIdentifier("lock.submit")
             } footer: {
-                Text("口令至少 8 个字符，独立于登录密码。请妥善保管。更改口令后需重新启用生物识别。")
+                Text("口令至少 8 个字符，最多 256 字节，独立于登录密码。更改口令后需重新启用生物识别。")
             }
             if enabled {
                 Section {

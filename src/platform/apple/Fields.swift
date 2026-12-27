@@ -8,6 +8,9 @@ enum Password {
     static func fits(_ text: String) -> Bool {
         (12...256).contains(text.utf8.count)
     }
+    static func lock(_ text: String) -> Bool {
+        text.count >= 8 && text.utf8.count <= 256
+    }
 }
 
 // 群资料提交只针对打开编辑器时的账号、群聊和成员版本。

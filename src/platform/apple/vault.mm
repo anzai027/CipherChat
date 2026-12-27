@@ -67,7 +67,7 @@ bool Apple::protect(const QString &path) {
     }
 }
 
-bool Apple::prepare(const QString &root) {
+bool Apple::prepare(const QString &root,bool *existing) {
     if (sodium_init()<0 || !Apple::protect(root)) return false;
     const auto file=root+"/install.vault";
     const bool first=!QFile::exists(file) && !QFile::exists(root+"/profiles") &&
@@ -81,7 +81,9 @@ bool Apple::prepare(const QString &root) {
     const QByteArray version="CipherChat/install/1";
     if (first && marker.save(version)!=Vault::Status::Ok) return false;
     QByteArray value;
-    return marker.load(value)==Vault::Status::Ok && value==version;
+    if (marker.load(value)!=Vault::Status::Ok || value!=version) return false;
+    if (existing) *existing=!first;
+    return true;
 }
 
 Vault::Vault(const QString &file) : path(file),lock(file+".lock") {
