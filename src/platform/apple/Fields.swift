@@ -10,6 +10,16 @@ enum Password {
     }
 }
 
+// 群资料提交只针对打开编辑器时的账号、群聊和成员版本。
+struct GroupTarget: Equatable {
+    let session: Int
+    let key: String
+    let version: String
+    func matches(_ current: GroupTarget) -> Bool {
+        key.hasPrefix("g/") && key.count > 2 && !version.isEmpty && self == current
+    }
+}
+
 typealias Fields = [String: Any]
 extension Dictionary where Key == String, Value == Any {
     func str(_ name: String) -> String { self[name] as? String ?? "" }

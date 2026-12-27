@@ -424,6 +424,14 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 #endif
         cell.show(line, layout: metrics, respond: reply)
         cell.actions = { [weak self] id in self?.menu(for: id) }
+        if line.attachment {
+            cell.activate = { [weak self] id in
+                guard let self, !self.replacing, let current = self.values[id], current.attachment,
+                      let choose = self.onChoice else { return false }
+                choose(current.photo ? .preview : .receive, current)
+                return true
+            }
+        }
         var actions: [UIAccessibilityCustomAction] = []
         if writable {
             actions.append(UIAccessibilityCustomAction(name: "回复") { [weak self] _ in

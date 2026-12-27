@@ -10,7 +10,7 @@ final class Geometry {
     private var fonts: Lettering?
     private let cache = NSCache<NSNumber, Entry>()
     init() { cache.countLimit = 640 }
-    func clear() { cache.removeAllObjects() }
+    func clear() { cache.removeAllObjects(); fonts = nil }
 
     func size(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool, words: Bool = false) -> Metrics {
         var code = Hasher()
@@ -60,7 +60,12 @@ final class Geometry {
 }
 
 // 同一页的消息共享系统字体，字号或粗体变化时重新取得。
-struct Lettering {
+final class Lettering {
+    private struct Stamp: Hashable {
+        let text: String
+        let width: CGFloat
+    }
+    private var stamps = [Stamp: CGSize]()
     let body: UIFont
     let small: UIFont
     let meta: UIFont
@@ -73,6 +78,16 @@ struct Lettering {
         body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         small = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
         meta = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+    }
+
+    // 同一分钟的时间和回执只排一次，不保存正文。
+    func stamp(_ text: String, _ width: CGFloat, _ calculate: () -> CGSize) -> CGSize {
+        let key = Stamp(text: text, width: width)
+        if let size = stamps[key] { return size }
+        let size = calculate()
+        if stamps.count >= 64 { stamps.removeAll(keepingCapacity: true) }
+        stamps[key] = size
+        return size
     }
 
     func fits(_ traits: UITraitCollection) -> Bool {
@@ -136,7 +151,8 @@ struct Metrics {
             y = boundary.maxY+6
         }
         let checks: CGFloat = line.own ? 22 : 0
-        let stamp = size(label, meta, max(1, cap-checks))
+        let bound = max(1, cap-checks)
+        let stamp = type.stamp(label, bound) { size(label, meta, bound) }
         let total = min(cap, stamp.width+checks)
         let preview = !line.source.isEmpty && line.photo
         let fileWidth: CGFloat = line.attachment && !preview ? 46 : 0
@@ -247,6 +263,20 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
     private lazy var feedback = UISelectionFeedbackGenerator()
     var id = ""
     var actions: ((String) -> UIContextMenuConfiguration?)?
+    var activate: ((String) -> Bool)?
+    override var accessibilityActivationPoint: CGPoint {
+        get {
+            guard activate != nil, window != nil else { return super.accessibilityActivationPoint }
+            let frame = UIAccessibility.convertToScreenCoordinates(bubble.bounds, in: bubble)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        }
+        set { super.accessibilityActivationPoint = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard !id.isEmpty, let activate else { return super.accessibilityActivate() }
+        return activate(id)
+    }
     private lazy var swipe = UIPanGestureRecognizer(target: self, action: #selector(pan))
 
     override init(frame: CGRect) {
@@ -276,6 +306,8 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         id = ""
         reply = nil
         actions = nil
+        activate = nil
+        accessibilityHint = nil
         ready = false
         shown = ""
         preview?.image = nil
@@ -437,6 +469,8 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         accessibilityLabel = [line.own ? "我" : line.name, line.citation, line.text, line.time, line.status]
             .filter { !$0.isEmpty }.joined(separator: "，")
         accessibilityIdentifier = "message." + (line.own ? "sent" : "received")
+        accessibilityHint = line.attachment ? (line.photo ? "双击预览图片" : "双击选择保存位置") : nil
+        if !line.attachment { activate = nil }
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,

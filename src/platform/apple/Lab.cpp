@@ -281,6 +281,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 else if (cmd=="reading") other->setReading(arg=="on");
                 else if (cmd=="room") other->selectGroup(arg);
                 else if (cmd=="join") other->groupAction("accept");
+                else if (cmd=="leave") other->groupAction("leave");
                 else if (cmd=="expect") expected=arg;
                 else if (cmd=="send") {
                     expected=arg;
@@ -403,6 +404,16 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             result["people"]=int(other->groupFriends().size());
             result["otherRoom"]=other->groups().value(0).toMap().value("room").toString();
             result["otherReady"]=other->group().value("canSend").toBool();
+            if (qEnvironmentVariable("CIPHERCHAT_CASE")=="phone-roster") {
+                const auto group=panel->group();
+                const auto remote=other->group();
+                result["members"]=int(group.value("members").toList().size());
+                result["owner"]=group.value("role")=="owner";
+                result["edited"]=group.value("avatar")=="N" && remote.value("avatar")=="N" &&
+                    group.value("name")=="Lake204" && remote.value("name")=="Lake204";
+                result["left"]=!remote.isEmpty() && !remote.value("joined").toBool() &&
+                    !remote.value("invited").toBool();
+            }
             result["otherBusy"]=other->property("fileBusy").toBool();
             result["otherFound"]=!expected.isEmpty() && !item.isEmpty();
             result["otherMark"]=item.value("mark").toString();

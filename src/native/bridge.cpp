@@ -590,6 +590,12 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
     else if (cmd=="group") {
         if (!QStringList{"accept","decline","invite","cancel","promote","demote","replace","transfer",
                         "remove","edit","sync","dissolve","leave"}.contains(a)) return;
+        // 界面确认后到达的成员更新也会使旧指令失效。
+        if (a!="sync") {
+            const auto version=str(4);
+            if (args.size()!=5 || version.isEmpty() || version!=chat.group().value("epoch").toString())
+                return error("群资料已变化，请重新打开后确认");
+        }
         if (a=="edit") {
             const auto issue=chat.groupIssue(c,str(3));
             if (!issue.isEmpty()) return error(issue);

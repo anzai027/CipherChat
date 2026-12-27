@@ -83,7 +83,7 @@ struct Details: View {
                     route.draft(item.key).text = ""
                     client.send("clear", [item.key, true])
                 } else if room {
-                    client.send("group", [item.action, item.target])
+                    client.manage(item.action, member: item.target, version: item.epoch)
                 } else {
                     client.send("relate", [client.chat.str("peer"), item.action])
                 }

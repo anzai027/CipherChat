@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct Export: Identifiable {
-    let id: String
+    let id = UUID()
+    let message: String
     let name: String
     let bytes: Int?
 }

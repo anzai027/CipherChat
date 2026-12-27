@@ -102,7 +102,7 @@ struct Room: View {
             // 确认期间可能已切换会话、退出账号或锁定应用。
             guard session == client.epoch, channel == client.key, channel == route.selection,
                   client.active, !client.gate.flag("locked"),
-                  let line = client.feed.rows.first(where: { $0.id == item.id }),
+                  let line = client.feed.rows.first(where: { $0.id == item.message }),
                   line.attachment, line.text == item.name else { return }
             client.send("receive", [line.message, line.text, false])
         })
@@ -156,9 +156,9 @@ struct Room: View {
     @ViewBuilder private var bottom: some View {
         if group && current.flag("invited") {
             HStack {
-                Button("拒绝邀请", role: .destructive) { client.send("group", ["decline"]) }
+                Button("拒绝邀请", role: .destructive) { client.manage("decline", version: current.str("epoch")) }
                 Spacer()
-                Button("加入群聊") { client.send("group", ["accept"]) }.buttonStyle(.borderedProminent)
+                Button("加入群聊") { client.manage("accept", version: current.str("epoch")) }.buttonStyle(.borderedProminent)
             }.padding().background(.bar)
         } else if client.writable {
             if !group && client.chat.str("trust") == "unverified" {
@@ -189,7 +189,7 @@ struct Room: View {
         case .details: client.send("details", [line.message]); route.sheet = .message
         case .receive:
             guard line.attachment else { return }
-            file = Export(id: line.id, name: line.text, bytes: line.bytes)
+            file = Export(message: line.id, name: line.text, bytes: line.bytes)
         case .preview: client.send("receive", [line.message, line.text, true])
         case .resend: viewport.retry = line
         case .erase: viewport.erase = line

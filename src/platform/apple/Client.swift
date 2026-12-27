@@ -70,6 +70,10 @@ final class Client {
         CCCore.send(["v": 1, "epoch": epoch, "key": key, "cmd": name, "args": args])
     }
 
+    func manage(_ action: String, member: String = "", name: String = "", avatar: String = "", version: String) {
+        send("group", [action, member, name, avatar, version])
+    }
+
     func focus(_ scene: ScenePhase) {
         active = scene == .active
         if !active { alert = "" }

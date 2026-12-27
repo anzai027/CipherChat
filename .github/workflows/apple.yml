@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, account, access, upgrade, cross, personal, typing, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
+        options: [phone, tablet, account, access, roster, forms, upgrade, cross, personal, typing, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'access' }}
+      SCOPE: ${{ inputs.suite || 'forms' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -138,7 +138,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && steps.service.outcome == 'success' && env.SCOPE == 'cross'"
         run: python3 -u scripts/apple/cross.py 2>&1 | tee evidence/cross.log
       - name: Measure iPad switching, pagination and scrolling
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'navigation' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'forms' || env.SCOPE == 'navigation' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/speed.py 2>&1 | tee evidence/speed.log
       - name: Type with the Apple Simplified Chinese Pinyin keyboard
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction' || env.SCOPE == 'typing' || env.SCOPE == 'review')"
@@ -146,6 +146,9 @@ jobs:
       - name: Check a populated iPhone inbox, real contact request and group navigation
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'navigation' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py library 2>&1 | tee evidence/library.log
+      - name: Create a group, exchange messages and reject obsolete edits
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'roster' || env.SCOPE == 'forms')"
+        run: python3 -u scripts/apple/studio.py roster 2>&1 | tee evidence/roster.log
       - name: Register and log back in with the Apple keyboard
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'account' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/studio.py account 2>&1 | tee evidence/account.log
@@ -153,7 +156,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'identity' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/studio.py identity 2>&1 | tee evidence/identity.log
       - name: Save encrypted attachment through Files and read it back
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'document' || env.SCOPE == 'navigation')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'document' || env.SCOPE == 'forms' || env.SCOPE == 'navigation')"
         run: python3 -u scripts/apple/studio.py document 2>&1 | tee evidence/document.log
       - name: System photo selection, file cancellation and encrypted delivery
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review' || env.SCOPE == 'photos' || env.SCOPE == 'access')"

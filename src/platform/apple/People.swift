@@ -139,27 +139,62 @@ struct GroupEditor: View {
     @State private var avatar = ""
     @State private var search = ""
     @State private var selected = Set<String>()
-    private var people: [Fields] {
+    @State private var initial: GroupTarget?
+    private var current: GroupTarget {
+        GroupTarget(session: client.epoch, key: client.key, version: client.group.str("epoch"))
+    }
+    private var stale: Bool {
+        guard let initial else { return false }
+        return mode == .group ? initial.session != client.epoch : !initial.matches(current)
+    }
+    private var ready: Bool {
+        guard initial != nil, !stale, client.online, client.active else { return false }
+        if mode != .invite && name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        if mode == .rename { return true }
+        return !selected.isEmpty && selected.isSubset(of: client.candidates) &&
+            selected.isSubset(of: available.map { $0.str("account") })
+    }
+    private var available: [Fields] {
+        if mode != .invite { return client.friends }
         let members = Set(client.group.rows("members").map { $0.str("account") })
         let offers = Set(client.group.rows("pending").map { $0.str("account") })
         return client.friends.filter { item in
             let id = item.str("account")
-            if mode == .invite && (members.contains(id) || offers.contains(id)) { return false }
-            return search.isEmpty || item.str("name").localizedStandardContains(search) ||
+            return !members.contains(id) && !offers.contains(id)
+        }
+    }
+    private var people: [Fields] {
+        if search.isEmpty { return available }
+        return available.filter { item in
+            item.str("name").localizedStandardContains(search) ||
                 item.str("username").localizedStandardContains(search)
         }
     }
     var body: some View {
         Form {
+            if stale {
+                Section {
+                    Label("会话或群成员已变化，请重新打开后确认。", systemImage: "person.2.badge.minus")
+                        .foregroundStyle(.secondary)
+                }
+            }
             if mode != .invite {
                 Section("群资料") {
                     TextField("群名称", text: $name)
+                        .accessibilityIdentifier("group.name")
                     TextField("头像符号（可选）", text: $avatar)
+                        .accessibilityIdentifier("group.avatar")
                 }
             }
             if mode != .rename {
                 Section {
                     TextField("搜索好友", text: $search)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("group.search")
+                    if people.isEmpty {
+                        Text(!search.isEmpty ? "没有符合条件的好友" : mode == .invite ? "没有其他可邀请的好友" : "添加好友后就能邀请他们加入群聊。")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     ForEach(people.map { Contact(data: $0) }) { entry in
                         let item = entry.data
                         let account = entry.id
@@ -173,6 +208,8 @@ struct GroupEditor: View {
                                 selected = [account]
                             } else if selected.count < 19 {
                                 selected.insert(account)
+                            } else {
+                                client.notify("最多可选 19 位好友")
                             }
                         } label: {
                             HStack {
@@ -183,26 +220,44 @@ struct GroupEditor: View {
                                 } else { Text("去核验").font(.caption).foregroundStyle(Color.jade) }
                             }
                         }.buttonStyle(.plain)
+                        .accessibilityIdentifier("group.friend." + item.str("username"))
+                        .accessibilityValue(!allowed ? "需要核验" : selected.contains(account) ? "已选择" : "未选择")
+                        .disabled(stale)
                     }
                 } header: { Text("已选 \(selected.count) 人") } footer: {
                     Text("邀请前请先核验对方设备。群聊最多 20 人，成员变化后会重新检查权限。")
                 }
             }
-            Button(mode == .invite ? "邀请加入" : mode == .rename ? "保存群资料" : "创建群聊") {
-                switch mode {
-                case .group: client.send("create", [name, avatar, Array(selected)])
-                case .invite:
-                    if let id = selected.first { client.send("group", ["invite", id]); route.sheet = nil }
-                default: client.send("group", ["edit", "", name, avatar]); route.sheet = nil
-                }
-            }
-            .disabled((mode != .invite && name.trimmingCharacters(in: .whitespaces).isEmpty) ||
-                      (mode != .rename && selected.isEmpty))
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle(mode == .invite ? "邀请成员" : mode == .rename ? "编辑群资料" : "发起群聊")
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(mode == .invite ? "邀请" : mode == .rename ? "保存" : "创建") { submit() }
+                    .accessibilityIdentifier("group.submit").disabled(!ready)
+            }
+        }
         .onAppear {
+            guard initial == nil else { return }
+            initial = current
             if mode == .rename { name = client.title; avatar = client.group.str("avatar") }
             else { client.send("prepare") }
+        }
+    }
+
+    private func submit() {
+        guard ready, let initial else { return }
+        switch mode {
+        case .group:
+            client.send("create", [name, avatar, Array(selected)])
+        case .invite:
+            guard let id = selected.first else { return }
+            client.manage("invite", member: id, version: initial.version)
+            route.sheet = nil
+        case .rename:
+            client.manage("edit", name: name, avatar: avatar, version: initial.version)
+            route.sheet = nil
+        default: break
         }
     }
 }

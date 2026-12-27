@@ -79,7 +79,7 @@ struct Home: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("完成") { route.sheet = nil }
+                                Button([Sheet.group, .invite, .rename].contains(sheet) ? "取消" : "完成") { route.sheet = nil }
                             }
                         }
                         .overlay(alignment: .top) { Banner() }

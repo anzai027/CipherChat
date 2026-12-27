@@ -25,6 +25,18 @@ final class TranscriptTests: XCTestCase {
          "body": "周六见 👩🏽‍💻\nSee you then.", "mark": mark, "time": "12-27 12:31"]
     }
 
+    func testGroupContext() {
+        let initial = GroupTarget(session: 1, key: "g/lake", version: "4")
+        XCTAssertTrue(initial.matches(initial))
+        XCTAssertFalse(initial.matches(GroupTarget(session: 2, key: "g/lake", version: "4")))
+        XCTAssertFalse(initial.matches(GroupTarget(session: 1, key: "g/path", version: "4")))
+        XCTAssertFalse(initial.matches(GroupTarget(session: 1, key: "g/lake", version: "5")))
+        let unknown = GroupTarget(session: 1, key: "g/lake", version: "")
+        let direct = GroupTarget(session: 1, key: "p/lake", version: "4")
+        XCTAssertFalse(unknown.matches(unknown))
+        XCTAssertFalse(direct.matches(direct))
+    }
+
     func testPasswordEntry() {
         let first = "a\u{0301}", second = "\u{e1}"
         XCTAssertEqual(first, second)
@@ -133,6 +145,24 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testStampCache() {
+        let fonts = Lettering(UITraitCollection(preferredContentSizeCategory: .large))
+        var calls = 0
+        func measured() -> CGSize {
+            calls += 1
+            return CGSize(width: CGFloat(calls), height: 14)
+        }
+        XCTAssertEqual(fonts.stamp("12:31", 350, measured).width, 1)
+        XCTAssertEqual(fonts.stamp("12:31", 350, measured).width, 1)
+        XCTAssertEqual(fonts.stamp("12:31", 140, measured).width, 2)
+        XCTAssertEqual(fonts.stamp("已读 · 12:31", 140, measured).width, 3)
+        XCTAssertFalse(fonts.fits(UITraitCollection(preferredContentSizeCategory: .extraLarge)))
+        for n in 0..<64 { _ = fonts.stamp(String(n), 350, measured) }
+        XCTAssertEqual(fonts.stamp("12:31", 350, measured).width, 68)
+        XCTAssertEqual(calls, 68)
+    }
+
+    @MainActor
     func testReadableReceipts() {
         func light(_ color: UIColor, _ traits: UITraitCollection) -> Double {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
@@ -214,6 +244,11 @@ final class TranscriptTests: XCTestCase {
         file["boundary"] = true
         let document = render(file, group: true)
         XCTAssertFalse(cell.containsQuote(point))
+        XCTAssertEqual(cell.accessibilityHint, "双击选择保存位置")
+        var chosen = ""
+        cell.activate = { chosen = $0; return true }
+        XCTAssertTrue(cell.accessibilityActivate())
+        XCTAssertEqual(chosen, cell.id)
         XCTAssertFalse(document.sender.isEmpty)
         XCTAssertFalse(document.avatar.isEmpty)
         XCTAssertTrue(cell.bubble.subviews.contains { $0 is UIImageView && !$0.isHidden })
@@ -226,7 +261,10 @@ final class TranscriptTests: XCTestCase {
         XCTAssertTrue(media.file.isEmpty)
         cell.prepareForReuse()
         XCTAssertNil(cell.accessibilityLabel)
+        XCTAssertNil(cell.accessibilityHint)
+        XCTAssertNil(cell.activate)
         let plain = render(text)
+        XCTAssertNil(cell.accessibilityHint)
         XCTAssertEqual(first.height, plain.height)
         XCTAssertFalse(cell.containsQuote(point))
         XCTAssertEqual(cell.bubble.subviews.filter { !$0.isHidden }.count, 2)
@@ -238,6 +276,11 @@ final class TranscriptTests: XCTestCase {
 
     @MainActor
     func testMarkedText() throws {
+        XCTAssertTrue(Writer.sending(.keyboardReturnOrEnter, flags: .command))
+        XCTAssertTrue(Writer.sending(.keypadEnter, flags: [.command, .numericPad]))
+        XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: []))
+        XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: [.shift, .command]))
+        XCTAssertFalse(Writer.sending(.keyboardEscape, flags: .command))
         let input = Writer()
         var draft = "", composing = false
         let editor = Editor(text: Binding(get: { draft }, set: { draft = $0 }), focus: .constant(false),
@@ -717,17 +760,18 @@ final class Native: XCTestCase {
         input.tap()
         try typing(app)
         input.typeText("Map 425")
+        entered(input, "Map 425")
         XCTAssertEqual(input.value as? String, "Map 425")
         let send = try find(app.buttons["chat.send"].firstMatch, "keys-send")
         XCTAssertTrue(send.isEnabled)
         capture("composed")
-        input.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
         let sent = try find(message(app, "Map 425"), "keys-delivered")
         XCTAssertTrue(sent.isHittable && latest.isHittable)
         XCTAssertFalse(send.isEnabled)
         XCTAssertNotEqual(input.value as? String, "Map 425")
         capture("sent")
-        input.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
         app.typeKey("n", modifierFlags: .command)
         try find(app.navigationBars["添加好友"].firstMatch, "shortcut-add")
@@ -1006,6 +1050,95 @@ final class Native: XCTestCase {
         try find(input, "resume")
         XCTAssertTrue(mine.exists)
         capture("resumed")
+    }
+
+    @MainActor
+    func testCreateGroup() throws {
+        let app = try screen()
+        try find(app.buttons["新建对话"].firstMatch, "create-menu").tap()
+        try find(app.buttons["发起群聊"].firstMatch, "create-group").tap()
+        let create = try find(app.buttons["group.submit"].firstMatch, "create-button")
+        let row = try find(app.buttons["group.friend.robin"].firstMatch, "create-contact")
+        entered(row, "未选择")
+        XCTAssertFalse(create.isEnabled)
+        row.tap()
+        entered(row, "已选择")
+        XCTAssertFalse(create.isEnabled)
+        let name = try find(app.textFields["group.name"].firstMatch, "create-name")
+        name.tap()
+        try typing(app)
+        name.typeText("Lake204")
+        entered(name, "Lake204")
+        XCTAssertTrue(create.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        capture("choice")
+        create.tap()
+        XCTAssertTrue(create.waitForNonExistence(timeout: 12))
+        let title = try find(app.buttons["room.title"].firstMatch, "created-title")
+        XCTAssertTrue(title.label.contains("Lake204"))
+        capture("welcome")
+    }
+
+    @MainActor
+    private func editGroup(_ app: XCUIApplication) throws -> XCUIElement {
+        try find(app.buttons["room.title"].firstMatch, "edit-title").tap()
+        try find(app.navigationBars["群聊资料"].firstMatch, "edit-details")
+        let edit = try find(app.buttons["编辑群资料"].firstMatch, "edit-action")
+        if !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        edit.tap()
+        let field = try find(app.textFields["group.avatar"].firstMatch, "edit-avatar")
+        entered(try find(app.textFields["group.name"].firstMatch, "edit-name"), "Lake204")
+        return field
+    }
+
+    @MainActor
+    func testSendGroup() throws {
+        let app = try screen()
+        try find(message(app, "在长桥集合"), "joined-line")
+        let input = try find(app.textViews["chat.input"].firstMatch, "group-editor")
+        let send = try find(app.buttons["chat.send"].firstMatch, "group-send")
+        XCTAssertFalse(send.isEnabled)
+        input.tap()
+        input.typeText("Meet at 10")
+        entered(input, "Meet at 10")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        send.tap()
+        try find(message(app, "Meet at 10"), "group-sent")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 6))
+        capture("thread")
+        let avatar = try editGroup(app)
+        let save = try find(app.buttons["group.submit"].firstMatch, "edit-save")
+        avatar.tap()
+        avatar.typeText("N")
+        entered(avatar, "N")
+        XCTAssertTrue(save.isEnabled)
+        capture("edit")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        try find(message(app, "Meet at 10"), "saved-thread")
+    }
+
+    @MainActor
+    func testReopenGroup() throws {
+        let app = try screen()
+        let field = try editGroup(app)
+        entered(field, "N")
+        let save = try find(app.buttons["group.submit"].firstMatch, "reopen-save")
+        XCTAssertTrue(save.isEnabled)
+        capture("current")
+    }
+
+    @MainActor
+    func testStaleGroup() throws {
+        let app = try screen()
+        try find(app.staticTexts["会话或群成员已变化，请重新打开后确认。"].firstMatch, "stale-message")
+        let save = try find(app.buttons["group.submit"].firstMatch, "stale-save")
+        XCTAssertFalse(save.isEnabled)
+        capture("changed")
+        try find(app.buttons["取消"].firstMatch, "cancel-edit").tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        try find(message(app, "Meet at 10"), "after-change")
+        capture("preserved")
     }
 
     @MainActor
@@ -1367,19 +1500,23 @@ final class Native: XCTestCase {
         XCTAssertTrue(proceed.waitForNonExistence(timeout: 8))
         XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8))
         capture("dismissed")
+        file.tap()
+        try find(proceed, "export-repeat")
+        XCTAssertTrue(warning.isHittable && proceed.isHittable)
+        capture("reopened")
     }
 
     @MainActor
     func testSaveDocument() throws {
         let app = try screen()
-        let file = try find(message(app, "kit.bin"), "export-file")
-        file.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
+        let file = message(app, "kit.bin")
         try find(app.buttons["export.proceed"].firstMatch, "export-continue").tap()
         let save = try action(app, "Save|存储|保存", "export-location")
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
         capture("location")
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        try find(file, "export-file")
         XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8))
         capture("saved")
     }

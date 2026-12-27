@@ -147,7 +147,7 @@ def start(device, role, cert, server=True, album=None):
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
         shutil.copyfile(cert/name, path/name)
-    case = "phone-" + album if album in ("pinyin", "identity") else role
+    case = "phone-" + album if album in ("pinyin", "identity", "roster") else role
     client = Native(role, device, case, path)
     client.view("setup")
     client.album = album or role
@@ -380,7 +380,7 @@ def document(device, cert):
     original = hashlib.sha256(sample).hexdigest()
     phone.view("thread")
     idle = lambda r: not r["working"] and not r["busy"] and r["jobs"] == 0 and r["pending"] == 0
-    exercise.test(phone, ["Native/testCancelExport"], ["warning", "dismissed"], "privacy")
+    exercise.test(phone, ["Native/testCancelExport"], ["warning", "dismissed", "reopened"], "privacy")
     initial = phone.wait(idle)
     require(initial["copies"] == 1 and initial["count"] == 5, "no export on cancel")
     exercise.test(phone, ["Native/testSaveDocument"], ["location", "saved"], "save")
@@ -490,6 +490,34 @@ def account(device, cert):
     sim("terminate", device, bundle)
 
 
+def roster(device, cert):
+    phone = start(device, "phone", cert, album="roster")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    pair(phone)
+    phone.view("thread")
+    exercise.test(phone, ["TranscriptTests/testGroupContext", "Native/testCreateGroup"],
+                  ["choice", "welcome"], "create")
+    room = phone.wait(lambda r: r["room"] and r["room"] == r["otherRoom"] == r["peer"] and
+                      r["owner"] and r["members"] == 1)["room"]
+    phone.order("peer.room", room)
+    phone.order("peer.join", until=lambda r: r["otherReady"] and r["send"] and r["members"] == 2)
+    require(True, "created through the group form and joined on the invited account")
+    phone.order("peer.reading", "on")
+    phone.order("peer.send", "在长桥集合。", lambda r: r["otherMark"] == "read" and r["copies"] == 1)
+    exercise.test(phone, ["Native/testSendGroup"], ["thread", "edit"], "team")
+    phone.order("peer.expect", "Meet at 10", lambda r: r["otherFound"] and r["mark"] == "read" and r["copies"] == 1)
+    phone.wait(lambda r: r["edited"] and r["members"] == 2)
+    require(True, "read on both sides, new icon synchronized to the invited member")
+    exercise.test(phone, ["Native/testReopenGroup"], ["current"], "before")
+    phone.order("peer.leave", until=lambda r: r["left"] and r["members"] == 1)
+    exercise.test(phone, ["Native/testStaleGroup"], ["changed", "preserved"], "membership")
+    phone.wait(lambda r: r["peer"] == room and r["owner"] and r["copies"] == 1)
+    require(True, "stale edits disabled and the earlier message survived the membership change")
+    sim("terminate", device, bundle)
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -525,7 +553,7 @@ def run(device, role, operation, cert):
             if operation is account:
                 print("Account entry diagnostics limited to test summary and approved screens")
                 raise
-            old.diagnosis({document: "document", library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
+            old.diagnosis({roster: "roster", document: "document", library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
         finally:
             raise
     finally:
@@ -557,6 +585,11 @@ if __name__ == "__main__":
                     "separate phone for real system pickers")
             print("Picker on", phones[-1]["name"], flush=True)
             run(phones[-1]["udid"], "phone", picker, cert)
+        elif sys.argv[1] == "roster":
+            require(len(phones) >= 4 and phones[-1]["udid"] not in [p["udid"] for p in phones[:3]],
+                    "separate phone for group forms and permission checks")
+            print("Group editing on", phones[-1]["name"], flush=True)
+            run(phones[-1]["udid"], "phone", roster, cert)
         elif sys.argv[1] == "account":
             require(len(phones) >= 4 and phones[2]["udid"] not in (phones[0]["udid"], phones[1]["udid"], phones[-1]["udid"]),
                     "separate phone for UI account entry")
