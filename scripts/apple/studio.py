@@ -468,8 +468,10 @@ def account(device, cert):
             state, user = report["state"], report["id"]
             if state == "online" and user and (not states or states[-1] != user):
                 states.append(user)
+                print("Account screen transition: online", flush=True)
             if state == "offline" and states and states[-1]:
                 states.append("")
+                print("Account screen transition: offline", flush=True)
             try:
                 run.result(timeout=0.1)
             except TimeoutError:

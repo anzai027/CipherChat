@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'forms' }}
+      SCOPE: ${{ inputs.suite || 'cross' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -150,7 +150,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'roster' || env.SCOPE == 'forms')"
         run: python3 -u scripts/apple/studio.py roster 2>&1 | tee evidence/roster.log
       - name: Register and log back in with the Apple keyboard
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'account' || env.SCOPE == 'access')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'account' || env.SCOPE == 'access' || env.SCOPE == 'cross')"
         run: python3 -u scripts/apple/studio.py account 2>&1 | tee evidence/account.log
       - name: Verify the same QR photo against two real Signal contacts
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'identity' || env.SCOPE == 'photos' || env.SCOPE == 'access')"

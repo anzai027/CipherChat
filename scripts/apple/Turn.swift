@@ -474,8 +474,9 @@ final class Native: XCTestCase {
         let host = try find(app.textFields["server.host"].firstMatch, "about-host")
         let port = try find(app.textFields["server.port"].firstMatch, "about-port")
         let value = try XCTUnwrap(port.value as? String)
-        let button = try find(app.buttons["installation.open"].firstMatch, "about-button")
-        if !button.isHittable { app.swipeUp() }
+        let button = app.buttons["installation.open"].firstMatch
+        if !button.exists || !button.isHittable { app.swipeUp() }
+        try find(button, "about-button")
         XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6))
         button.tap()
         let identity = try find(app.staticTexts["installation.identifier"].firstMatch, "about-identifier")
@@ -483,9 +484,10 @@ final class Native: XCTestCase {
         let version = try find(app.staticTexts["installation.version"].firstMatch, "about-version")
         XCTAssertTrue(version.label.contains("1.0.0"))
         XCTAssertNotNil(version.label.range(of: "构建 [0-9]+$", options: .regularExpression))
-        let record = try find(app.staticTexts["installation.record"].firstMatch, "installation-record")
+        let record = app.staticTexts["installation.record"].firstMatch
+        if !record.exists || !record.isHittable { app.swipeUp() }
+        try find(record, "installation-record")
         XCTAssertEqual(record.label, existing ? "已读到原有安装记录" : "本次启动新建了安装记录")
-        if !record.isHittable { app.swipeUp() }
         XCTAssertTrue(record.wait(for: \.isHittable, toEqual: true, timeout: 6))
         capture("version")
         try find(app.buttons["installation.close"].firstMatch, "about-close").tap()
@@ -531,15 +533,19 @@ final class Native: XCTestCase {
         let profile = try find(app.buttons["settings.profile"].firstMatch, "account-settings")
         XCTAssertTrue(profile.label.contains("@" + account))
         capture("registered")
-        let exit = try find(app.buttons["settings.signout"].firstMatch, "account-logout")
-        if !exit.isHittable { app.swipeUp() }
+        // 设置的最后一行由系统滚动到附近才会创建。
+        let exit = app.buttons["settings.signout"].firstMatch
+        if !exit.exists || !exit.isHittable { app.swipeUp() }
+        try find(exit, "account-logout")
         XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 6))
         exit.tap()
         let yes = app.buttons["settings.confirm"].firstMatch
         if yes.waitForExistence(timeout: 3) {
             yes.tap()
         } else {
-            try find(app.sheets.buttons["退出登录"].firstMatch, "account-agree").tap()
+            let action = app.buttons.matching(NSPredicate(
+                format: "label == %@ AND identifier != %@", "退出登录", "settings.signout")).firstMatch
+            try find(action, "account-agree").tap()
         }
         try find(username, "account-back")
         XCTAssertEqual(username.value as? String, account)
