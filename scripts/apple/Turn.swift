@@ -57,6 +57,28 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testThumbnail() throws {
+        var value = item(0)
+        value["file"] = true
+        value["media"] = "image/png"
+        value["fileSource"] = "data:image/png;base64,"
+        value["width"] = 144
+        value["height"] = 72
+        let hidden = Line(value, revision: 1)
+        XCTAssertTrue(hidden.source.isEmpty)
+        XCTAssertEqual(hidden.aspect, 1)
+        value["fileVerified"] = true
+        XCTAssertEqual(Line(value, revision: 2).aspect, 2)
+        value["height"] = 0
+        XCTAssertEqual(Line(value, revision: 3).aspect, 1)
+        value["height"] = 144
+        value["width"] = 72
+        value["fileVerified"] = false
+        value["fileLocal"] = true
+        XCTAssertEqual(Line(value, revision: 4).aspect, 0.5)
+    }
+
+    @MainActor
     func testMarkedText() throws {
         let input = Writer()
         var draft = "", composing = false
@@ -431,6 +453,64 @@ final class Native: XCTestCase {
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
         let list = try find(app.collectionViews["chat.timeline"].firstMatch, "return-list")
         list.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.45)).tap()
+    }
+
+    @MainActor
+    func testTools() throws {
+        let app = try screen()
+        let title = app.buttons["room.title"].firstMatch
+        let more = app.buttons["完成"].firstMatch
+        let input = app.textViews["chat.input"].firstMatch
+        let list = app.collectionViews["chat.timeline"].firstMatch
+        let latest = app.buttons["chat.latest"].firstMatch
+        try find(title, "tool-title").tap()
+        try find(app.buttons["安全号码与二维码"].firstMatch, "open-number").tap()
+        let qr = app.descendants(matching: .any).matching(identifier: "safety.qr").firstMatch
+        XCTAssertTrue(qr.waitForExistence(timeout: 12))
+        XCTAssertTrue(qr.isHittable)
+        XCTAssertTrue(app.buttons["从照片核验二维码"].firstMatch.exists)
+        XCTAssertTrue(more.isHittable)
+        more.tap()
+        XCTAssertTrue(qr.waitForNonExistence(timeout: 6))
+        try find(input, "tool-back")
+        try find(title, "search-title").tap()
+        try find(app.buttons["查找聊天记录"].firstMatch, "history").tap()
+        let query = try find(app.searchFields.firstMatch, "query")
+        query.tap()
+        query.typeText("Meet\n")
+        let result = try find(app.buttons["history.result"].firstMatch, "match")
+        XCTAssertTrue(result.label.contains("Meet at nine"))
+        capture("results")
+        result.tap()
+        let mine = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "message.sent", "Meet at nine")).firstMatch
+        try find(mine, "found-reply")
+        XCTAssertTrue(mine.isHittable)
+        XCTAssertTrue(latest.isHittable)
+        capture("found")
+        mine.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.23)).tap()
+        let flower = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "message.received", "樱花")).firstMatch
+        try find(flower, "original")
+        XCTAssertTrue(flower.isHittable)
+        XCTAssertLessThanOrEqual(flower.frame.midY, list.frame.midY + 25)
+        capture("original")
+        latest.tap()
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 6))
+        let note = try find(message(app, "书签"), "bookmark")
+        XCTAssertTrue(note.isHittable)
+        let point = note.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
+        point.press(forDuration: 0.9)
+        try find(app.buttons["复制"].firstMatch, "copy").tap()
+        try find(app.staticTexts["已复制，剪贴板将在一分钟后清除"].firstMatch, "copied")
+        capture("copied")
+        point.press(forDuration: 0.9)
+        try find(app.buttons["在本机删除"].firstMatch, "erase-option").tap()
+        let erase = try find(app.buttons["删除"].firstMatch, "confirm-erase")
+        capture("delete")
+        erase.tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(message(app, "lake.png").isHittable)
     }
 
     @MainActor

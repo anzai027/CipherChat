@@ -17,21 +17,28 @@ Q_IMPORT_PLUGIN(QSQLiteDriverPlugin)
 namespace {
 LAContext *attempt;
 std::atomic_bool scanning=false;
-UIView *cover;
+NSMutableArray<UIView *> *covers;
 void hide() {
     [attempt invalidate];
     attempt=nil;
     scanning=false;
-    if (cover) return;
+    if (!covers) covers=[NSMutableArray array];
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            if (!window.isKeyWindow) continue;
-            cover=[[UIView alloc] initWithFrame:window.bounds];
+            if (window.hidden || !window.rootViewController ||
+                (!window.isKeyWindow && window.windowLevel!=UIWindowLevelNormal)) continue;
+            bool found=false;
+            for (UIView *item in covers) if (item.superview==window) { found=true; break; }
+            if (found) continue;
+            UIView *cover=[[UIView alloc] initWithFrame:window.bounds];
+            cover.accessibilityViewIsModal=YES;
+            cover.isAccessibilityElement=YES;
+            cover.accessibilityLabel=@"CipherChat";
             cover.backgroundColor=[UIColor colorWithRed:0.063 green:0.247 blue:0.212 alpha:1.0];
             cover.autoresizingMask=UIViewAutoresizingFlexibleHeight|UIViewAutoresizingFlexibleWidth;
             [window addSubview:cover];
-            return;
+            [covers addObject:cover];
         }
     }
 }
@@ -47,8 +54,8 @@ void Apple::shield() {
         usingBlock:^(NSNotification *) { hide(); }];
     [center addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(NSNotification *) {
-            [cover removeFromSuperview];
-            cover=nil;
+            for (UIView *item in covers) [item removeFromSuperview];
+            [covers removeAllObjects];
         }];
 }
 

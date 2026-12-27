@@ -71,7 +71,8 @@ bool Apple::prepare(const QString &root) {
     if (sodium_init()<0 || !Apple::protect(root)) return false;
     const auto file=root+"/install.vault";
     const bool first=!QFile::exists(file) && !QFile::exists(root+"/profiles") &&
-        !QFile::exists(root+"/privacy.vault") && !QFile::exists(root+"/phone.ini");
+        !QFile::exists(root+"/privacy.vault") && !QFile::exists(root+"/phone.ini") &&
+        !QFile::exists(root+"/binding.vault") && !QFile::exists(root+"/trust");
     if (!first && (!QFileInfo::exists(file) || QFileInfo(file).isSymLink() ||
         (QFileInfo::exists(root+"/binding.vault") && !QFileInfo::exists(root+"/phone.ini")))) return false;
     Key key;

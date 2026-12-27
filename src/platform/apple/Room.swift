@@ -48,23 +48,6 @@ struct Room: View {
                 Timeline(client: client, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
                     .record("timeline")
                 EmptyRoom(client: client)
-                if !viewport.bottom || client.chat.flag("detached") {
-                    Button {
-                        if client.chat.flag("detached") { client.send("latest") }
-                        viewport.last += 1
-                    } label: {
-                        HStack {
-                            Image(systemName: "arrow.down")
-                            if viewport.arrivals > 0 { Text(String(viewport.arrivals)).font(.footnote.bold()) }
-                        }
-                        .frame(minWidth: 24, minHeight: 24).padding(10)
-                        .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.1), radius: 5)
-                    }
-                    .accessibilityLabel("回到最新消息")
-                    .accessibilityIdentifier("chat.latest")
-                    .accessibilityValue(viewport.arrivals > 0 ? "\(viewport.arrivals) 条新消息" : "")
-                    .padding(14)
-                }
             }
             if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers() }
             bottom

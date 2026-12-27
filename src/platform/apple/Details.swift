@@ -168,6 +168,7 @@ struct Verification: View {
                         Image(uiImage: image).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 270)
                             .padding(10).background(.white, in: RoundedRectangle(cornerRadius: 16))
                             .accessibilityLabel("双方的安全号码二维码")
+                            .accessibilityIdentifier("safety.qr")
                     } else if trust == "changed" || trust == "new" {
                         Image(systemName: trust == "changed" ? "exclamationmark.shield" : "person.badge.shield.checkmark")
                             .font(.largeTitle).foregroundStyle(.orange).padding()
@@ -251,7 +252,7 @@ struct History: View {
                             }
                             Text(row.str("body")).lineLimit(3)
                         }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityIdentifier("history.result")
                 }
                 if client.hits.isEmpty { Text("本页没有匹配的消息").foregroundStyle(.secondary) }
                 if client.chat.flag("moreMatches") {

@@ -22,6 +22,7 @@ struct Line: Identifiable {
     let reply: String
     let citation: String
     let source: String
+    let aspect: CGFloat
     let attachment: Bool
     let media: String
     let bytes: Int
@@ -55,6 +56,12 @@ struct Line: Identifiable {
         source = fields.flag("fileVerified") || fields.flag("fileLocal") ? fields.str("fileSource") : ""
         attachment = fields.flag("file")
         media = fields.str("media")
+        let width = fields.int("width"), height = fields.int("height")
+        if !source.isEmpty, (1...248).contains(width), (1...156).contains(height) {
+            aspect = CGFloat(width) / CGFloat(height)
+        } else {
+            aspect = 1
+        }
         bytes = fields.int("bytes")
         own = fields.flag("mine")
         first = !fields.flag("joinedAbove")

@@ -148,13 +148,27 @@ void Bridge::replace() {
     }
     const auto vault=path+"/device.vault";
 #ifdef Q_OS_IOS
-    if (!Apple::protect(path) || QFileInfo(vault).isSymLink() ||
-        (!QFileInfo::exists(vault) && (!phone->username().isEmpty() || QFileInfo::exists(vault+".history.sqlite") ||
-           QFileInfo::exists(vault+".groups") || QFileInfo::exists(vault+".portraits.vault")))) {
-        failure="旧资料缺少设备身份，已停止打开。请保留应用和原签名。";
+    if (!Apple::protect(path)) {
+        failure="无法保护设备目录，请解锁设备后重试。";
         return;
     }
 #endif
+    // 旧资料不完整时，在创建设备对象前停止，避免生成另一套身份或空历史。
+    const QFileInfo identity(vault),history(vault+".history.sqlite"),secret(vault+".history.sqlite.key");
+    const auto files=QDir(path).entryList({"device.vault.history.sqlite*","device.vault.groups","device.vault.portraits.vault"},
+                                           QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot);
+    const bool known=!phone->username().isEmpty();
+    if (identity.isSymLink() || (identity.exists() && (!identity.isFile() || !identity.size())) ||
+        (!identity.exists() && (known || !files.isEmpty()))) {
+        failure="旧资料缺少设备身份，已停止打开。请保留应用和原签名。";
+        return;
+    }
+    if (history.isSymLink() || secret.isSymLink() || history.exists()!=secret.exists() ||
+        (history.exists() && (!history.isFile() || !history.size() || !secret.isFile() || !secret.size())) ||
+        (!history.exists() && (known || files.filter("device.vault.history.sqlite").size()>0))) {
+        failure="本机历史或密钥不完整。请保留原应用和数据，不要重新注册。";
+        return;
+    }
     prefs=std::make_unique<QSettings>(vault+".connection.ini",QSettings::IniFormat);
     prefs->beginGroup("mobile");
     panel=std::make_unique<Panel>(vault,true,root+"/scratch");
@@ -362,6 +376,13 @@ void Bridge::messages(QJsonObject &delta) {
             for (const auto &key:names) {
                 const auto name=QString::fromLatin1(key);
                 if (entry.contains(name)) item[name]=QJsonValue::fromVariant(entry.value(name));
+            }
+            const auto size=entry.value("fileSize").toSize();
+            if (!size.isEmpty() && size.width()<=248 && size.height()<=156 &&
+                (item.value("fileVerified").toBool() || item.value("fileLocal").toBool()) &&
+                !item.value("fileSource").toString().isEmpty()) {
+                item["width"]=size.width();
+                item["height"]=size.height();
             }
             item["key"]=id+"/"+item.value("author").toString()+"/"+item.value("id").toString();
             batch.append(item);

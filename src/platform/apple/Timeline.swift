@@ -32,6 +32,11 @@ struct Timeline: UIViewControllerRepresentable {
         controller.writable = client.writable
         controller.more = client.chat.flag("older")
         controller.display(client.feed.rows, revision: client.feed.revision, revised: client.feed.revised)
+        let detached = client.chat.flag("detached")
+        controller.showLatest(!viewport.bottom || detached, count: viewport.arrivals) {
+            if detached { client.send("latest") }
+            viewport.last += 1
+        }
         controller.jump(viewport.last)
         if !client.focusID.isEmpty {
             let id = client.focusID
@@ -53,6 +58,9 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     var more = false
     var reduced = false
     private let layout = UICollectionViewFlowLayout()
+    private let latest = UIButton(type: .system)
+    private var arrivals = -1
+    private var onLatest: (() -> Void)?
     private lazy var list = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private var source: UICollectionViewDiffableDataSource<Int, String>!
     private var values = [String: Line]()
@@ -82,7 +90,10 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let index = source.indexPath(for: id)
         let attr = index.flatMap { layout.layoutAttributesForItem(at: $0) }
         let delta = attr.map { abs($0.frame.minY - list.contentOffset.y - offset) } ?? .infinity
-        let shown = index.map { list.indexPathsForVisibleItems.contains($0) } ?? false
+        let shown = list.visibleCells.contains { cell in
+            (cell as? Bubble)?.id == id && list.indexPath(for: cell) == index &&
+                cell.frame.intersection(list.bounds).height > 0 && cell.window != nil
+        }
         Probe.record(prepend ? "prepend" : "arrival", ["offset": delta.isFinite ? Double(delta) : -1,
                      "visible": shown && delta.isFinite ? 1 : 0, "rows": Double(ids.count)])
     }
@@ -100,7 +111,28 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         list.delegate = self
         list.accessibilityIdentifier = "chat.timeline"
         list.register(Bubble.self, forCellWithReuseIdentifier: "line")
-        view = list
+        // 将按钮放在滚动区之外，避免消息单元抢走触摸或辅助功能焦点。
+        let root = UIView()
+        root.backgroundColor = .clear
+        view = root
+        list.frame = root.bounds
+        list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.addSubview(list)
+        latest.translatesAutoresizingMaskIntoConstraints = false
+        latest.accessibilityIdentifier = "chat.latest"
+        latest.accessibilityLabel = "回到最新消息"
+        latest.layer.shadowOpacity = 0.12
+        latest.layer.shadowRadius = 5
+        latest.layer.shadowOffset = CGSize(width: 0, height: 2)
+        latest.isHidden = true
+        latest.addTarget(self, action: #selector(returnToLatest), for: .touchUpInside)
+        root.addSubview(latest)
+        NSLayoutConstraint.activate([
+            latest.widthAnchor.constraint(greaterThanOrEqualToConstant: 46),
+            latest.heightAnchor.constraint(greaterThanOrEqualToConstant: 46),
+            latest.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            latest.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
+        ])
         source = UICollectionViewDiffableDataSource<Int, String>(collectionView: list) { [weak self] list, index, key in
             let cell = list.dequeueReusableCell(withReuseIdentifier: "line", for: index) as! Bubble
             self?.configure(cell, key)
@@ -165,6 +197,25 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         updateVisible()
         restore(anchor)
     }
+
+    func showLatest(_ shown: Bool, count: Int, action: @escaping () -> Void) {
+        onLatest = action
+        latest.isHidden = !shown
+        guard shown, arrivals != count else { return }
+        arrivals = count
+        var style = UIButton.Configuration.filled()
+        style.baseBackgroundColor = .incoming
+        style.baseForegroundColor = .ink
+        style.cornerStyle = .capsule
+        style.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+        style.image = UIImage(systemName: "arrow.down")
+        style.imagePadding = count > 0 ? 5 : 0
+        style.title = count > 0 ? String(count) : nil
+        latest.configuration = style
+        latest.accessibilityValue = count > 0 ? "\(count) 条新消息" : nil
+    }
+
+    @objc private func returnToLatest() { onLatest?() }
 
     func jump(_ value: Int) {
         guard last != value else { return }
@@ -276,9 +327,20 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     private func freeze() -> (String, CGFloat)? {
-        guard !follow, let index = list.indexPathsForVisibleItems.min(),
-              let id = source.itemIdentifier(for: index), let attrs = layout.layoutAttributesForItem(at: index) else { return nil }
-        return (id, attrs.frame.minY - list.contentOffset.y)
+        guard !follow, list.bounds.height > 0 else { return nil }
+        // 优先保留靠近阅读中心的完整消息，跳过边缘刚好移出屏幕的单元。
+        let bounds = list.bounds
+        let focus = bounds.minY + bounds.height * 0.4
+        let options = list.visibleCells.compactMap { cell -> (String, CGFloat, CGFloat)? in
+            guard let cell = cell as? Bubble, let path = list.indexPath(for: cell),
+                  let id = source.itemIdentifier(for: path), id == cell.id,
+                  let frame = layout.layoutAttributesForItem(at: path)?.frame,
+                  frame.intersection(bounds).height > 0 else { return nil }
+            let score = abs(frame.midY - focus) + (frame.minY >= bounds.minY && frame.maxY <= bounds.maxY ? 0 : bounds.height)
+            return (id, frame.minY - bounds.minY, score)
+        }
+        guard let item = options.min(by: { $0.2 < $1.2 }) else { return nil }
+        return (item.0, item.1)
     }
 
     private func restore(_ anchor: (String, CGFloat)?) {

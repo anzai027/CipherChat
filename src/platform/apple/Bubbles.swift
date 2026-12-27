@@ -61,7 +61,7 @@ struct Metrics {
         let inline = short && message.width + total + 10 <= cap
         let name = leading && line.first ? size(line.name, small, cap).width : 0
         let fileLength = line.attachment ? min(cap, max(156, message.width + fileWidth)) : message.width
-        let body = preview ? min(230,cap) : fileLength
+        let body = preview ? min(cap, min(248, max(150, 192 * line.aspect))) : fileLength
         let citation = line.citation.isEmpty ? 0 : min(cap, size(line.citation, small, cap).width+16)
         let content = min(cap, max(body + (inline ? total+10 : 0), max(name, max(total, citation))))
         let length = content+inset*2
@@ -77,7 +77,8 @@ struct Metrics {
             offset = quote.maxY+5
         }
         if preview {
-            photo = CGRect(x: 5, y: offset-3, width: length-10, height: min(184, (length-10)*0.73))
+            let height = min(256, max(80, (length - 10) / line.aspect))
+            photo = CGRect(x: 5, y: offset-3, width: length-10, height: height)
             offset = photo.maxY+4
         } else if line.attachment {
             file = CGRect(x: inset, y: offset+2, width: 38, height: 38)
@@ -186,7 +187,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
         quote.layer.masksToBounds = true
         strip.backgroundColor = .ink
         strip.layer.cornerRadius = 1.5
-        preview.contentMode = .scaleAspectFill
+        preview.contentMode = .scaleAspectFit
         preview.backgroundColor = UIColor.tertiarySystemFill
         preview.clipsToBounds = true
         preview.layer.cornerRadius = 12

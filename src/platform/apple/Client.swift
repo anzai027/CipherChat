@@ -68,6 +68,7 @@ final class Client {
     var prints = ""
     var saved = false
     var active = false
+    var shielding = false
     @ObservationIgnored private var started = false
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var last = Date.distantPast
@@ -87,7 +88,14 @@ final class Client {
     func focus(_ scene: ScenePhase) {
         active = scene == .active
         if !active { alert = "" }
-        if scene == .background { Pictures.shared.clear() }
+        if scene == .background {
+            // 同步收起敏感页面，等业务线程确认锁定后才替换为解锁界面。
+            if gate.flag("enabled") && !gate.flag("locked") {
+                shielding = true
+                preview = nil
+            }
+            Pictures.shared.clear()
+        }
         send("focus", [active, scene == .background])
     }
 
@@ -99,7 +107,7 @@ final class Client {
     }
 
     func notify(_ text: String) {
-        guard active && !gate.flag("locked") else { return }
+        guard active && !shielding && !gate.flag("locked") else { return }
         timer?.cancel()
         alert = text
         timer = Task { [weak self] in
@@ -125,7 +133,10 @@ final class Client {
             probe = ""
         }
         if let value = data["epoch"] as? Int { epoch = value }
-        if let value = data["guard"] as? Fields { gate = value }
+        if let value = data["guard"] as? Fields {
+            gate = value
+            if gate.flag("locked") || !gate.flag("enabled") { shielding = false }
+        }
         if let value = data["signedIn"] as? Bool { signed = value }
         if reset || data["device"] != nil { device = data.row("device") }
         if reset || data["chat"] != nil { chat = data.row("chat") }

@@ -119,6 +119,20 @@ bool Apple::validate(const QString &root) {
     if (!qEnvironmentVariableIsSet("CIPHERCHAT_CASE")) return true;
     if (!QDir().mkpath(folder())) return false;
     if (!migration(root)) { write("failed","profile"); return false; }
+#ifdef Q_OS_IOS
+    {
+        QTemporaryDir old(root+"/partial-XXXXXX");
+        QFile binding(old.filePath("binding.vault"));
+        if (!old.isValid() || !binding.open(QIODevice::WriteOnly|QIODevice::NewOnly) || binding.write("test")!=4)
+            return false;
+        binding.close();
+        if (Apple::prepare(old.path()) || QFileInfo::exists(old.filePath("install.vault"))) {
+            write("failed","partial install");
+            return false;
+        }
+        checkpoint("Refused partial install without creating marker");
+    }
+#endif
     write("binding","ok");
     const auto prefix=root+"/checks";
     if (!QDir().mkpath(prefix)) return false;
@@ -381,6 +395,9 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
         result["working"]=phone->busy();
 #endif
         result["more"]=panel->property("older").toBool();
+        result["looking"]=panel->property("looking").toBool();
+        result["searched"]=panel->keyword()==QStringLiteral("书签");
+        result["searchFailed"]=panel->property("searchFailed").toBool();
         result["matches"]=int(panel->property("matches").toList().size());
         result["quote"]=!found.value("reply").toString().isEmpty();
         if (expected=="trail.txt" || expected=="lake.png" || expected=="kit.bin" || expected=="badge.png") {

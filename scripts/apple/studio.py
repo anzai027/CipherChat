@@ -246,6 +246,30 @@ def media(phone):
     require(True, "two real NSItemProvider files reviewed, submitted in order and removed from scratch")
 
 
+def tools(phone):
+    text = "这里是我刚加的书签。\nBookmarked 🌱"
+    phone.order("peer.send", text, lambda r: r["copies"] == 1 and r["otherMark"] == "read")
+    exercise.test(phone, ["Native/testTools"], ["results", "found", "original", "delete", "copied"], "tools")
+    require(sim("pbpaste", phone.device) == text,
+            "copied exact test text, emoji and newline inside same simulator")
+    phone.wait(lambda r: r["otherFound"] and not r["found"] and r["copies"] == 0)
+    phone.order("search", "书签", lambda r: r["searched"] and not r["looking"] and r["matches"] == 0 and not r["searchFailed"])
+    require(True, "one device deleted the selected message and other device kept its copy")
+    phone.order("secure", until=lambda r: r["enabled"] and not r["locked"])
+    sim("launch", phone.device, "com.apple.Preferences")
+    phone.wait(lambda r: r["locked"] and not r["reading"] and (phone.path/"locked").is_file())
+    returned = sim("launch", phone.device, bundle)
+    require(returned.endswith(": "+str(phone.pid)), "same iPhone process on foreground return")
+    phone.view("lock")
+    take(phone.device, "phone-locked")
+    (phone.path/"view-inbox").unlink(missing_ok=True)
+    phone.order("unlock", until=lambda r: not r["locked"] and not r["enabled"])
+    phone.view("inbox")
+    phone.order("audit", until=lambda r: r["tls"] and r["certificate"] and r["friends"] == 1)
+    take(phone.device, "phone-unlocked")
+    require(True, "lock on real background, no reading, wrong passphrase rejected, original account restored")
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -262,6 +286,7 @@ def fresh(device, cert):
     phone.order("peer.expect", "Meet at nine", lambda x: x["otherFound"] and x["mark"]=="read" and x["quote"])
     require(True, "reply from native composer delivered with reference and read receipt")
     media(phone)
+    tools(phone)
     sim("terminate", device, bundle)
 
 

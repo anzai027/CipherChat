@@ -51,6 +51,9 @@ struct CipherChatApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                     client.focus(.background)
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    if scene == .active { client.focus(.active) }
+                }
         }
     }
 }
@@ -63,6 +66,9 @@ struct Root: View {
                 ContentUnavailableView("本机资料受保护", systemImage: "lock.shield", description: Text(client.failure))
             } else if !client.ready {
                 ProgressView("正在打开本机资料")
+            } else if client.shielding {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                    .overlay { Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(Color.jade) }
             } else if client.gate.flag("locked") {
                 Unlock().record("lock")
             } else if !client.signed {
