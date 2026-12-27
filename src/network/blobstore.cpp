@@ -44,8 +44,8 @@ bool publish(const QString &source,const QString &target) {
 #ifdef Q_OS_WIN
     return MoveFileExW(reinterpret_cast<LPCWSTR>(source.utf16()),
                        reinterpret_cast<LPCWSTR>(target.utf16()),MOVEFILE_WRITE_THROUGH);
-#elif defined(Q_OS_IOS)
-    // 模拟器的临时测试服务只发布已经同步的密文，禁止覆盖。
+#elif defined(Q_OS_IOS) || (defined(Q_OS_MACOS) && defined(CIPHERCHAT_LOOPBACK_TEST))
+    // 苹果临时测试服务只发布已同步的密文，目标已存在时拒绝覆盖。
     if (::link(QFile::encodeName(source).constData(),QFile::encodeName(target).constData())!=0) return false;
     return QFile::remove(source);
 #else

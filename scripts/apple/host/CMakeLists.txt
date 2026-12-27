@@ -26,7 +26,7 @@ string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+" version "${declaration}")
 if(NOT version)
     message(FATAL_ERROR "Missing project version")
 endif()
-target_compile_definitions(sandbox PRIVATE CIPHERCHAT_SERVER_ONLY CIPHERCHAT_VERSION="${version}")
+target_compile_definitions(sandbox PRIVATE CIPHERCHAT_SERVER_ONLY CIPHERCHAT_LOOPBACK_TEST CIPHERCHAT_VERSION="${version}")
 target_link_libraries(sandbox PRIVATE Qt6::Core Qt6::Network Qt6::Sql apple_tls
     "${deps}/lib/libcipherchat_crypto.a" "${deps}/lib/libsodium.a"
     "-framework Security" "-framework SystemConfiguration" "-framework CoreFoundation")
