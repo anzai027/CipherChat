@@ -146,14 +146,15 @@ def start(device, role, cert, server=True, album=None):
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
         shutil.copyfile(cert/name, path/name)
-    client = Native(role, device, "phone-pinyin" if language else role, path)
+    case = "phone-" + album if album in ("pinyin", "identity") else role
+    client = Native(role, device, case, path)
     client.view("setup")
     client.album = album or role
     take(device, client.album+"-setup-native")
     return client
 
 
-def connect(phone, label, count):
+def connect(phone, label, count, verify=True):
     other = phone.order("companion", label, lambda x: x.get("other") == "online" and x.get("partner"))["partner"]
     require(other != phone.id, "independent test partner")
     phone.order("peer.request", phone.id, lambda x: x["requests"] == 1)
@@ -164,7 +165,10 @@ def connect(phone, label, count):
     state = phone.order("peer.identity", until=lambda x: x["otherNumber"])
     require(state["number"] == state["otherNumber"], "independent safety numbers agree")
     phone.order("peer.verify", until=lambda x: x["otherTrust"] == "verified")
-    phone.order("verify", until=lambda x: x["trust"] == "verified")
+    if verify:
+        phone.order("verify", until=lambda x: x["trust"] == "verified")
+    else:
+        phone.wait(lambda x: x["trust"] == "unverified")
     return other
 
 
@@ -311,6 +315,40 @@ def tools(phone):
     require(True, "lock on real background, no reading, wrong passphrase rejected, original account restored")
 
 
+def identity(device, cert):
+    phone = start(device, "phone", cert, album="identity")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    leaf = connect(phone, "leaf/叶青", 1, verify=False)
+    robin = connect(phone, "robin/江野", 2, verify=False)
+    require(leaf != robin, "two distinct peers awaiting local verification")
+    source = phone.path/"partner-code.png"
+    require(not source.exists(), "no leftover verification picture")
+    state = phone.order("peer.card", until=lambda x: x["partner"] == robin and source.is_file())
+    require(state["number"] and state["number"] == state["otherNumber"] and
+            state["trust"] == "unverified", "active partner generated the independent image")
+    require(not source.is_symlink() and source.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n",
+            "valid partner PNG in isolated test container")
+    sim("addmedia", device, str(source))
+    source.unlink()
+    phone.view("thread")
+    clear = lambda r: not r["working"] and r["pending"] == 0 and r["jobs"] == 0
+    exercise.test(phone, ["Native/testCardPrompt"], ["prompt", "cancelled"], "channel")
+    phone.wait(lambda r: r["peer"] == leaf and r["trust"] == "unverified" and clear(r))
+    require(True, "cancelling source confirmation did not change trust or create a temporary job")
+    exercise.test(phone, ["Native/testForeignCard"], ["grid", "rejected"], "foreign")
+    phone.wait(lambda r: r["peer"] == leaf and r["trust"] == "unverified" and clear(r))
+    require(True, "same photo rejected for the other contact, attachments remain unavailable")
+    exercise.test(phone, ["Native/testMatchingCard"], ["grid", "verified", "ready"], "matching")
+    phone.wait(lambda r: r["peer"] == robin and r["trust"] == "verified" and
+               r["number"] == state["otherNumber"] and clear(r))
+    require(True, "independent partner picture verified only the intended contact")
+    phone.order("peer", leaf, lambda r: r["peer"] == leaf and r["trust"] == "unverified")
+    require(True, "first contact still awaits verification")
+    sim("terminate", device, bundle)
+
+
 def picker(device, cert):
     phone = start(device, "phone", cert, album="picker")
     port = (phone.path/"port").read_text()
@@ -395,7 +433,7 @@ def run(device, role, operation, cert):
             path = folder(device)
             if (path/"progress").is_file():
                 print("Checkpoints", (path/"progress").read_text()[:500])
-            old.diagnosis({library: "library", pinyin: "pinyin", picker: "picker"}.get(operation, role), device)
+            old.diagnosis({library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
         finally:
             raise
     finally:
@@ -417,6 +455,11 @@ if __name__ == "__main__":
             run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
+        elif sys.argv[1] == "identity":
+            require(len(phones) >= 2 and phones[0]["udid"] != phones[-1]["udid"],
+                    "identity comparison and ordinary photo picker have different libraries")
+            print("Verification on", phones[0]["name"], flush=True)
+            run(phones[0]["udid"], "phone", identity, cert)
         elif sys.argv[1] == "picker":
             require(len(phones) >= 3 and phones[-1]["udid"] not in [p["udid"] for p in phones[:2]],
                     "separate phone for real system pickers")

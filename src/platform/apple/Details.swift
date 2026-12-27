@@ -152,6 +152,7 @@ struct Verification: View {
     @Environment(Client.self) private var client
     @State private var confirm = ""
     @State private var image: UIImage?
+    @State private var scan = ""
     @State private var account = ""
     private var trust: String { client.chat.str("trust") }
     private var formatted: String {
@@ -179,10 +180,40 @@ struct Verification: View {
                 if !client.digits.isEmpty {
                     Text(formatted).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     Button("从照片核验二维码", systemImage: "photo") {
-                        client.send("pick", ["qr", client.chat.str("peer")])
+                        client.compared = nil
+                        account = client.key
+                        scan = client.digits
+                    }
+                    .disabled(client.device.flag("busy") || !client.online || trust == "changed")
+                    .confirmationDialog("二维码来自独立可信渠道吗？", isPresented: Binding(
+                        get: { !scan.isEmpty }, set: { if !$0 { scan = "" } }
+                    ), titleVisibility: .visible, presenting: scan) { value in
+                        Button("选择图片并核验") {
+                            guard account == client.key, value == client.digits, !value.isEmpty else {
+                                client.notify("会话或安全号码已变化，请重新核对")
+                                return
+                            }
+                            client.send("pick", ["qr", client.chat.str("peer"), value, true])
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: { _ in
+                        Text("只选对方当面出示或通过其他可信方式发来的二维码。请勿使用本次聊天收到的图片。匹配成功后会将当前设备标为已核验。")
                     }
                 }
-                if !client.compared.isEmpty { Text(client.compared).font(.callout) }
+                if let matched = client.compared {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: matched ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(matched ? Color.jade : Color.orange).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(matched ? "二维码与当前身份一致" : "二维码核验失败")
+                                .font(.headline).accessibilityIdentifier("safety.result")
+                            if !matched {
+                                Text("图片无法识别或与当前身份不符。请与对方当面核实，不要直接确认。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             } footer: {
                 Text("当面或通过其他可信渠道逐组对比数字。二维码包含核验信息，请勿公开分享。")
             }
@@ -195,7 +226,12 @@ struct Verification: View {
                     Text("对方的设备身份已变化。请先通过可信渠道确认换机，再重新核对安全号码。")
                     Button("确认对方已换机", role: .destructive) { account = client.key; confirm = "changed" }
                 } else if !client.digits.isEmpty {
-                    Button("安全号码完全一致") { account = client.key; confirm = client.digits }
+                    if client.compared == false {
+                        Button("改为手动核对数字") { client.compared = nil }
+                    } else {
+                        Button("安全号码完全一致") { account = client.key; confirm = client.digits }
+                            .disabled(client.device.flag("busy") || !client.online)
+                    }
                 }
             }
         }

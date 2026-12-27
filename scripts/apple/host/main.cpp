@@ -2,9 +2,12 @@
 #include "blobstore.h"
 #include "groupledger.h"
 #include "secure.h"
+#include "probe.h"
 #include "spool.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QSqlDatabase>
 #include <QtPlugin>
 #include <cstdio>
@@ -40,6 +43,20 @@ int main(int argc,char **argv) {
     if (!router.ready()) return 14;
     ChatServer server(&router);
     if (!server.start(cert+"/server.pem",cert+"/server.key",0,QHostAddress::LocalHost).isEmpty()) return 7;
+    // 只输出独立实验服务的耗时，不输出账号、会话或凭据。
+    probe::sink=[](const char *name,const Device::Group &,const QUuid &,const QUuid &,qint64 value) {
+        const auto key=QByteArrayView(name);
+        if (key=="auth.queue_us" || key=="auth.hash_us" || key=="auth.dispatch_us")
+            std::fprintf(stderr,"Service %s %.3f ms\n",name,double(value)/1000);
+    };
+    QElapsedTimer clock;
+    clock.start();
+    QTimer pulse;
+    QObject::connect(&pulse,&QTimer::timeout,&app,[&clock] {
+        const auto gap=clock.restart();
+        if (gap>2000) std::fprintf(stderr,"Service callback gap %lld ms\n",static_cast<long long>(gap));
+    });
+    pulse.start(1000);
     std::printf("%u\n",unsigned(server.port()));
     std::fflush(stdout);
     return app.exec();

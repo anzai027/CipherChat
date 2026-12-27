@@ -1044,10 +1044,7 @@ final class Native: XCTestCase {
     }
 
     @MainActor
-    func testPhotoSheet() throws {
-        let app = try screen()
-        try find(app.buttons["chat.attach"].firstMatch, "photo-plus").tap()
-        try find(app.buttons["照片"].firstMatch, "open-photos").tap()
+    private func firstPhoto(_ app: XCUIApplication) throws {
         try find(named(app, "Cancel|取消|Close|关闭"), "photo-opened")
         let cells = app.collectionViews.cells
         try find(cells.firstMatch, "photo-grid")
@@ -1062,6 +1059,84 @@ final class Native: XCTestCase {
             return
         }
         first.tap()
+    }
+
+    @MainActor
+    private func openCard(_ app: XCUIApplication, _ username: String) throws {
+        try find(app.buttons["thread." + username].firstMatch, "card-peer").tap()
+        try find(app.buttons["核对安全号码后可发送文件"].firstMatch, "before-check")
+        let attach = try find(app.buttons["chat.attach"].firstMatch, "before-attach")
+        XCTAssertFalse(attach.isEnabled)
+        try find(app.buttons["room.title"].firstMatch, "contact-title").tap()
+        try find(app.buttons["安全号码与二维码"].firstMatch, "show-card").tap()
+        try find(app.descendants(matching: .any).matching(identifier: "safety.qr").firstMatch, "own-card")
+        try find(app.buttons["从照片核验二维码"].firstMatch, "check-action")
+    }
+
+    @MainActor
+    private func scanCard(_ app: XCUIApplication, matched: Bool) throws {
+        try find(app.buttons["从照片核验二维码"].firstMatch, "open-prompt").tap()
+        try find(app.buttons["选择图片并核验"].firstMatch, "trusted-source").tap()
+        try firstPhoto(app)
+        let result = try find(app.staticTexts["safety.result"].firstMatch, "comparison")
+        XCTAssertEqual(result.label, matched ? "二维码与当前身份一致" : "二维码核验失败")
+        if !result.isHittable { app.swipeUp() }
+        XCTAssertTrue(result.isHittable)
+        XCTAssertFalse(app.buttons["安全号码完全一致"].firstMatch.exists)
+        if !matched {
+            XCTAssertFalse(named(app, "身份已核验").exists)
+            try find(app.buttons["改为手动核对数字"].firstMatch, "manual-review")
+        } else {
+            try find(named(app, "身份已核验"), "contact-verified")
+        }
+        capture(matched ? "verified" : "rejected")
+        try find(app.buttons["完成"].firstMatch, "card-close").tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 8))
+        let attach = try find(app.buttons["chat.attach"].firstMatch, "after-attach")
+        XCTAssertEqual(attach.isEnabled, matched)
+    }
+
+    @MainActor
+    func testCardPrompt() throws {
+        let app = try screen()
+        try openCard(app, "leaf")
+        try find(app.buttons["从照片核验二维码"].firstMatch, "photo-button").tap()
+        let pick = try find(app.buttons["选择图片并核验"].firstMatch, "first-confirmation")
+        try find(named(app, "二维码来自独立可信渠道吗？"), "source-question")
+        capture("prompt")
+        try find(app.buttons["取消"].firstMatch, "cancel-prompt").tap()
+        XCTAssertTrue(pick.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["safety.result"].firstMatch.exists)
+        XCTAssertFalse(named(app, "身份已核验").exists)
+        try find(app.buttons["从照片核验二维码"].firstMatch, "stayed-on-card")
+        capture("cancelled")
+    }
+
+    @MainActor
+    func testForeignCard() throws {
+        let app = try screen()
+        try scanCard(app, matched: false)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        try find(app.buttons["thread.robin"].firstMatch, "back-list")
+    }
+
+    @MainActor
+    func testMatchingCard() throws {
+        let app = try screen()
+        try openCard(app, "robin")
+        XCTAssertFalse(app.staticTexts["safety.result"].firstMatch.exists)
+        try scanCard(app, matched: true)
+        XCTAssertFalse(app.buttons["核对安全号码后可发送文件"].firstMatch.exists)
+        capture("ready")
+    }
+
+    @MainActor
+    func testPhotoSheet() throws {
+        let app = try screen()
+        try find(app.buttons["chat.attach"].firstMatch, "photo-plus").tap()
+        try find(app.buttons["照片"].firstMatch, "open-photos").tap()
+        try firstPhoto(app)
         capture("selected")
         let choose = try find(named(app, "(Add|添加|完成|Done|Select|选择)( [（(]?[0-9]+[）)]?)?"), "photo-choose")
         XCTAssertTrue(choose.isEnabled && choose.isHittable)

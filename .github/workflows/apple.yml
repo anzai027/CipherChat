@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, picker, pinyin, interaction, release]
+        options: [phone, tablet, upgrade, cross, personal, typing, speed, review, library, picker, identity, photos, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'review' }}
+      SCOPE: ${{ inputs.suite || 'cross' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -129,7 +129,7 @@ jobs:
         if: steps.baseline.outcome == 'success' && steps.baseline.outputs.cache-hit != 'true'
         run: bash scripts/apple/legacy.sh 2>&1 | tee evidence/rebuild.log
       - name: Build unsigned personal device IPA
-        if: env.SCOPE == 'personal' || env.SCOPE == 'typing' || env.SCOPE == 'release'
+        if: env.SCOPE == 'personal' || env.SCOPE == 'typing' || env.SCOPE == 'cross' || env.SCOPE == 'release'
         run: bash scripts/apple/build.sh device 2>&1 | tee evidence/device-build.log
       - name: Upgrade v17 on iPad
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.baseline.outcome == 'success' && env.SCOPE != 'cross'"
@@ -146,8 +146,11 @@ jobs:
       - name: Check a populated iPhone inbox, real contact request and group navigation
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py library 2>&1 | tee evidence/library.log
+      - name: Verify the same QR photo against two real Signal contacts
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'identity' || env.SCOPE == 'photos')"
+        run: python3 -u scripts/apple/studio.py identity 2>&1 | tee evidence/identity.log
       - name: System photo selection, file cancellation and encrypted delivery
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review' || env.SCOPE == 'photos')"
         run: python3 -u scripts/apple/studio.py picker 2>&1 | tee evidence/picker.log
       - name: iPad portrait, landscape, inspector and group
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"

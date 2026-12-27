@@ -1,6 +1,7 @@
 """iPhone 先运行原第 17 版，保留沙箱覆盖安装，再和独立的原生 iPad 互通。"""
 import os
-from host.check import host
+import time
+from host.check import host, verify as handshake
 from pathlib import Path
 import subprocess
 import tempfile
@@ -55,13 +56,28 @@ def check(client, contact, safety, room):
     require(True, "group history and account checks complete")
 
 
-def reopen(first, port):
-    boot(first.device)
+def reopen(first, port, cold=True):
+    if cold:
+        boot(first.device)
     require((first.path/"storage").is_file() and not (first.path/"server.key").exists(),
             "original tablet client container with no server material")
     pad = Native("tablet", first.device, "tablet-upgrade", first.path)
+    start = time.monotonic()
     pad.authenticate(port, first.id)
+    print("iPad session restored in seconds", round(time.monotonic()-start, 3), flush=True)
     return pad
+
+
+def checkup(cert, port, *clients):
+    start = time.monotonic()
+    handshake(cert, port)
+    print("Independent TLS check in ms", round(1000*(time.monotonic()-start), 2), flush=True)
+    for client in clients:
+        start = time.monotonic()
+        state = client.order("audit", until=lambda r: r["state"] == "online" and r["tls"] and r["certificate"])
+        require(state["pid"] == client.pid and state["id"] == client.id,
+                client.role+" retained account and process on verified connection")
+        print(client.role, "audit response in ms", round(1000*(time.monotonic()-start), 2), flush=True)
 
 
 def run(phone, tablet, cert, port):
@@ -69,17 +85,21 @@ def run(phone, tablet, cert, port):
     first = start(tablet, "tablet", cert, server=False)
     first.configure(port)
     first.authenticate(port)
-    sim("shutdown", tablet)
+    # 先单独完成原账号恢复，iPhone 启动期间不在另一台模拟器重复登录。
+    sim("terminate", tablet, bundle)
+    pad = reopen(first, port, cold=False)
+    checkup(cert, port, pad)
     previous = old.Client("phone", phone, cert)
     previous.configure(port)
+    checkup(cert, port, pad)
     previous.login(port)
-    pad = reopen(first, port)
+    checkup(cert, port, previous, pad)
     safety = verify(previous, pad)
     previous.message(pad, "周六去湖边走走？")
     pad.message(previous, "好啊，九点在北门见。")
     previous.wait(lambda row: row["roomView"] and row["writable"])
     room = team(previous, pad)
-    sim("shutdown", tablet)
+    checkup(cert, port, previous, pad)
     previous.shot("old-group")
     previous.order("peer", pad.id, lambda row: row["peer"] == pad.id and row["writable"] and row["roomView"])
     previous.shot("old-chat")
@@ -89,17 +109,19 @@ def run(phone, tablet, cert, port):
     previous.order("home", until=lambda row: row["inboxView"] and not row["roomView"])
     previous.shot("old-inbox")
     previous.stop()
-    sim("install", phone, app)
-    require(version(sim("get_app_container", phone, bundle, "app")) == version(app) != "17", "iPhone upgraded in place")
-    current = Native("phone", phone, "phone-upgrade")
-    current.view("login")
-    take(phone, "phone-new-login")
-    pad = reopen(first, port)
+    checkup(cert, port, pad)
     pad.order("peer", previous.id, lambda row: row["peer"] == previous.id and row["trust"] == "verified")
     offline = "已经到北门啦。"
     pad.order("send", offline)
     pad.order("expect", offline, lambda row: row["found"] and row["copies"] == 1 and row["mark"] == "saved")
     require(True, "server accepted exactly one pending message before upgraded iPhone logged in")
+    sim("install", phone, app)
+    require(version(sim("get_app_container", phone, bundle, "app")) == version(app) != "17", "iPhone upgraded in place")
+    current = Native("phone", phone, "phone-upgrade")
+    current.view("login")
+    take(phone, "phone-new-login")
+    checkup(cert, port, pad)
+    pad.wait(lambda x: x["mark"] == "saved" and x["copies"] == 1)
     current.authenticate(port, previous.id)
     state = current.wait(lambda x: x["tls"] and x["certificate"] and x["friends"] == 1)
     require(state["theme"] == 2, "restored v17 dark theme from existing mobile preferences")
@@ -110,6 +132,7 @@ def run(phone, tablet, cert, port):
     sim("shutdown", tablet)
     exercise.test(current, ["Native/testUpgrade"], ["inbox", "direct", "restored-group"], "upgrade-phone")
     pad = reopen(first, port)
+    checkup(cert, port, current, pad)
     pad.order("peer", current.id, lambda row: row["peer"] == current.id and row["trust"] == "verified")
     pad.order("expect", offline, lambda row: row["mark"] == "read" and row["copies"] == 1)
     require(True, "iPhone saved to double to read only after native chat opened")

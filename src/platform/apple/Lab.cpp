@@ -247,6 +247,23 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 else if (cmd=="select") other->select(arg);
                 else if (cmd=="identity") other->accept();
                 else if (cmd=="verify") other->verify(other->property("number").toString());
+                else if (cmd=="card" && qEnvironmentVariable("CIPHERCHAT_CASE")=="phone-identity") {
+                    const auto account=other->property("peer").toString();
+                    const auto digits=other->property("number").toString();
+                    if (account.isEmpty() || digits.size()!=60 || QFile::exists(folder()+"partner-code.png"))
+                        return write("failed","unexpected card request");
+                    // 仅使用独立测试伙伴自行生成的图片。
+                    QObject::connect(other.data(),&Panel::codeReady,window,
+                        [account,digits](const QString &peer,const QString &number,const QString &image) {
+                            if (account!=peer || digits!=number || !image.startsWith("data:image/png;base64,") ||
+                                image.size()>128*1024) return write("failed","card unavailable");
+                            const auto bytes=QByteArray::fromBase64(image.section(',',1).toLatin1(),
+                                QByteArray::AbortOnBase64DecodingErrors);
+                            if (!bytes.startsWith("\x89PNG\r\n\x1a\n")) return write("failed","card encoding");
+                            write("partner-code.png",bytes);
+                        },Qt::SingleShotConnection);
+                    other->fingerprint(account,digits);
+                }
                 else if (cmd=="reading") other->setReading(arg=="on");
                 else if (cmd=="room") other->selectGroup(arg);
                 else if (cmd=="join") other->groupAction("accept");

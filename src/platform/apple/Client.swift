@@ -26,7 +26,7 @@ final class Client {
     var hits = [Fields]()
     var digits = ""
     var qr = ""
-    var compared = ""
+    var compared: Bool?
     let outbox = Outbox()
     var focusID = ""
     var preview: Picture?
@@ -139,7 +139,7 @@ final class Client {
         if reset || data["matches"] != nil { hits = data.rows("matches") }
         if reset || digits != chat.str("number") {
             qr = ""
-            compared = ""
+            compared = nil
             digits = chat.str("number")
         }
         if reset || data["profile"] != nil { profile = data.row("profile") }
@@ -177,7 +177,7 @@ final class Client {
             case "qr", "compared":
                 guard args.count == 3, text == chat.str("peer"), args[1] as? String == digits, !digits.isEmpty else { continue }
                 if event.str("type") == "qr" { qr = args[2] as? String ?? "" }
-                else { compared = args[2] as? Bool == true ? "二维码与当前身份一致" : "核验失败，请核实双方身份" }
+                else { compared = args[2] as? Bool == true }
             case "located":
                 if args.count == 6, let id = args[1] as? String, let author = args[2] as? String,
                    args[5] as? String == key { focusID = key + "/" + author + "/" + id }

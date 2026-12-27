@@ -74,7 +74,8 @@ class Package(unittest.TestCase):
 
     def test_simulator_residue(self):
         for marker in (b"SIMCTL_CHILD_", b"test-account.vault", b"Checks/metrics.jsonl",
-                       b"CipherChat.UI.Measure", b"XCTest.framework", b"server.key"):
+                       b"CipherChat.UI.Measure", b"XCTest.framework", b"server.key",
+                       b"partner-code.png", b"phone-identity"):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "simulator hooks"):
                 verify(info, binary()+marker)
 

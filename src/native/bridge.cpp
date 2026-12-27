@@ -328,9 +328,12 @@ QJsonObject Bridge::collect() {
     device["dynamic"]=prefs->value("dynamic",false).toBool();
     out["device"]=device;
     out["key"]=target();
-    out["chat"]=values(*panel,"state nick problem warning peer title trust number encrypted quote recipientName "
-        "older detached moreMatches contactsReady groupsReady groupSelected attachments fileBusy fileRetry "
+    auto chat=values(*panel,"state nick problem warning peer title trust number encrypted quote recipientName "
+        "older detached moreMatches contactsReady groupsReady groupSelected fileBusy fileRetry "
         "fileElsewhere fileStatus fraction looking keyword searched searchFailed");
+    // 附件入口与真正发送时使用同一份收件人检查。
+    chat["attachments"]=!panel->destination().isEmpty();
+    out["chat"]=chat;
     if (!signedIn) return out;
     out["people"]=full || roster || !prior.contains("people") ? list(panel->contacts()) : prior.value("people").toArray();
     out["candidates"]=QJsonArray::fromStringList(candidates);
@@ -515,7 +518,17 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
         fingerprint=phone->prints().value(2);
         update();
     }
-    else if (cmd=="pick" && (a=="certificate")!=signedIn) phone->choose(a,b);
+    else if (cmd=="pick" && (a=="certificate")!=signedIn) {
+        // 匹配二维码会直接完成核验，打开照片前先核对确认时的对象和号码。
+        if (a=="qr") {
+            const auto trust=chat.property("trust").toString();
+            if (args.size()!=4 || !flag(3) || b.isEmpty() || b!=peer || digits.size()!=60 || c!=digits ||
+                chat.property("state")!="online" || chat.property("groupSelected").toBool() ||
+                (trust!="verified" && trust!="unverified"))
+                return error("请重新核对对方的安全号码和图片来源");
+        }
+        phone->choose(a,b);
+    }
     else if (cmd=="prefs" && (a=="theme" || a=="wallpaper") && num(1)>=0 && num(1)<=(a=="theme" ? 2 : 3)) {
         prefs->setValue(a,num(1));
         prefs->sync();
