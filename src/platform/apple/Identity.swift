@@ -106,15 +106,20 @@ struct Avatar: View {
     }
 }
 
+enum Palette {
+    private static let hues: [Double] = [0.456, 0.57, 0.08, 0.64, 0.95, 0.515, 0.77, 0.384]
+    static func hue(_ key: String) -> Double {
+        let id = key.hasPrefix("p/") ? key.dropFirst(2) : key[...]
+        return hues[id.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff } % hues.count]
+    }
+}
+
 private struct Tile: View {
     var key: String
     var name: String
     var glyph: String
     var size: CGFloat
-    static let hues: [Double] = [0.456, 0.57, 0.08, 0.64, 0.95, 0.515, 0.77, 0.384]
-    private var hue: Double {
-        Self.hues[key.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xffff } % Self.hues.count]
-    }
+    private var hue: Double { Palette.hue(key) }
     var body: some View {
         ZStack {
             Circle().fill(LinearGradient(colors: [

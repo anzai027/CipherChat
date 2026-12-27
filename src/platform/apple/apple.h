@@ -26,6 +26,7 @@ void post(std::function<void()> job);
 #ifdef CIPHERCHAT_SIMULATOR
 bool validate(const QString &root);
 bool sample(Phone *,const QString &dir);
+bool keycheck(const QString &root);
 void observe(Panel *,Phone *,Guard *);
 #endif
 }

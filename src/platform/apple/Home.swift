@@ -52,7 +52,7 @@ struct Home: View {
 
     var body: some View {
         GeometryReader { frame in
-            let wide = horizontal == .regular && frame.size.width >= 700
+            let wide = UIDevice.current.userInterfaceIdiom == .pad && horizontal == .regular && frame.size.width >= 700
             Group {
                 if wide {
                     split(frame.size.width)

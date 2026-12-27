@@ -88,6 +88,42 @@ Vault::Vault(const QString &file) : path(file),lock(file+".lock") {
     lock.tryLock();
 }
 
+#ifdef CIPHERCHAT_SIMULATOR
+// 仅隔离模拟器的升级用例临时变更测试项名称，原样还原后再校验旧资料。
+bool Apple::keycheck(const QString &root) {
+    @autoreleasepool {
+        if (!qEnvironmentVariable("CIPHERCHAT_CASE").endsWith("-upgrade") ||
+            !QFile::exists(root+"/checks/history.sqlite") || !QFile::exists(root+"/install.vault")) return false;
+        auto query=[](NSString *account) {
+            return @{
+                (__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
+                (__bridge id)kSecAttrService:@"org.cipherchat.mobile.vault",
+                (__bridge id)kSecAttrAccount:account,
+                (__bridge id)kSecAttrSynchronizable:@NO
+            };
+        };
+        auto rename=[&](NSString *from,NSString *to) {
+            NSDictionary *fields=@{(__bridge id)kSecAttrAccount:to};
+            return SecItemUpdate((__bridge CFDictionaryRef)query(from),(__bridge CFDictionaryRef)fields)==errSecSuccess;
+        };
+        NSString *name=@"storage.v1";
+        NSString *isolated=NSUUID.UUID.UUIDString;
+        NSMutableDictionary *attributes=[query(name) mutableCopy];
+        attributes[(__bridge id)kSecReturnAttributes]=@YES;
+        CFTypeRef ref=nullptr;
+        const auto status=SecItemCopyMatching((__bridge CFDictionaryRef)attributes,&ref);
+        NSDictionary *info=(NSDictionary *)CFBridgingRelease(ref);
+        if (status!=errSecSuccess || ![info[(__bridge id)kSecAttrAccessible]
+            isEqual:(__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) return false;
+        if (!rename(name,isolated)) return false;
+        const bool refused=!Apple::prepare(root);
+        const bool missing=SecItemCopyMatching((__bridge CFDictionaryRef)query(name),nullptr)==errSecItemNotFound;
+        const bool restored=rename(isolated,name);
+        return refused && missing && restored && Apple::prepare(root);
+    }
+}
+#endif
+
 Vault::Status Vault::load(QByteArray &plain) const {
     plain.clear();
     if (!lock.isLocked()) return Status::Locked;

@@ -214,6 +214,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         guard let line = values[key] else { return }
         let reply: (() -> Void)? = writable ? { [weak self] in self?.onChoice?(.reply, line) } : nil
         cell.show(line, layout: measure(line), respond: reply)
+        cell.actions = { [weak self] id in self?.menu(for: id) }
         var actions: [UIAccessibilityCustomAction] = []
         if writable {
             actions.append(UIAccessibilityCustomAction(name: "回复") { [weak self] _ in
@@ -313,24 +314,8 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         }
     }
 
-    private func lifted(_ index: IndexPath, _ menu: UIContextMenuConfiguration) -> UITargetedPreview? {
-        guard let cell = list.cellForItem(at: index) as? Bubble, menu.identifier as? String == cell.id else { return nil }
-        return cell.lifted()
-    }
-
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration menu: UIContextMenuConfiguration,
-                        highlightPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
-        lifted(indexPath, menu)
-    }
-
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration menu: UIContextMenuConfiguration,
-                        dismissalPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
-        lifted(indexPath, menu)
-    }
-
-    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath,
-                        point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let id = source.itemIdentifier(for: indexPath), let line = values[id] else { return nil }
+    private func menu(for id: String) -> UIContextMenuConfiguration? {
+        guard let line = values[id] else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
             func item(_ name: String, _ image: String, _ event: Choice, destructive: Bool = false) -> UIAction {

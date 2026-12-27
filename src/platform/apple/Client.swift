@@ -43,6 +43,7 @@ final class Client {
     var compared = ""
     var ticket = ""
     var sent = ""
+    var destination = ""
     var focusID = ""
     var preview: Picture?
     var feed = Transcript()
@@ -118,6 +119,7 @@ final class Client {
             focusID = ""
             ticket = ""
             sent = ""
+            destination = ""
             alert = ""
             prints = ""
             probe = ""
@@ -162,7 +164,10 @@ final class Client {
             case "saved": saved = true
             case "room": created = text
             case "sent":
-                if args.count == 3, args[1] as? Bool == true { sent = text }
+                if args.count == 3, args[1] as? Bool == true, let target = args[2] as? String {
+                    destination = target
+                    sent = text
+                }
                 ticket = text
             case "qr", "compared":
                 guard args.count == 3, text == chat.str("peer"), args[1] as? String == digits, !digits.isEmpty else { continue }

@@ -124,6 +124,12 @@ bool Apple::validate(const QString &root) {
     const auto id=QStringLiteral("baeedf12-abbc-4889-a553-6b1ab37895e4");
     const auto text=QStringLiteral("加密历史重启验证");
     const bool second=qEnvironmentVariable("CIPHERCHAT_CASE").endsWith("-upgrade");
+#ifdef Q_OS_IOS
+    if (second) {
+        if (!Apple::keycheck(root)) { write("failed","Keychain regression"); return false; }
+        checkpoint("Keychain hidden and restored");
+    }
+#endif
     Device device(prefix+"/device.vault");
     if (!device.ready() || !device.identity().ok()) { write("failed","identity"); return false; }
     const auto digest=hash(device.identity().data);
@@ -185,6 +191,8 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
 #endif
     // 测试伙伴各有独立的设备、历史和真实 TLS 连接。
     auto *peers=new QObject(panel);
+    const auto theme=QSettings(phone->profile()+"/device.vault.connection.ini",QSettings::IniFormat)
+        .value("mobile/theme",0).toInt();
     auto *timer=new QTimer(panel);
     QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{},last=QByteArray{},pin=QString{},
         other=QPointer<Panel>{},label=QString{}]() mutable {
@@ -340,6 +348,15 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             result["otherNumber"]=value.isEmpty() ? QString{} : QString::fromLatin1(hash(value.toUtf8()));
         }
         result["reading"]=panel->property("reading").toBool();
+        int copies=0;
+        auto *rows=panel->messages();
+        if (!expected.isEmpty()) {
+            for (int i=0;i<rows->rowCount();++i) {
+                if (rows->data(rows->index(i),Qt::UserRole).toMap().value("body")==expected) ++copies;
+            }
+        }
+        result["copies"]=copies;
+        result["theme"]=theme;
 #ifdef Q_OS_IOS
         const QDir scratch(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/scratch");
         result["jobs"]=int(scratch.entryList({"job-??????"},QDir::Dirs|QDir::NoSymLinks).size());

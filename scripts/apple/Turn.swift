@@ -223,9 +223,9 @@ final class Native: XCTestCase {
         XCTAssertGreaterThan(list.frame.height, 100)
         XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
         capture("conversation")
-        let received = app.descendants(matching: .any).matching(identifier: "message.received").firstMatch
+        let received = message(app, "樱花")
         try find(received, "received")
-        received.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.65)).press(forDuration: 0.9)
+        received.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5)).press(forDuration: 0.9)
         let reply = try find(app.buttons["回复"].firstMatch, "reply")
         capture("context")
         reply.tap()
@@ -265,6 +265,48 @@ final class Native: XCTestCase {
         try find(input, "resume")
         XCTAssertTrue(mine.exists)
         capture("resumed")
+    }
+
+    @MainActor
+    func testUpgrade() throws {
+        let app = try screen()
+        let row = try find(app.buttons["thread.tablet"].firstMatch, "restored-friend")
+        let group = try find(app.buttons["thread.group"].firstMatch, "restored-room")
+        capture("inbox")
+        row.tap()
+        try find(message(app, "已经到北门"), "offline-line")
+        try find(message(app, "九点在北门"), "old-reply")
+        try find(message(app, "湖边"), "old-outgoing")
+        try find(app.textViews["chat.input"].firstMatch, "restored-input")
+        capture("direct")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        try find(group, "edge-back")
+        XCTAssertTrue(group.isHittable)
+        group.tap()
+        try find(message(app, "小组徒步"), "restored-plan")
+        try find(message(app, "带上相机"), "restored-response")
+        try find(app.textViews["chat.input"].firstMatch, "restored-composer")
+        XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+        capture("restored-group")
+    }
+
+    @MainActor
+    func testPartner() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let row = try find(app.buttons["thread.phone"].firstMatch, "native-peer")
+        row.tap()
+        try find(message(app, "新版已安装"), "received-new")
+        try find(message(app, "trail.txt"), "received-doc")
+        try find(message(app, "lake.png"), "sent-picture")
+        capture("received")
+        try find(app.buttons["thread.group"].firstMatch, "retained-room").tap()
+        try find(message(app, "新版 iPhone"), "native-group")
+        try find(message(app, "badge.png"), "native-photo")
+        try find(message(app, "kit.bin"), "native-doc")
+        XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+        capture("group-received")
     }
 
     @MainActor

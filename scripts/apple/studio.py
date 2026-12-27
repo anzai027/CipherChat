@@ -72,6 +72,9 @@ class Native(old.Client):
         require((self.path/("restored" if case.endswith("-upgrade") else "storage")).exists(),
                 role+" Keychain, encrypted history and Signal identity")
         require((self.path/"binding").is_file(), "certificate and profile isolation")
+        if case.endswith("-upgrade"):
+            require("Keychain hidden and restored" in (self.path/"progress").read_text(),
+                    role+" refused missing Keychain item without replacing it, then reopened original vault")
 
     def view(self, name):
         result = ready(self.path/("view-"+name), lambda data: data.startswith(str(self.pid)+" "),
@@ -90,11 +93,20 @@ class Native(old.Client):
         require(True, self.role+" TLS 1.3, certificate, authenticated account and native inbox")
 
 
-def migrate(device, cert):
+def baseline():
     old.app = prior/"CipherChat.app"
-    require((prior/"source.txt").read_text().strip() == source and version(old.app) == "17", "exact original v17")
+    require((prior/"source.txt").read_text().strip() == source and version(old.app) == "17", "version 17 and source commit pinned")
+    subprocess.run(["codesign", "--verify", "--strict", old.app], check=True)
+    if (prior/"source-rebuild.txt").exists():
+        require((prior/"source-rebuild.txt").read_text().strip()=="rebuilt-from-source",
+                "v17 source rebuild, not the archived simulator")
+        return
     require(hashlib.sha256((prior/"CipherChat-unsigned-arm64.ipa").read_bytes()).hexdigest() ==
             "7175adb4260c6e47618a9aa437d133c5acf5ff491d3369264aa0912d5a9a7e79", "v17 companion IPA digest")
+
+
+def migrate(device, cert):
+    baseline()
     before = old.Client("tablet", device, cert)
     port = (before.path/"port").read_text()
     old.prepare(before, port)

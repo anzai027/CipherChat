@@ -95,7 +95,7 @@ struct Room: View {
         .onDisappear { visible = false; watch(false) }
         .onChange(of: watching, initial: true) { _, shown in watch(shown) }
         .onChange(of: client.sent) { _, id in
-            if !id.isEmpty { viewport.last += 1 }
+            if !id.isEmpty, client.destination == channel, route.selection == channel { viewport.last += 1 }
         }
         .confirmationDialog("在本机删除此消息？", isPresented: Binding(
             get: { viewport.erase != nil }, set: { if !$0 { viewport.erase = nil } }

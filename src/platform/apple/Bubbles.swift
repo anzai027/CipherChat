@@ -136,7 +136,7 @@ final class Checks: UIView {
     }
 }
 
-final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
+final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
     let bubble = UIView()
     let body = UILabel()
     private let date = UILabel()
@@ -157,6 +157,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
     private var ready = false
     private let feedback = UISelectionFeedbackGenerator()
     var id = ""
+    var actions: ((String) -> UIContextMenuConfiguration?)?
     private lazy var swipe = UIPanGestureRecognizer(target: self, action: #selector(pan))
 
     override init(frame: CGRect) {
@@ -199,6 +200,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         swipe.delegate = self
         swipe.maximumNumberOfTouches = 1
         bubble.addGestureRecognizer(swipe)
+        bubble.addInteraction(UIContextMenuInteraction(delegate: self))
         isAccessibilityElement = true
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -207,6 +209,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         super.prepareForReuse()
         id = ""
         reply = nil
+        actions = nil
         ready = false
         shown = ""
         preview.image = nil
@@ -226,7 +229,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         boundary.isHidden = m.boundary.isEmpty
         avatar.frame = m.avatar
         avatar.text = line.avatar.isEmpty ? String(line.name.prefix(1)).uppercased() : line.avatar
-        avatar.backgroundColor = UIColor(hue: CGFloat(line.author.utf8.reduce(0) { ($0 + Int($1)) % 256 })/256, saturation: 0.5, brightness: 0.66, alpha: 1)
+        avatar.backgroundColor = UIColor(hue: CGFloat(Palette.hue(line.author)), saturation: 0.6, brightness: 0.66, alpha: 1)
         bubble.frame = m.bubble
         bubble.backgroundColor = line.own ? .outgoing : .incoming
         path(line)
@@ -270,12 +273,10 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         accessibilityIdentifier = "message." + (line.own ? "sent" : "received")
     }
 
-    func lifted() -> UITargetedPreview? {
-        guard bubble.window != nil, !bubble.bounds.isEmpty, let path = corners.path else { return nil }
-        let style = UIPreviewParameters()
-        style.backgroundColor = .clear
-        style.visiblePath = UIBezierPath(cgPath: path)
-        return UITargetedPreview(view: bubble, parameters: style)
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation point: CGPoint) -> UIContextMenuConfiguration? {
+        guard !id.isEmpty, bubble.bounds.contains(point) else { return nil }
+        return actions?(id)
     }
 
     func containsQuote(_ point: CGPoint) -> Bool {
