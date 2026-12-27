@@ -233,8 +233,17 @@ final class TranscriptTests: XCTestCase {
                             composing: Binding(get: { composing }, set: { composing = $0 }), submit: {})
         let observer = editor.makeCoordinator()
         input.delegate = observer
+        let command = try XCTUnwrap(input.keyCommands?.first { $0.discoverabilityTitle == "发送消息" })
+        XCTAssertEqual(command.input, "\r")
+        XCTAssertEqual(command.modifierFlags, .command)
+        XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
+        var sends = 0
+        input.submit = { sends += 1 }
         input.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0))
         XCTAssertNotNil(input.markedTextRange)
+        XCTAssertFalse(input.keyCommands?.contains(where: { $0 === command }) == true)
+        input.sendNow(command)
+        XCTAssertEqual(sends, 0)
         observer.textViewDidChange(input)
         XCTAssertTrue(composing)
         XCTAssertTrue(draft.isEmpty)
@@ -243,6 +252,9 @@ final class TranscriptTests: XCTestCase {
         observer.textViewDidChange(input)
         XCTAssertFalse(composing)
         XCTAssertEqual(draft, "你好")
+        XCTAssertTrue(input.keyCommands?.contains(where: { $0 === command }) == true)
+        input.sendNow(command)
+        XCTAssertEqual(sends, 1)
         let text = String(repeating: "你好 🌐\n", count: 210)
         input.text = text
         observer.textViewDidChange(input)
@@ -702,7 +714,13 @@ final class Native: XCTestCase {
         let app = try screen()
         let tabs = app.tabBars.firstMatch
         let move = app.buttons["处理"].firstMatch
-        try find(tabs.buttons["联系人"].firstMatch, "contacts-tab").tap()
+        let row = try find(app.buttons["thread.robin"].firstMatch, "ready-inbox")
+        XCTAssertTrue(row.isHittable)
+        let contacts = try find(tabs.buttons["联系人"].firstMatch, "contacts-tab")
+        XCTAssertTrue(contacts.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        capture("before")
+        contacts.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try find(app.navigationBars["联系人"].firstMatch, "contacts-title")
         try find(app.buttons["friend.robin"].firstMatch, "known-user")
         try find(move, "incoming-request")
         capture("people")
@@ -1144,6 +1162,90 @@ final class Native: XCTestCase {
         capture(stage + "-blocked")
         XCTFail("No hittable system button for " + stage)
         throw Failure.missing
+    }
+
+    @MainActor
+    func testCancelExport() throws {
+        let app = try screen()
+        try find(app.buttons["thread.robin"].firstMatch, "export-chat").tap()
+        let file = try find(message(app, "kit.bin"), "export-message")
+        file.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
+        let proceed = try find(app.buttons["export.proceed"].firstMatch, "export-button")
+        let warning = try find(named(app, ".*不再受 CipherChat.*"), "export-privacy")
+        XCTAssertTrue(warning.isHittable && proceed.isHittable)
+        capture("warning")
+        try find(app.buttons["export.cancel"].firstMatch, "export-cancel").tap()
+        XCTAssertTrue(proceed.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        capture("dismissed")
+    }
+
+    @MainActor
+    func testSaveDocument() throws {
+        let app = try screen()
+        let file = try find(message(app, "kit.bin"), "export-file")
+        file.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5)).tap()
+        try find(app.buttons["export.proceed"].firstMatch, "export-continue").tap()
+        let save = try action(app, "Save|存储|保存", "export-location")
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        capture("location")
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(file.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        capture("saved")
+    }
+
+    @MainActor
+    func testImportDocument() throws {
+        let app = try screen()
+        try find(app.buttons["chat.attach"].firstMatch, "import-attach").tap()
+        try find(app.buttons["文件"].firstMatch, "import-open").tap()
+        _ = try action(app, "Cancel|取消|Close|关闭|Dismiss", "import-navigator")
+        let file = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label MATCHES[c] %@ AND NOT (identifier BEGINSWITH %@)", "kit([.]bin)?([,， ].*)?", "message."
+        ))
+        func entry() -> XCUIElement? {
+            guard file.firstMatch.waitForExistence(timeout: 3) else { return nil }
+            return file.allElementsBoundByIndex.first { $0.isHittable }
+        }
+        var item = entry()
+        if item == nil {
+            capture("recent")
+            try action(app, "Browse|浏览", "browse-tab").tap()
+            item = entry()
+            if item == nil {
+                let local = named(app, "On My iPhone|我的 iPhone")
+                if local.exists && local.isHittable { local.tap(); item = entry() }
+            }
+        }
+        guard let item else {
+            capture("file-missing")
+            XCTFail("Saved sample not available in the Files browser")
+            throw Failure.missing
+        }
+        capture("available")
+        item.tap()
+        let send = app.buttons["attachments.send"].firstMatch
+        if !send.waitForExistence(timeout: 2) {
+            let open = try action(app, "(Open|Done|打开|完成)( [（(]?[0-9]+[）)]?)?", "open-document")
+            XCTAssertTrue(open.isEnabled)
+            open.tap()
+        }
+        try find(send, "import-send")
+        let name = try find(app.staticTexts["kit.bin"].firstMatch, "import-name")
+        let recipient = try find(app.staticTexts["attachments.recipient"].firstMatch, "import-recipient")
+        XCTAssertTrue(send.isEnabled && name.isHittable && recipient.label.contains("江野"))
+        capture("review")
+    }
+
+    @MainActor
+    func testDiscardDocument() throws {
+        let app = try screen()
+        let send = try find(app.buttons["attachments.send"].firstMatch, "import-review")
+        try find(app.buttons["取消"].firstMatch, "import-cancel").tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        try find(message(app, "kit.bin"), "original-document")
+        capture("back")
     }
 
     @MainActor

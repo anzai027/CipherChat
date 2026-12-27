@@ -1,8 +1,65 @@
 import SwiftUI
 
+struct Export: Identifiable {
+    let id: String
+    let name: String
+    let bytes: Int?
+}
+
+struct ExportSheet: ViewModifier {
+    @Binding var file: Export?
+    let save: (Export) -> Void
+    @State private var choice: Export?
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $file, onDismiss: {
+            defer { choice = nil }
+            if let choice { save(choice) }
+        }) { item in
+            NavigationStack {
+                List {
+                    Section {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.name).lineLimit(3).truncationMode(.middle)
+                                if let count = item.bytes {
+                                    Text(ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: "doc").foregroundStyle(Color.jade)
+                        }
+                    } footer: {
+                        Text("保存的副本不再受 CipherChat 加密和应用锁保护。选择云盘时，文件可能会同步到其他设备。")
+                    }
+                    Button {
+                        choice = item
+                        file = nil
+                    } label: {
+                        Label("选择保存位置", systemImage: "folder")
+                            .frame(maxWidth: .infinity)
+                    }.accessibilityIdentifier("export.proceed")
+                }
+                .navigationTitle("导出文件").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { choice = nil; file = nil }
+                            .accessibilityIdentifier("export.cancel")
+                    }
+                }
+            }
+            .presentationDetents(size.isAccessibilitySize ? [.large] : [.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
 struct Viewer: View {
     let photo: Picture
     let finish: (Int?) -> Void
+    @State private var file: Export?
     @State private var image: UIImage?
     @State private var failure = false
     @State private var zoomed = false
@@ -25,7 +82,7 @@ struct Viewer: View {
                 Text(photo.name).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("导出", systemImage: "square.and.arrow.up") {
-                    finish(nil)
+                    file = Export(id: photo.id, name: photo.name, bytes: nil)
                 }.labelStyle(.iconOnly).frame(width: 44, height: 44)
                     .accessibilityIdentifier("viewer.export")
             }.foregroundStyle(.white).padding(.horizontal, 10)
@@ -40,6 +97,9 @@ struct Viewer: View {
             }
         }
         .background(.black).preferredColorScheme(.dark)
+        .modifier(ExportSheet(file: $file) { item in
+            if item.id == photo.id { finish(nil) }
+        })
         .task(id: photo.id) {
             let url = URL(fileURLWithPath: photo.path)
             let result = await Task.detached(priority: .userInitiated) {

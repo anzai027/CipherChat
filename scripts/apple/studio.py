@@ -250,7 +250,7 @@ def library(device, cert):
     phone.wait(lambda r: r["listed"] == 5 and r["friends"] == 4)
     guest = phone.order("companion", "indigo/林舟", lambda x: x["other"] == "online" and x["partner"])["partner"]
     phone.order("peer.request", phone.id, lambda r: r["requests"] == 1)
-    exercise.test(phone, ["Native/testDirectory"], ["people", "accepted", "preferences"], "address")
+    exercise.test(phone, ["Native/testDirectory"], ["before", "people", "accepted", "preferences"], "address")
     phone.wait(lambda r: r["requests"] == 0 and r["friends"] == 5 and r["people"] == 1)
     require(guest != phone.id, "contact accepted on screen and confirmed on the other device")
     exercise.test(phone, ["Native/testInbox"], ["recent", "actions", "groups", "group", "search"], "threads")
@@ -354,6 +354,46 @@ def identity(device, cert):
     sim("terminate", device, bundle)
 
 
+def package(phone):
+    pair(phone)
+    sample = os.urandom(131073)
+    with (phone.path/"kit.bin").open("xb") as stream:
+        stream.write(sample)
+    phone.order("peer.file", "kit.bin")
+    row = phone.order("expect", "kit.bin", lambda r: r["found"] and r["otherFound"] and not r["otherBusy"])
+    require(row["copies"] == 1 and row["count"] == 5, "one document after four text messages")
+    return sample
+
+
+def document(device, cert):
+    phone = start(device, "phone", cert, album="document")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    sample = package(phone)
+    original = hashlib.sha256(sample).hexdigest()
+    phone.view("thread")
+    idle = lambda r: not r["working"] and not r["busy"] and r["jobs"] == 0 and r["pending"] == 0
+    exercise.test(phone, ["Native/testCancelExport"], ["warning", "dismissed"], "privacy")
+    initial = phone.wait(idle)
+    require(initial["copies"] == 1 and initial["count"] == 5, "no export on cancel")
+    exercise.test(phone, ["Native/testSaveDocument"], ["location", "saved"], "save")
+    phone.wait(idle)
+    require(True, "system export closed and app scratch folder removed")
+    exercise.test(phone, ["Native/testImportDocument"], ["available", "review"], "open")
+    phone.wait(lambda r: r["pending"] == 1 and r["jobs"] == 1 and r["count"] == 5)
+    data = phone.path.parents[1].resolve()
+    paths = list(data.rglob("scratch/job-*/0/kit.bin"))
+    require(len(paths) == 1 and not paths[0].is_symlink() and paths[0].resolve().is_relative_to(data),
+            "picker returned a single file in the app sandbox")
+    require(paths[0].read_bytes() == sample, "encrypted download, Files export and import identical "+original)
+    exercise.test(phone, ["Native/testDiscardDocument"], ["back"], "discard")
+    final = phone.wait(idle)
+    require(final["copies"] == 1 and final["count"] == 5 and not paths[0].exists(),
+            "discard removed the temporary file without a second message")
+    sim("terminate", device, bundle)
+
+
 def picker(device, cert):
     phone = start(device, "phone", cert, album="picker")
     port = (phone.path/"port").read_text()
@@ -438,7 +478,7 @@ def run(device, role, operation, cert):
             path = folder(device)
             if (path/"progress").is_file():
                 print("Checkpoints", (path/"progress").read_text()[:500])
-            old.diagnosis({library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
+            old.diagnosis({document: "document", library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
         finally:
             raise
     finally:
@@ -470,6 +510,10 @@ if __name__ == "__main__":
                     "separate phone for real system pickers")
             print("Picker on", phones[-1]["name"], flush=True)
             run(phones[-1]["udid"], "phone", picker, cert)
+        elif sys.argv[1] == "document":
+            require(len(phones) > 1 and phones[0]["udid"] != phones[1]["udid"], "isolated document picker phone")
+            print("Document picker on", phones[1]["name"], flush=True)
+            run(phones[1]["udid"], "phone", document, cert)
         elif sys.argv[1] == "library":
             run(phones[0]["udid"], "phone", library, cert)
         elif sys.argv[1] == "pinyin":

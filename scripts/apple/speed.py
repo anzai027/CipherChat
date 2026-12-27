@@ -37,6 +37,10 @@ def inspect(path):
         print("Switch phase median/max ms", phase, round(statistics.median(spans), 3), round(max(spans), 3))
     require(events[0]["reused"] == 0 and all(row["reused"] == 1 for row in events[1:]),
             "one UIKit stream served all twelve iPad selections")
+    for key in ("geometry", "cells"):
+        spans = [r[key] for r in events]
+        require(min(spans) >= 0 and max(spans) > 0, key+" timed on the main thread")
+        print("Measured within UI processing, median/max ms", key, round(statistics.median(spans), 3), round(max(spans), 3))
     print("New cells by switch", [int(row["created"]) for row in events])
     print("Bubble allocations / configurations", *(sum(r[k] for r in events) for k in ("created", "updates")))
     print("Layout cache hits / misses", *(sum(r[k] for r in events) for k in ("hits", "misses")))

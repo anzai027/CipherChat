@@ -7,6 +7,7 @@ final class Geometry {
         let value: Metrics
         init(_ value: Metrics) { self.value = value }
     }
+    private var fonts: Lettering?
     private let cache = NSCache<NSNumber, Entry>()
     init() { cache.countLimit = 640 }
     func clear() { cache.removeAllObjects() }
@@ -45,9 +46,37 @@ final class Geometry {
 #if targetEnvironment(simulator)
         Probe.measured(hit: false)
 #endif
-        let value = Metrics(line, width: width, traits: traits, group: group, words: words)
+        let type: Lettering
+        if let fonts, fonts.fits(traits) {
+            type = fonts
+        } else {
+            type = Lettering(traits)
+            fonts = type
+        }
+        let value = Metrics(line, width: width, traits: traits, group: group, words: words, fonts: type)
         cache.setObject(Entry(value), forKey: key)
         return value
+    }
+}
+
+// 同一页的消息共享系统字体，字号或粗体变化时重新取得。
+struct Lettering {
+    let body: UIFont
+    let small: UIFont
+    let meta: UIFont
+    private let category: UIContentSizeCategory
+    private let bold: Bool
+
+    init(_ traits: UITraitCollection) {
+        category = traits.preferredContentSizeCategory
+        bold = traits.legibilityWeight == .bold
+        body = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        small = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+        meta = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+    }
+
+    func fits(_ traits: UITraitCollection) -> Bool {
+        category == traits.preferredContentSizeCategory && bold == (traits.legibilityWeight == .bold)
     }
 }
 
@@ -69,10 +98,12 @@ struct Metrics {
     let meta: UIFont
     let label: String
 
-    init(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool, words: Bool = false) {
-        font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
-        small = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
-        meta = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traits)
+    init(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool, words: Bool = false,
+         fonts: Lettering? = nil) {
+        let type = fonts ?? Lettering(traits)
+        font = type.body
+        small = type.small
+        meta = type.meta
         switch line.mark {
         case "invalid": label = "已失效 · " + line.time
         case "failed": label = "发送失败 · " + line.time

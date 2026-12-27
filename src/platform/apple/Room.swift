@@ -12,13 +12,14 @@ struct Room: View {
     @State private var visible = false
     @State private var dragging = false
     @State private var step: Int? = 0
+    @State private var file: Export?
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
     private var watching: Bool {
         visible && viewport.presented && viewport.bottom && !client.chat.flag("detached") &&
             session == client.epoch && channel == client.key && route.sheet == nil &&
             client.active && client.online && !client.gate.flag("locked") && client.preview == nil &&
-            route.selection == client.key
+            file == nil && route.selection == client.key
     }
     private var subtitle: String {
         if !client.online { return "正在重新连接…" }
@@ -96,6 +97,15 @@ struct Room: View {
         ), titleVisibility: .visible, presenting: viewport.retry) { item in
             Button("重新发送") { client.send("resend", [item.message, item.version]) }
         } message: { _ in Text("将使用当前已确认的设备身份和群成员列表。") }
+        .onChange(of: channel) { _, _ in file = nil }
+        .modifier(ExportSheet(file: $file) { item in
+            // 确认期间可能已切换会话、退出账号或锁定应用。
+            guard session == client.epoch, channel == client.key, channel == route.selection,
+                  client.active, !client.gate.flag("locked"),
+                  let line = client.feed.rows.first(where: { $0.id == item.id }),
+                  line.attachment, line.text == item.name else { return }
+            client.send("receive", [line.message, line.text, false])
+        })
         .fullScreenCover(item: Binding(get: { client.preview }, set: { client.preview = $0 }),
                          onDismiss: finishPreview) { photo in
             Viewer(photo: photo) { result in
@@ -177,7 +187,10 @@ struct Room: View {
             viewport.writing = true
         case .retry: client.send("retry", [line.message])
         case .details: client.send("details", [line.message]); route.sheet = .message
-        case .receive, .preview: client.send("receive", [line.message, line.text, action == .preview])
+        case .receive:
+            guard line.attachment else { return }
+            file = Export(id: line.id, name: line.text, bytes: line.bytes)
+        case .preview: client.send("receive", [line.message, line.text, true])
         case .resend: viewport.retry = line
         case .erase: viewport.erase = line
         case .locate:

@@ -28,6 +28,14 @@ QString folder() {
 #endif
 }
 
+QString address() {
+#ifdef Q_OS_WIN
+    // Android 实验服的证书包含 localhost 和模拟器网关。
+    if (qEnvironmentVariable("CIPHERCHAT_CASE")=="phone-desktop") return "localhost";
+#endif
+    return "127.0.0.1";
+}
+
 QByteArray read(const QString &name) {
     QFile file(folder()+name);
     return file.open(QIODevice::ReadOnly) ? file.read(1024*1024) : QByteArray{};
@@ -282,11 +290,11 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             } else if (op=="configure") {
                 if (!phone->trust(folder()+"ca.pem") || phone->prints().value(2).isEmpty())
                     return write("failed","root import");
-                phone->configure(2,"127.0.0.1",arg.toInt());
+                phone->configure(2,address(),arg.toInt());
                 return;
             }
             else if (op=="stage") {
-                if (phone->host()!="127.0.0.1" || !phone->trust(folder()+"other.pem") || !phone->selectedRoot())
+                if (phone->host()!=address() || !phone->trust(folder()+"other.pem") || !phone->selectedRoot())
                     return write("failed","staged certificate");
             }
             else if (op=="probe") phone->probe();
@@ -298,7 +306,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                     password=QUuid::createUuid().toByteArray();
                     if (login.save(password)!=Vault::Status::Ok) return write("failed","save login");
                 } else if (login.load(password)!=Vault::Status::Ok) return write("failed","restore login");
-                if (phone->host()!="127.0.0.1" || phone->port()!=arg.toInt()) return write("failed","saved server");
+                if (phone->host()!=address() || phone->port()!=arg.toInt()) return write("failed","saved server");
                 phone->login(role,QString::fromLatin1(password),role=="phone" ? "林夏" : "周然",op=="login" ? 1 : 0,{});
                 password.fill(0);
             } else if (op=="request" || op=="accept" || op=="remove") panel->relate(arg,op);

@@ -161,7 +161,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         tap.cancelsTouchesInView = false
         list.addGestureRecognizer(tap)
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (owner: Stream, _) in
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) { (owner: Stream, _) in
             owner.reflow()
         }
     }
@@ -359,6 +359,13 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
                 }
                 return
             }
+            if opening && self.follow && rows.count > 1 {
+                // 首次定位到最后一屏，避免先创建顶部一屏再立即回收。
+                let inset = self.layout.sectionInset
+                let height = rows.reduce(inset.top + inset.bottom) { $0 + self.measure($1).height }
+                let y = max(0, height - self.list.bounds.height)
+                self.list.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            }
             self.list.layoutIfNeeded()
             self.applying = false
             self.restore(anchor)
@@ -396,6 +403,10 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 
     private func measure(_ line: Line) -> Metrics {
         if let saved = sizes[line.id] { return saved }
+#if targetEnvironment(simulator)
+        let start = CACurrentMediaTime()
+        defer { Probe.elapsed("geometry", since: start) }
+#endif
         let width = max(1, list.bounds.width)
         let value = geometry?.size(line, width: width, traits: traitCollection, group: group, words: words)
             ?? Metrics(line, width: width, traits: traitCollection, group: group, words: words)
@@ -406,7 +417,12 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private func configure(_ cell: Bubble, _ key: String) {
         guard let line = values[key] else { return }
         let reply: (() -> Void)? = writable ? { [weak self] in self?.onChoice?(.reply, line) } : nil
-        cell.show(line, layout: measure(line), respond: reply)
+        let metrics = measure(line)
+#if targetEnvironment(simulator)
+        let start = CACurrentMediaTime()
+        defer { Probe.elapsed("cells", since: start) }
+#endif
+        cell.show(line, layout: metrics, respond: reply)
         cell.actions = { [weak self] id in self?.menu(for: id) }
         var actions: [UIAccessibilityCustomAction] = []
         if writable {
@@ -500,7 +516,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
                 guard let cell = view as? Bubble, cell.window != nil,
                       let path = self.list.indexPath(for: cell) else { return false }
                 return cell.frame.intersects(self.list.bounds) && self.source.itemIdentifier(for: path) == cell.id &&
-                    self.values[cell.id] != nil
+                    self.values[cell.id] != nil && (!end || cell.id == self.ids.last)
             }) {
                 Probe.ready(id, count: self.ids.count)
             }

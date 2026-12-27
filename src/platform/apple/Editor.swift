@@ -3,14 +3,25 @@ import UIKit
 
 final class Writer: UITextView {
     var submit: (() -> Void)?
+    private lazy var shortcuts: [UIKeyCommand] = {
+        let send = UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendNow(_:)))
+        let cancel = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(close))
+        send.discoverabilityTitle = "发送消息"
+        cancel.discoverabilityTitle = "收起键盘"
+        send.wantsPriorityOverSystemBehavior = true
+        cancel.wantsPriorityOverSystemBehavior = true
+        return [send, cancel]
+    }()
+
     override var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendNow)),
-            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(close))
-        ]
+        // 保留系统编辑快捷键和输入法的选字操作。
+        let original = super.keyCommands ?? []
+        return markedTextRange == nil ? shortcuts + original : original
     }
-    @objc private func sendNow() { if markedTextRange == nil { submit?() } }
-    @objc private func close() { resignFirstResponder() }
+    @objc func sendNow(_ command: UIKeyCommand) {
+        if command.input == "\r", command.modifierFlags == .command, markedTextRange == nil { submit?() }
+    }
+    @objc private func close() { if markedTextRange == nil { resignFirstResponder() } }
 }
 
 struct Editor: UIViewRepresentable {

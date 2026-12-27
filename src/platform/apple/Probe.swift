@@ -46,6 +46,7 @@ final class Probe: NSObject {
     private static var applying: CFTimeInterval?
     private static var displayed: CFTimeInterval?
     private static var reused = false
+    private static var spans = [String: Double]()
     private static var made = 0
     private static var updates = 0
     private static var hits = 0
@@ -89,6 +90,7 @@ final class Probe: NSObject {
         applying = nil
         displayed = nil
         reused = false
+        spans.removeAll(keepingCapacity: true)
         made = 0
         updates = 0
         hits = 0
@@ -123,6 +125,11 @@ final class Probe: NSObject {
         reused = value
     }
 
+    static func elapsed(_ stage: String, since start: CFTimeInterval) {
+        guard enabled, pending != nil, applying != nil else { return }
+        spans[stage, default: 0] += 1000 * (CACurrentMediaTime() - start)
+    }
+
     static func cell(created: Bool) {
         guard enabled, applying != nil, pending != nil else { return }
         if created { made += 1 } else { updates += 1 }
@@ -146,7 +153,7 @@ final class Probe: NSObject {
             "updates": Double(updates), "created": Double(made), "recorded": 1,
             "hits": Double(hits), "misses": Double(misses), "reused": reused ? 1 : 0
         ]
-        record("layout", phases)
+        record("layout", phases.merging(spans) { prior, _ in prior })
     }
 
     func begin() {
