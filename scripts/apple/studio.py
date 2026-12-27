@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 import plistlib
@@ -335,7 +336,12 @@ def identity(device, cert):
     phone.configure(port)
     phone.authenticate(port)
     leaf, robin, state, source = card(phone)
-    sim("addmedia", device, str(source))
+    # 从宿主机独立文件导入，避免系统照片服务反向访问应用自己的数据容器。
+    with tempfile.TemporaryDirectory() as temp:
+        duplicate = Path(temp)/"partner-code.png"
+        shutil.copyfile(source, duplicate)
+        require(duplicate.read_bytes() == source.read_bytes(), "verification picture copied without changes")
+        sim("addmedia", device, str(duplicate))
     source.unlink()
     phone.view("thread")
     clear = lambda r: not r["working"] and r["pending"] == 0 and r["jobs"] == 0
@@ -446,6 +452,44 @@ def pinyin(device, cert):
     sim("terminate", device, bundle)
 
 
+def account(device, cert):
+    phone = start(device, "phone", cert, album="account")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.order("probe", until=lambda x: (phone.path/"verified").exists() and not x["working"])
+    exercise.test(phone, ["Native/testInstallation"], ["version"], "installation")
+    # 按界面实际登录与退出顺序核对同一个账号，自动化入口不代为登录。
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        run = worker.submit(exercise.test, phone, ["TranscriptTests/testPasswordEntry", "Native/testAccount"],
+                            ["registered", "signed-out", "returned"], "account")
+        states = []
+        while not run.done():
+            report = json.loads(phone.latest().read_text(encoding="utf8"))
+            state, user = report["state"], report["id"]
+            if state == "online" and user and (not states or states[-1] != user):
+                states.append(user)
+            if state == "offline" and states and states[-1]:
+                states.append("")
+            try:
+                run.result(timeout=0.1)
+            except TimeoutError:
+                continue
+        run.result()
+    require(len(states) == 3 and states[0] == states[2] and not states[1],
+            "keyboard registration, logout and normal login on the same account")
+    state = phone.order("audit", until=lambda r: r["tls"] and r["certificate"] and r["id"] == states[0])
+    require(state["pid"] == phone.pid and state["state"] == "online", "authenticated session after entering credentials")
+    phone.id = state["id"]
+    pair(phone)
+    require(True, "user-created account exchanged authenticated messages with the test partner")
+    exercise.test(phone, ["Native/testPasscode"], ["form", "locked", "reopened"], "lock")
+    phone.wait(lambda r: r["pid"] == phone.pid and r["enabled"] and not r["locked"] and
+               r["state"] == "online" and r["id"] == states[0])
+    phone.wait(lambda r: not r["working"] and r["pending"] == 0 and r["jobs"] == 0)
+    require(True, "same account after lock and manual passcode, previous file picker closed and no pending files")
+    sim("terminate", device, bundle)
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -478,6 +522,9 @@ def run(device, role, operation, cert):
             path = folder(device)
             if (path/"progress").is_file():
                 print("Checkpoints", (path/"progress").read_text()[:500])
+            if operation is account:
+                print("Account entry diagnostics limited to test summary and approved screens")
+                raise
             old.diagnosis({document: "document", library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
         finally:
             raise
@@ -510,6 +557,11 @@ if __name__ == "__main__":
                     "separate phone for real system pickers")
             print("Picker on", phones[-1]["name"], flush=True)
             run(phones[-1]["udid"], "phone", picker, cert)
+        elif sys.argv[1] == "account":
+            require(len(phones) >= 4 and phones[2]["udid"] not in (phones[0]["udid"], phones[1]["udid"], phones[-1]["udid"]),
+                    "separate phone for UI account entry")
+            print("Registration on", phones[2]["name"], flush=True)
+            run(phones[2]["udid"], "phone", account, cert)
         elif sys.argv[1] == "document":
             require(len(phones) > 1 and phones[0]["udid"] != phones[1]["udid"], "isolated document picker phone")
             print("Document picker on", phones[1]["name"], flush=True)

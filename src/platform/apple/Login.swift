@@ -35,6 +35,14 @@ struct Login: View {
     private var busy: Bool { client.chat.str("state") == "connecting" || client.device.flag("busy") }
     private var configured: Bool { client.device.flag("configured") }
     private var title: String { ["登录", "创建账号", "恢复账号"][mode] }
+    private var complete: Bool {
+        guard !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !pass.isEmpty else { return false }
+        if mode == 1 {
+            return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                Password.fits(pass) && Password.same(pass, confirm)
+        }
+        return mode != 2 || code.count == 32
+    }
 
     var body: some View {
         NavigationStack {
@@ -70,8 +78,7 @@ struct Login: View {
                                 if !client.chat.str("problem").isEmpty {
                                     Text(client.chat.str("problem")).font(.footnote).foregroundStyle(.red)
                                 }
-                                Submit(title: title, busy: busy,
-                                       disabled: user.isEmpty || pass.isEmpty || (mode == 1 && name.isEmpty) || (mode == 2 && code.count != 32)) {
+                                Submit(title: title, busy: busy, disabled: !complete) {
                                     submit()
                                 }.accessibilityIdentifier("account.submit")
                                 if mode != 1 {
@@ -140,14 +147,19 @@ struct Login: View {
             }
             SecureField(mode == 1 ? "密码（12 至 256 字节）" : "密码", text: $pass)
                 .textContentType(mode == 1 ? .newPassword : .password)
+                .accessibilityIdentifier("account.password")
                 .focused($field, equals: 2).submitLabel(mode == 1 ? .next : .go)
                 .onSubmit { if mode == 1 { field = 3 } else { submit() } }.frame(minHeight: 54)
             if mode == 1 {
                 Divider()
                 SecureField("再次输入密码", text: $confirm).textContentType(.newPassword)
+                    .accessibilityIdentifier("account.confirm")
                     .focused($field, equals: 3).submitLabel(.go)
                     .onSubmit { submit() }.frame(minHeight: 54)
-                if !confirm.isEmpty && pass != confirm {
+                if !pass.isEmpty && !Password.fits(pass) && (field != 2 || pass.utf8.count > 256) {
+                    Text("密码需要 12 至 256 个字节。")
+                        .font(.footnote).foregroundStyle(.red).padding(.bottom, 12)
+                } else if !confirm.isEmpty && !Password.same(pass, confirm) {
                     Text("两次输入的密码不同").font(.footnote).foregroundStyle(.red).padding(.bottom, 12)
                 }
             }
@@ -157,12 +169,14 @@ struct Login: View {
         .disabled(busy)
     }
     private func submit() {
-        guard !busy, !user.isEmpty, !pass.isEmpty else { return }
-        guard mode != 1 || (!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pass == confirm)
-            else { client.notify("请填写昵称并确认两次输入的密码一致"); return }
+        guard !busy else { return }
+        guard complete else {
+            if mode == 1 { client.notify("请检查用户名、昵称和两次输入的密码") }
+            if mode == 2 && code.count != 32 { client.notify("请输入 32 位恢复码") }
+            return
+        }
         field = nil
         if mode == 2 {
-            guard code.count == 32 else { client.notify("请输入 32 位恢复码"); return }
             recover = true
         } else { authenticate() }
     }
@@ -224,6 +238,7 @@ struct Connection: View {
                         if changed { Text("保存更改后再验证连接。切换服务器会打开独立的本机资料。") }
                     }
                 }
+                Section { Installation() }
             }
             .disabled(client.device.flag("busy"))
             .navigationTitle("连接设置").navigationBarTitleDisplayMode(.inline)
@@ -252,6 +267,7 @@ struct Connection: View {
 
 struct Unlock: View {
     @Environment(Client.self) private var client
+    @Environment(\.scenePhase) private var scene
     @State private var pass = ""
     var body: some View {
         ScrollView {
@@ -260,18 +276,22 @@ struct Unlock: View {
                 Text("CipherChat 已锁定").font(.title2.bold())
                 SecureField("应用锁口令", text: $pass)
                     .textContentType(.password).submitLabel(.go).onSubmit { unlock() }
+                    .accessibilityIdentifier("unlock.input")
                     .padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 if !client.gate.str("warning").isEmpty {
                     Text(client.gate.str("warning")).font(.callout).foregroundStyle(.red)
                 }
                 Submit(title: "解锁", disabled: pass.isEmpty) { unlock() }
+                    .accessibilityIdentifier("unlock.submit")
                 if client.gate.flag("enrolled") && client.gate.flag("supported") {
                     Button("使用生物识别") { client.send("face") }
                 }
             }.frame(maxWidth: 360).padding(24).padding(.top, 84)
         }
+        .onChange(of: scene) { _, phase in if phase == .background { pass = "" } }
     }
     private func unlock() {
+        guard !pass.isEmpty else { return }
         client.send("unlock", [pass])
         pass = ""
     }

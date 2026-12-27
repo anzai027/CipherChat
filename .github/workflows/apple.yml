@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, typing, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
+        options: [phone, tablet, account, access, upgrade, cross, personal, typing, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'cross' }}
+      SCOPE: ${{ inputs.suite || 'access' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -146,17 +146,20 @@ jobs:
       - name: Check a populated iPhone inbox, real contact request and group navigation
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'navigation' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py library 2>&1 | tee evidence/library.log
+      - name: Register and log back in with the Apple keyboard
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'account' || env.SCOPE == 'access')"
+        run: python3 -u scripts/apple/studio.py account 2>&1 | tee evidence/account.log
       - name: Verify the same QR photo against two real Signal contacts
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'identity' || env.SCOPE == 'photos')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'identity' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/studio.py identity 2>&1 | tee evidence/identity.log
       - name: Save encrypted attachment through Files and read it back
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'document' || env.SCOPE == 'navigation')"
         run: python3 -u scripts/apple/studio.py document 2>&1 | tee evidence/document.log
       - name: System photo selection, file cancellation and encrypted delivery
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review' || env.SCOPE == 'photos')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'review' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/studio.py picker 2>&1 | tee evidence/picker.log
       - name: Verify disconnected direct and group messages with independent read receipts
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'offline' || env.SCOPE == 'photos')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'offline' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/offline.py 2>&1 | tee evidence/offline.log
       - name: iPad portrait, landscape, inspector and group
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'photos' || env.SCOPE == 'release')"

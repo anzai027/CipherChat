@@ -61,12 +61,76 @@ struct CipherChatApp: App {
     }
 }
 
+struct Installation: View {
+    @State private var opened = false
+    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知" }
+    private var tablet: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var system: String { (tablet ? "iPadOS " : "iOS ") + UIDevice.current.systemVersion }
+
+    var body: some View {
+        Button {
+            opened = true
+        } label: {
+            Label("安装与续签", systemImage: "info.circle")
+        }
+        .accessibilityIdentifier("installation.open")
+        .sheet(isPresented: $opened) {
+            NavigationStack {
+                Form {
+                    Section {
+                        VStack(spacing: 8) {
+                            Brand(size: 60).padding(.bottom, 5)
+                            Text("CipherChat").font(.title2.bold())
+                            Text("版本 \(version) · 构建 \(build)")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("installation.version")
+                        }.frame(maxWidth: .infinity).padding(.vertical, 10)
+                    }.listRowBackground(Color.clear)
+                    Section {
+                        LabeledContent("系统", value: system)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("应用标识")
+                            Text(Bundle.main.bundleIdentifier ?? "未知")
+                                .font(.callout.monospaced()).foregroundStyle(.secondary)
+                                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("installation.identifier")
+                        }
+                    } footer: {
+                        Text("这里显示当前安装包的标识。即使标识相同，换签名团队也可能无法读取原来的钥匙串。")
+                    }
+                    Section("个人签名") {
+                        Label("查看侧载工具中的到期时间，提前用原工具、原 Apple 账号和同一团队原位续签。", systemImage: "calendar")
+                        Label("续签后核对原有安全号码和历史。若出现两个图标或找不到旧资料，请保留原应用，先别卸载或重新注册。", systemImage: "lock.shield")
+                    }
+                    Section("设备和账号") {
+                        Text("换网络不会更换设备身份。iPhone 和 iPad 需要分别使用独立的聊天账号。")
+                    }
+                }
+                .navigationTitle("安装与续签")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { opened = false }.accessibilityIdentifier("installation.close")
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct Root: View {
     @Environment(Client.self) private var client
     var body: some View {
         Group {
             if !client.failure.isEmpty {
-                ContentUnavailableView("本机资料受保护", systemImage: "lock.shield", description: Text(client.failure))
+                ContentUnavailableView {
+                    Label("本机资料受保护", systemImage: "lock.shield")
+                } description: {
+                    Text(client.failure)
+                } actions: {
+                    Installation()
+                }
             } else if !client.ready {
                 ProgressView("正在打开本机资料")
             } else if client.shielding {

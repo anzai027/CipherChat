@@ -10,10 +10,15 @@ def once(phone, body, mark=None):
     require(row["copies"] == 1, "one local copy, sender state " + (mark or "checked after restart"))
 
 
-def disconnect(phone, capture):
+def disconnect(phone, capture, leave=None):
     friend = pair(phone)
     number = phone.wait(lambda r: r["trust"] == "verified" and r["number"])["number"]
     room = group(phone, friend)
+    if leave:
+        # iPhone 创建群组后会自动进入群聊，先从当前页面真正返回列表。
+        phone.wait(lambda r: r["peer"] == room and r["reading"])
+        leave()
+        phone.wait(lambda r: not r["reading"] and r["listed"] == 2)
     phone.order("peer", friend, lambda r: r["peer"] == friend and r["trust"] == "verified")
     phone.order("peer.select", phone.id, lambda r: r["otherNumber"] == number and r["otherTrust"] == "verified")
     phone.wait(lambda r: r["listed"] == 2 and not r["reading"])
@@ -72,7 +77,10 @@ def offline(device, cert):
     port = (phone.path/"port").read_text()
     phone.configure(port)
     phone.authenticate(port)
-    plan = disconnect(phone, lambda: take(device, "resume-waiting"))
+    def leave():
+        exercise.test(phone, ["Native/testLeaveCreatedGroup"], ["created", "inbox"], "departure")
+
+    plan = disconnect(phone, lambda: take(device, "resume-waiting"), leave)
 
     def show(room):
         if room:

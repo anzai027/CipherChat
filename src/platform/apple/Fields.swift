@@ -1,5 +1,15 @@
 import Foundation
 
+// 两次输入须与业务层使用的 UTF-8 字节一致。
+enum Password {
+    static func same(_ first: String, _ second: String) -> Bool {
+        first.utf8.elementsEqual(second.utf8)
+    }
+    static func fits(_ text: String) -> Bool {
+        (12...256).contains(text.utf8.count)
+    }
+}
+
 typealias Fields = [String: Any]
 extension Dictionary where Key == String, Value == Any {
     func str(_ name: String) -> String { self[name] as? String ?? "" }

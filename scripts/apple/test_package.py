@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from exercise import summary, allowed as screenshot
 from links import check
 from rotate import geometry
 from package import allowed, bundle, orientations, prefix, resources, verify
@@ -100,6 +101,30 @@ class Package(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(allowed(prefix+path))
         self.assertFalse(allowed("Payload/Other.app/CipherChat"))
+
+
+class Privacy(unittest.TestCase):
+    def test_account_log(self):
+        passed = "Test Case '-[Turn.Native testAccount]' passed (21.34 seconds)."
+        result = "** TEST EXECUTE SUCCEEDED **"
+        failure = "Turn.swift:455: error: "
+        events = ["Type text into \"account.password\" SecureTextField", passed, "Keyboard", "Typed: private",
+                  "/work/Turn.swift:455: error: -[Turn.Native testAccount] : private",
+                  result + " private", result, "Input", "Test Case '-[Turn.private]' started."]
+        self.assertEqual(summary(events), [passed, failure + "assertion failed", result])
+
+    def test_account_screens(self):
+        for name in ("registered", "signed-out", "returned"):
+            self.assertTrue(screenshot("account", name))
+        for name in ("account-pass-failure", "registered-failure", "input", "quickpath", "keyboard-keys"):
+            self.assertFalse(screenshot("account", name))
+        self.assertTrue(screenshot("phone", "keyboard"))
+        self.assertTrue(screenshot("lock", "form"))
+        self.assertTrue(screenshot("lock", "locked"))
+        self.assertTrue(screenshot("lock", "reopened"))
+        self.assertFalse(screenshot("lock", "pin-input"))
+        self.assertFalse(screenshot("lock", "pin-save-failure"))
+        self.assertFalse(screenshot("account", "reopened"))
 
 
 class Orientation(unittest.TestCase):

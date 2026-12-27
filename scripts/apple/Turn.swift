@@ -25,6 +25,17 @@ final class TranscriptTests: XCTestCase {
          "body": "周六见 👩🏽‍💻\nSee you then.", "mark": mark, "time": "12-27 12:31"]
     }
 
+    func testPasswordEntry() {
+        let first = "a\u{0301}", second = "\u{e1}"
+        XCTAssertEqual(first, second)
+        XCTAssertFalse(Password.same(first, second))
+        XCTAssertTrue(Password.same(first, first))
+        XCTAssertFalse(Password.fits(String(repeating: "x", count: 11)))
+        XCTAssertTrue(Password.fits(String(repeating: "界", count: 4)))
+        XCTAssertTrue(Password.fits(String(repeating: "🌱", count: 64)))
+        XCTAssertFalse(Password.fits(String(repeating: "🌱", count: 64) + "x"))
+    }
+
     @MainActor
     func testDraftAcknowledgements() throws {
         let box = Outbox()
@@ -341,6 +352,8 @@ final class Native: XCTestCase {
     private enum Failure: Error { case missing, stopped }
     @MainActor
     private func capture(_ name: String) {
+        if self.name.contains("testAccount") && !["registered", "signed-out", "returned"].contains(name) { return }
+        if self.name.contains("testPasscode") && !["form", "locked", "reopened"].contains(name) { return }
         let data = XCUIScreen.main.screenshot().pngRepresentation
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
         attachment.name = "View-" + name
@@ -372,6 +385,159 @@ final class Native: XCTestCase {
     private func message(_ app: XCUIApplication, _ part: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "message.", part)).firstMatch
+    }
+
+    @MainActor
+    func testInstallation() throws {
+        let app = try screen()
+        try find(app.buttons["account.connection"].firstMatch, "about-connection").tap()
+        let host = try find(app.textFields["server.host"].firstMatch, "about-host")
+        let port = try find(app.textFields["server.port"].firstMatch, "about-port")
+        let value = try XCTUnwrap(port.value as? String)
+        let button = try find(app.buttons["installation.open"].firstMatch, "about-button")
+        if !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        button.tap()
+        let identity = try find(app.staticTexts["installation.identifier"].firstMatch, "about-identifier")
+        XCTAssertEqual(identity.label, "org.cipherchat.mobile")
+        let version = try find(app.staticTexts["installation.version"].firstMatch, "about-version")
+        XCTAssertTrue(version.label.contains("1.0.0"))
+        XCTAssertNotNil(version.label.range(of: "构建 [0-9]+$", options: .regularExpression))
+        capture("version")
+        try find(app.buttons["installation.close"].firstMatch, "about-close").tap()
+        XCTAssertTrue(identity.waitForNonExistence(timeout: 6))
+        if !host.isHittable { app.swipeDown() }
+        XCTAssertEqual(host.value as? String, "127.0.0.1")
+        XCTAssertEqual(port.value as? String, value)
+        try find(app.buttons["server.cancel"].firstMatch, "about-cancel").tap()
+        try find(app.buttons["account.connection"].firstMatch, "about-back")
+    }
+
+    @MainActor
+    func testAccount() throws {
+        let app = try screen()
+        let tabs = app.tabBars.firstMatch
+        let settings = tabs.buttons["设置"].firstMatch
+        let username = app.textFields["account.name"].firstMatch
+        let submit = app.buttons["account.submit"].firstMatch
+        let password = app.secureTextFields["account.password"].firstMatch
+        let confirm = app.secureTextFields["account.confirm"].firstMatch
+        let account = "maple"
+        let secret = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20))
+        let menu = app.segmentedControls.firstMatch.buttons
+        try find(menu.element(boundBy: 1), "account-register").tap()
+        try find(username, "account-user").tap()
+        try typing(app)
+        username.typeText(account)
+        let name = try find(app.textFields["account.nickname"].firstMatch, "account-nickname")
+        name.tap()
+        name.typeText("Summer")
+        try find(password, "account-pass").tap()
+        password.typeText(secret)
+        try find(confirm, "account-confirm").tap()
+        confirm.typeText(String(secret.prefix(8)))
+        try find(app.staticTexts["两次输入的密码不同"].firstMatch, "account-mismatch")
+        XCTAssertFalse(submit.isEnabled)
+        confirm.typeText(String(secret.dropFirst(8)))
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        confirm.typeText("\n")
+        try find(settings, "account-inbox")
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        settings.tap()
+        let profile = try find(app.buttons["settings.profile"].firstMatch, "account-settings")
+        XCTAssertTrue(profile.label.contains("@" + account))
+        capture("registered")
+        let exit = try find(app.buttons["settings.signout"].firstMatch, "account-logout")
+        if !exit.isHittable { app.swipeUp() }
+        XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        exit.tap()
+        let yes = app.buttons["settings.confirm"].firstMatch
+        if yes.waitForExistence(timeout: 3) {
+            yes.tap()
+        } else {
+            try find(app.sheets.buttons["退出登录"].firstMatch, "account-agree").tap()
+        }
+        try find(username, "account-back")
+        XCTAssertEqual(username.value as? String, account)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(confirm.exists)
+        capture("signed-out")
+        try find(password, "account-again").tap()
+        password.typeText(secret + "\n")
+        try find(settings, "account-restored").tap()
+        try find(profile, "account-same")
+        XCTAssertTrue(profile.label.contains("@" + account))
+        capture("returned")
+    }
+
+    @MainActor
+    func testPasscode() throws {
+        let app = try screen()
+        let lock = try find(app.buttons["settings.lock"].firstMatch, "pin-settings")
+        lock.tap()
+        let first = try find(app.secureTextFields["lock.input"].firstMatch, "pin-new")
+        let second = try find(app.secureTextFields["lock.confirm"].firstMatch, "pin-again")
+        let save = try find(app.buttons["lock.submit"].firstMatch, "pin-save")
+        let secret = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16))
+        XCTAssertFalse(save.isEnabled)
+        capture("form")
+        func fill() throws {
+            try find(first, "pin-first").tap()
+            first.typeText(secret)
+            second.tap()
+            second.typeText(secret)
+            XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        }
+        func resume() {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state == .runningBackgroundSuspended)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        }
+        try fill()
+        resume()
+        try find(first, "pin-clear")
+        XCTAssertFalse(save.isEnabled)
+        try fill()
+        if !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+        try find(app.buttons["立即锁定"].firstMatch, "pin-enabled")
+        resume()
+        let entry = try find(app.secureTextFields["unlock.input"].firstMatch, "pin-locked")
+        let open = try find(app.buttons["unlock.submit"].firstMatch, "pin-open")
+        XCTAssertFalse(lock.exists)
+        XCTAssertFalse(app.buttons["thread.robin"].firstMatch.exists)
+        XCTAssertFalse(open.isEnabled)
+        capture("locked")
+        entry.tap()
+        entry.typeText(String(secret.prefix(6)))
+        XCTAssertTrue(open.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        resume()
+        try find(entry, "pin-protected")
+        XCTAssertFalse(open.isEnabled)
+        entry.tap()
+        entry.typeText(secret + "\n")
+        try find(app.tabBars.firstMatch.buttons["聊天"].firstMatch, "pin-chats").tap()
+        XCTAssertTrue(entry.waitForNonExistence(timeout: 6))
+        try find(app.buttons["thread.robin"].firstMatch, "pin-history")
+        capture("reopened")
+        try find(app.buttons["thread.robin"].firstMatch, "pin-chat").tap()
+        try find(app.buttons["chat.attach"].firstMatch, "pin-picker").tap()
+        try find(app.buttons["文件"].firstMatch, "pin-documents").tap()
+        let browser = try find(named(app, "Recents|最近项目|Browse|浏览"), "pin-file-sheet")
+        resume()
+        try find(entry, "pin-picker-locked")
+        XCTAssertTrue(entry.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(browser.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["attachments.send"].firstMatch.exists)
+        entry.tap()
+        entry.typeText(secret + "\n")
+        try find(app.buttons["thread.robin"].firstMatch, "pin-unlocked").tap()
+        let attach = try find(app.buttons["chat.attach"].firstMatch, "pin-ready")
+        XCTAssertTrue(attach.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertFalse(app.buttons["attachments.send"].firstMatch.exists)
     }
 
     @MainActor
@@ -670,6 +836,12 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func entered(_ field: XCUIElement, _ expected: String) {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 6), .completed)
+    }
+
+    @MainActor
     func testDrafts() throws {
         let app = try screen()
         XCUIDevice.shared.orientation = .landscapeRight
@@ -683,6 +855,7 @@ final class Native: XCTestCase {
         try typing(app)
         XCTAssertFalse(send.isEnabled)
         input.typeText("Map 204")
+        entered(input, "Map 204")
         XCTAssertEqual(input.value as? String, "Map 204")
         XCTAssertTrue(send.isEnabled)
         XCTAssertTrue(group.isHittable)
@@ -694,6 +867,7 @@ final class Native: XCTestCase {
         XCTAssertNotEqual(input.value as? String, "Map 204")
         input.tap()
         input.typeText("Book 103")
+        entered(input, "Book 103")
         XCTAssertEqual(input.value as? String, "Book 103")
         capture("separate")
         friend.tap()
@@ -731,7 +905,7 @@ final class Native: XCTestCase {
         capture("accepted")
         try find(tabs.buttons["设置"].firstMatch, "settings-tab").tap()
         try find(app.buttons["安全中心"].firstMatch, "settings-audit")
-        try find(app.buttons["应用锁"].firstMatch, "settings-lock")
+        try find(app.buttons["settings.lock"].firstMatch, "settings-lock")
         capture("preferences")
         try find(tabs.buttons["聊天"].firstMatch, "chats-tab").tap()
         try find(app.buttons["thread.group"].firstMatch, "group-row")
@@ -832,6 +1006,21 @@ final class Native: XCTestCase {
         try find(input, "resume")
         XCTAssertTrue(mine.exists)
         capture("resumed")
+    }
+
+    @MainActor
+    func testLeaveCreatedGroup() throws {
+        let app = try screen()
+        try find(message(app, "徒步路线"), "joined-room")
+        try find(message(app, "带上相机"), "joined-peer")
+        capture("created")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        let direct = try find(app.buttons["thread.robin"].firstMatch, "leave-contact")
+        let group = try find(app.buttons["thread.group"].firstMatch, "leave-room")
+        XCTAssertTrue(direct.isHittable && group.isHittable)
+        XCTAssertFalse(message(app, "徒步路线").exists)
+        capture("inbox")
     }
 
     @MainActor
@@ -1271,14 +1460,19 @@ final class Native: XCTestCase {
     @MainActor
     private func firstPhoto(_ app: XCUIApplication) throws {
         _ = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
-        let cells = app.collectionViews.cells
-        try find(cells.firstMatch, "photo-grid")
+        // 照片载入时，聊天列表的单元格仍能被辅助功能查询到。
+        let cells = app.collectionViews.cells.matching(NSPredicate(format: "NOT (identifier BEGINSWITH %@)", "message."))
+        let loaded = cells.firstMatch.waitForExistence(timeout: 12)
         capture("grid")
-        let candidates = cells.allElementsBoundByIndex.filter { item in
+        let choices = loaded ? cells.allElementsBoundByIndex : app.images.allElementsBoundByIndex
+        let candidates = choices.filter { item in
             let rect = item.frame
-            return item.isHittable && rect.width > 54 && abs(rect.height - rect.width) < 5
+            return item.isHittable && rect.width > 54 && abs(rect.height - rect.width) < 5 && rect.width < app.frame.width / 2
         }
-        guard let first = candidates.first else {
+        guard let first = candidates.min(by: { left, right in
+            let a = left.frame, b = right.frame
+            return abs(a.minY - b.minY) < 1 ? a.minX < b.minX : a.minY < b.minY
+        }) else {
             capture("missing-tile")
             XCTFail("No photo in the picker")
             return

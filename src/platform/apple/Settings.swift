@@ -18,11 +18,12 @@ struct Settings: View {
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                     }.padding(.vertical, 6).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityIdentifier("settings.profile")
             }
             Section {
                 Button("安全中心", systemImage: "checkmark.shield") { route.sheet = .security }
                 Button("应用锁", systemImage: "lock") { route.sheet = .lock }
+                    .accessibilityIdentifier("settings.lock")
                 if client.gate.flag("enabled") {
                     Button("立即锁定", systemImage: "lock.fill") { client.send("lock") }
                 }
@@ -56,13 +57,16 @@ struct Settings: View {
                 Text("个人签名版仅在应用内提醒。系统暂停应用时，新消息会在重新连接后收取。")
             }
             Section {
+                Installation()
                 LabeledContent("服务器", value: client.device.str("host"))
                 Button("退出登录", role: .destructive) { logout = true }
+                    .accessibilityIdentifier("settings.signout")
             } footer: { Text("退出登录后可以更改连接设置。") }
         }
         .navigationTitle("设置")
         .confirmationDialog("退出当前账号？", isPresented: $logout, titleVisibility: .visible) {
             Button("退出登录", role: .destructive) { client.send("logout") }
+                .accessibilityIdentifier("settings.confirm")
         } message: { Text("本机加密历史会保留。未发送的草稿会清除。") }
         .record("settings")
     }
@@ -72,6 +76,7 @@ struct Settings: View {
 }
 
 struct Profile: View {
+    @Environment(\.scenePhase) private var scene
     @Environment(Client.self) private var client
     @State private var name = ""
     @State private var glyph = ""
@@ -104,19 +109,23 @@ struct Profile: View {
                 SecureField("当前密码", text: $previous).textContentType(.password)
                 SecureField("新密码（至少 12 字节）", text: $pass).textContentType(.newPassword)
                 SecureField("确认新密码", text: $confirm).textContentType(.newPassword)
-                if !confirm.isEmpty && pass != confirm { Text("两次密码不一致").foregroundStyle(.red) }
+                if !confirm.isEmpty && !Password.same(pass, confirm) { Text("两次密码不一致").foregroundStyle(.red) }
                 Button("修改密码") {
                     client.send("password", [previous, pass])
                     previous = ""; pass = ""; confirm = ""
-                }.disabled(previous.isEmpty || pass != confirm || !(12...256).contains(pass.utf8.count))
+                }.disabled(previous.isEmpty || !Password.same(pass, confirm) || !Password.fits(pass))
             }
         }
         .navigationTitle("个人资料")
+        .onChange(of: scene) { _, phase in
+            if phase == .background { previous = ""; pass = ""; confirm = "" }
+        }
         .onAppear { name = client.profile.str("name"); glyph = client.profile.str("avatar"); bio = client.profile.str("bio") }
     }
 }
 
 struct LockSettings: View {
+    @Environment(\.scenePhase) private var scene
     @Environment(Client.self) private var client
     @Environment(Route.self) private var route
     @State private var previous = ""
@@ -130,7 +139,12 @@ struct LockSettings: View {
             Section {
                 if enabled { SecureField("当前应用锁口令", text: $previous) }
                 SecureField(enabled ? "新口令" : "应用锁口令", text: $pass)
+                    .accessibilityIdentifier("lock.input")
                 SecureField("再次输入口令", text: $confirm)
+                    .accessibilityIdentifier("lock.confirm")
+                if !confirm.isEmpty && !Password.same(pass, confirm) {
+                    Text("两次口令不一致").foregroundStyle(.red)
+                }
                 Picker("闲置自动锁定", selection: $minutes) {
                     ForEach([1, 5, 15, 30, 0], id: \.self) { n in
                         Text(n == 0 ? "仅进入后台时" : "\(n) 分钟").tag(n)
@@ -139,7 +153,8 @@ struct LockSettings: View {
                 Button(enabled ? "更新口令和时间" : "启用应用锁") {
                     client.send("guard", [previous, pass, minutes, false])
                     pass = ""; confirm = ""; previous = ""
-                }.disabled(pass != confirm || pass.count < 8 || (enabled && previous.isEmpty))
+                }.disabled(!Password.same(pass, confirm) || pass.count < 8 || (enabled && previous.isEmpty))
+                .accessibilityIdentifier("lock.submit")
             } footer: {
                 Text("口令至少 8 个字符，独立于登录密码。请妥善保管。更改口令后需重新启用生物识别。")
             }
@@ -159,6 +174,9 @@ struct LockSettings: View {
         .onAppear { minutes = client.gate.int("minutes"); client.saved = false }
         .onChange(of: client.saved) { _, saved in if saved { route.sheet = nil } }
         .navigationTitle("应用锁")
+        .onChange(of: scene) { _, phase in
+            if phase == .background { previous = ""; pass = ""; confirm = ""; disable = false }
+        }
         .confirmationDialog("关闭应用锁？", isPresented: $disable) {
             Button("关闭应用锁", role: .destructive) {
                 client.send("guard", [previous, "", minutes, true]); previous = ""
