@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "panel.h"
 #ifdef Q_OS_IOS
 #include "apple.h"
 #endif

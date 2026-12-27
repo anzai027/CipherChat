@@ -8,7 +8,8 @@
 #include <memory>
 #include "guard.h"
 #include "phone.h"
-#include "panel.h"
+class Panel;
+class Rows;
 
 namespace Mobile {
 using Output=std::function<void(const QByteArray &)>;
