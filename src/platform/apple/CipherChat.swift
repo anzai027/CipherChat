@@ -1,0 +1,133 @@
+import SwiftUI
+import UIKit
+
+extension Color {
+    static let jade = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(red: 0.37, green: 0.88, blue: 0.7, alpha: 1) :
+            UIColor(red: 0.02, green: 0.44, blue: 0.33, alpha: 1)
+    })
+    static let pine = Color(red: 0.04, green: 0.35, blue: 0.27)
+}
+
+struct Brand: View {
+    var size: CGFloat = 76
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [.init(red: 0.11, green: 0.54, blue: 0.4), .pine], startPoint: .topLeading, endPoint: .bottomTrailing))
+            Path { p in
+                p.move(to: .init(x: 32, y: 11))
+                p.addCurve(to: .init(x: 17, y: 46), control1: .init(x: 5, y: 11), control2: .init(x: 4, y: 39))
+                p.addLine(to: .init(x: 14, y: 55))
+                p.addLine(to: .init(x: 28, y: 50))
+                p.addCurve(to: .init(x: 32, y: 11), control1: .init(x: 62, y: 54), control2: .init(x: 61, y: 11))
+                p.closeSubpath()
+                var eye = Path()
+                eye.addArc(center: .init(x: 33.4, y: 30.5), radius: 10, startAngle: .radians(-0.85), endAngle: .radians(0.85), clockwise: true)
+                p.addPath(eye)
+            }
+            .stroke(Color(red: 0.8, green: 1, blue: 0.89), style: .init(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 64, height: 64)
+        .scaleEffect(size / 64)
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+@main
+struct CipherChatApp: App {
+    @State private var client = Client()
+    @Environment(\.scenePhase) private var scene
+    var body: some Scene {
+        WindowGroup {
+            Root().environment(client)
+                .tint(.jade)
+                .preferredColorScheme(client.device.int("theme") == 1 ? .light : client.device.int("theme") == 2 ? .dark : nil)
+                .onChange(of: scene, initial: true) { _, phase in
+                    client.connect()
+                    client.focus(phase)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                    client.focus(.background)
+                }
+        }
+    }
+}
+
+struct Root: View {
+    @Environment(Client.self) private var client
+    var body: some View {
+        Group {
+            if !client.failure.isEmpty {
+                ContentUnavailableView("本机资料受保护", systemImage: "lock.shield", description: Text(client.failure))
+            } else if !client.ready {
+                ProgressView("正在打开本机资料")
+            } else if client.gate.flag("locked") {
+                Unlock().record("lock")
+            } else if !client.signed {
+                Login().id(client.epoch)
+            } else {
+                Home().id(client.epoch)
+            }
+        }
+        .overlay(alignment: .top) { Banner() }
+        .background(Activity(touch: client.touch))
+    }
+}
+
+struct Banner: View {
+    @Environment(Client.self) private var client
+    var body: some View {
+        if !client.alert.isEmpty && client.active {
+            Text(client.alert).font(.callout.weight(.medium))
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                .padding(.horizontal).onTapGesture { client.alert = "" }
+                .accessibilityAddTraits(.isStaticText)
+        }
+    }
+}
+
+private struct Activity: UIViewRepresentable {
+    let touch: () -> Void
+    final class Tap: UIGestureRecognizer {
+        var action: (() -> Void)?
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { action?(); state = .failed }
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) { action?(); state = .failed }
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    }
+    final class Host: UIView {
+        let tap = Tap(target: nil, action: nil)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            tap.view?.removeGestureRecognizer(tap)
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesEnded = false
+            window?.addGestureRecognizer(tap)
+        }
+    }
+    func makeUIView(context: Context) -> Host { Host() }
+    func updateUIView(_ view: Host, context: Context) { view.tap.action = touch }
+    static func dismantleUIView(_ view: Host, coordinator: ()) {
+        view.tap.view?.removeGestureRecognizer(view.tap)
+    }
+}
+
+extension View {
+    @ViewBuilder func record(_ name: String) -> some View {
+#if targetEnvironment(simulator)
+        self.onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            guard ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] != nil,
+                  size.width > 0, size.height > 0 else { return }
+            let path = URL.documentsDirectory.appending(path: "Checks/view-" + name)
+            let text = "\(ProcessInfo.processInfo.processIdentifier) \(Int(size.width)) \(Int(size.height))"
+            DispatchQueue.global().async { try? text.write(to: path, atomically: true, encoding: .utf8) }
+        }
+#else
+        self
+#endif
+    }
+}

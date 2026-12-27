@@ -86,8 +86,6 @@ bool importFile(NSURL *source,const QString &path,qint64 limit) {
 @end
 
 void Phone::picker(const QString &mime,const QString &name) {
-    UIViewController *host=presenter();
-    if (!host) { reset(); return emit toast("请返回应用后重试"); }
     const bool save=!name.isEmpty();
     if (!save) {
         folder=std::make_shared<QTemporaryDir>(root+"/scratch/job-XXXXXX");
@@ -101,6 +99,17 @@ void Phone::picker(const QString &mime,const QString &name) {
     const auto token=revision;
     const auto limit=task=="certificate" ? 1024*1024 : task=="qr" ? 4*1024*1024 :
         task=="portrait" ? 8*1024*1024 : Attachment::limit;
+    const auto target=path;
+    dispatch_async(dispatch_get_main_queue(),^{
+    UIViewController *host=presenter();
+    if (!host) {
+        Apple::post([owner,token] {
+            if (!owner || owner->revision!=token) return;
+            owner->reset();
+            emit owner->toast("请返回应用后重试");
+        });
+        return;
+    }
     CipherPicker *delegate=[CipherPicker new];
     delegate.saving=save;
     delegate.result=^(NSURL *url,NSString *title) {
@@ -110,7 +119,7 @@ void Phone::picker(const QString &mime,const QString &name) {
             !file.contains('\\') && !file.contains(QChar::Null) && file.toUtf8().size()<=255;
         const auto location=valid ? keep->filePath(file) : QString{};
         const bool ok=url && (save || (valid && importFile(url,location,limit)));
-        dispatch_async(dispatch_get_main_queue(),^{
+        Apple::post([owner,token,url,location,save,ok]{
             if (!owner || owner->revision!=token) return;
             if (!url || owner->guard.locked()) return owner->reset();
             if (!save) owner->path=location;
@@ -128,7 +137,7 @@ void Phone::picker(const QString &mime,const QString &name) {
         controller=photos;
     } else {
         UIDocumentPickerViewController *files=save ?
-            [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:path.toNSString()]] asCopy:YES] :
+            [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:target.toNSString()]] asCopy:YES] :
             [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
         files.allowsMultipleSelection=NO;
         files.delegate=delegate;
@@ -137,5 +146,6 @@ void Phone::picker(const QString &mime,const QString &name) {
     // 系统选择器只弱引用代理，随控制器保留它。
     objc_setAssociatedObject(controller,@selector(picker:didFinishPicking:),delegate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [host presentViewController:controller animated:YES completion:nil];
+    });
     emit changed();
 }

@@ -3,8 +3,10 @@
 #include "privacy.h"
 #include "attachment.h"
 #include <QHostAddress>
+#ifndef CIPHERCHAT_NATIVE
 #include <QQmlContext>
 #include <QQmlEngine>
+#endif
 #include <QSet>
 #include <QStandardPaths>
 #include <QDir>
@@ -81,11 +83,13 @@ QString Panel::azure() {
            address!=QHostAddress::Broadcast ? ip : QString{};
 }
 
+#ifndef CIPHERCHAT_NATIVE
 void Panel::bind(QQmlEngine &engine) {
     Art::mount(engine);
     filePreviews.mount(engine);
     engine.rootContext()->setContextProperty("chat",this);
 }
+#endif
 
 Panel::Panel(const QString &path, bool accounts, const QString &folder)
     : downloads(folder.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : folder),

@@ -27,6 +27,9 @@ jobs:
       - name: Check Apple SDKs
         run: |
           mkdir -p evidence
+          echo "$GITHUB_SHA" > evidence/source.txt
+          xcrun swiftc -frontend -parse src/platform/apple/*.swift
+          python3 -m compileall -q scripts/apple
           {
             uname -m
             sw_vers
@@ -43,80 +46,50 @@ jobs:
           test "$(uname -m)" = arm64
           python3 scripts/apple/test_package.py -v 2>&1 | tee evidence/pack-tests.log
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        id: products
-        with:
-          path: build/apple/products
-          key: apple-xcode26.6-products-${{ hashFiles('src/**', 'CMakeLists.txt', 'scripts/apple/build.sh', 'scripts/apple/icons.swift', 'scripts/apple/native.sh', 'scripts/apple/fetch.py', 'scripts/apple/qt.lock') }}
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.products.outputs.cache-hit != 'true'
         id: archives
         with:
           path: build/apple/downloads
           key: apple-kits-${{ hashFiles('scripts/apple/qt.lock', 'scripts/apple/fetch.py') }}
       - name: Verify sources and Qt packages
-        if: steps.products.outputs.cache-hit != 'true'
         run: python3 scripts/apple/fetch.py 2>&1 | tee evidence/fetch.log
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.products.outputs.cache-hit != 'true' && steps.archives.outputs.cache-hit != 'true'
+        if: steps.archives.outputs.cache-hit != 'true'
         with:
           path: build/apple/downloads
           key: ${{ steps.archives.outputs.cache-primary-key }}
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.products.outputs.cache-hit != 'true'
         id: libs
         with:
           path: build/apple/native
           key: apple-xcode26.6-${{ hashFiles('scripts/apple/native.sh', 'scripts/apple/fetch.py', 'src/crypto/rust/**') }}
       - name: Build Signal, libsodium, OpenSSL and ZXing for both SDKs
-        if: steps.products.outputs.cache-hit != 'true' && steps.libs.outputs.cache-hit != 'true'
+        if: steps.libs.outputs.cache-hit != 'true'
         run: bash scripts/apple/native.sh 2>&1 | tee evidence/native.log
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.products.outputs.cache-hit != 'true' && steps.libs.outputs.cache-hit != 'true'
+        if: steps.libs.outputs.cache-hit != 'true'
         with:
           path: build/apple/native
           key: ${{ steps.libs.outputs.cache-primary-key }}
       - name: Extract verified Qt and prepare assets
-        if: steps.products.outputs.cache-hit != 'true'
         id: prepare
         run: bash scripts/apple/build.sh prepare 2>&1 | tee evidence/prepare.log
       - name: Build arm64 simulator
-        if: steps.products.outputs.cache-hit != 'true'
         run: bash scripts/apple/build.sh simulator 2>&1 | tee evidence/simulator-build.log
-      - name: Build unsigned arm64 personal device IPA
-        if: "steps.products.outputs.cache-hit != 'true' && !cancelled() && steps.prepare.outcome == 'success'"
-        run: bash scripts/apple/build.sh device 2>&1 | tee evidence/device-build.log
-      - name: Keep exact input products for simulator diagnostics
-        if: steps.products.outputs.cache-hit != 'true'
-        run: |
-          base=build/apple/products
-          mkdir -p "$base"
-          ditto "$(cat build/apple/simulator.path)" "$base/CipherChat.app"
-          cp evidence/*.ipa* evidence/iphone*.log evidence/simulator-signature.log "$base/"
-          echo "$GITHUB_SHA" > "$base/source.txt"
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        if: steps.products.outputs.cache-hit != 'true'
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: baseline
         with:
           path: build/apple/products
-          key: ${{ steps.products.outputs.cache-primary-key }}
-      - name: Verify identical cached products
-        if: steps.products.outputs.cache-hit == 'true'
-        run: |
-          base=build/apple/products
-          codesign --verify --strict --verbose "$base/CipherChat.app"
-          xcrun vtool -show-build "$base/CipherChat.app/CipherChat" | grep -E 'platform +IOSSIMULATOR'
-          (cd "$base" && shasum -a 256 -c CipherChat-unsigned-arm64.ipa.sha256)
-          python3 scripts/apple/package.py "$base/CipherChat-unsigned-arm64.ipa"
-          cp "$base"/*.ipa* "$base"/*.log "$base"/source.txt evidence/
-          echo "$PWD/$base/CipherChat.app" > build/apple/simulator.path
-      - name: Run iPhone and iPad checks
+          key: apple-xcode26.6-products-131f3b147d43402db7a65b37198cb94378d0b1b137c36925252675ef7f27f288
+          fail-on-cache-miss: true
+      - name: Upgrade v17 on iPad
+        run: python3 -u scripts/apple/studio.py upgrade 2>&1 | tee evidence/upgrade.log
+      - name: Fresh install on iPhone
         if: "!cancelled() && hashFiles('build/apple/simulator.path') != ''"
-        run: |
-          python3 scripts/apple/rotate.py || echo "::warning::Rotation helper unavailable. See turn.log"
-          python3 -u scripts/apple/simulate.py "$(cat build/apple/simulator.path)" 2>&1 | tee evidence/sim.log
+        run: python3 -u scripts/apple/studio.py phone 2>&1 | tee evidence/phone.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
         with:
-          name: Apple-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Native-${{ github.run_id }}-${{ github.run_attempt }}
           path: evidence/
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error

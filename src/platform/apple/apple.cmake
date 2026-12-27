@@ -1,5 +1,7 @@
-find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS CorePrivate NetworkPrivate Sql QuickControls2 Concurrent)
+find_package(Qt6 6.12.1 EXACT REQUIRED COMPONENTS CorePrivate NetworkPrivate Sql Concurrent)
 enable_language(OBJCXX)
+enable_language(Swift)
+set(CMAKE_Swift_LANGUAGE_VERSION 5)
 set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(platform "${PROJECT_SOURCE_DIR}/src/platform/apple")
@@ -31,25 +33,26 @@ set(QT_NO_SET_XCODE_CODE_SIGN_STYLE ON)
 set(QT_NO_SET_DEFAULT_IOS_LAUNCH_SCREEN ON)
 set(QT_NO_SET_XCODE_BUNDLE_IDENTIFIER ON)
 set(assets "${PROJECT_SOURCE_DIR}/build/apple/Assets.xcassets")
+set(native "${PROJECT_SOURCE_DIR}/src/native")
+list(REMOVE_ITEM client_panel wallpaper.cpp)
+file(GLOB screens CONFIGURE_DEPENDS "${platform}/*.swift")
 qt_add_executable(cipherchat MANUAL_FINALIZATION MACOSX_BUNDLE
+    ${screens} ${platform}/Core.mm ${platform}/Raster.mm
+    ${native}/bridge.cpp ${native}/bridge.h ${native}/raster.h
     ${client_core} ${client_panel} protocol.cpp rows.cpp
     ${crypto}/engine.cpp ${crypto}/device.cpp ${crypto}/context.cpp ${crypto}/attachment.cpp
     ${platform}/vault.mm ${platform}/system.mm ${platform}/picker.mm
-    ${mobile}/paths.cpp ${mobile}/session.cpp ${mobile}/main.cpp ${mobile}/phone.cpp ${mobile}/phone.h
+    ${mobile}/paths.cpp ${mobile}/session.cpp ${mobile}/phone.cpp ${mobile}/phone.h
     "${assets}")
 set_source_files_properties("${assets}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_NATIVE CIPHERCHAT_VERSION="${PROJECT_VERSION}")
 target_compile_options(cipherchat PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
-target_include_directories(cipherchat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${crypto}" "${mobile}" "${platform}" "${deps}/include")
-target_link_libraries(cipherchat PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql Qt6::Concurrent
+target_include_directories(cipherchat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${crypto}" "${native}" "${mobile}" "${platform}" "${deps}/include")
+target_link_libraries(cipherchat PRIVATE Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent
     apple_tls "${deps}/lib/libcipherchat_crypto.a" "${deps}/lib/libsodium.a" ZXing::ZXing
-    "-framework UIKit" "-framework LocalAuthentication" "-framework PhotosUI"
+    "-framework ImageIO" "-framework CoreGraphics" "-framework SwiftUI" "-framework UIKit" "-framework LocalAuthentication" "-framework PhotosUI"
     "-framework Network" "-framework UniformTypeIdentifiers" "-framework Security" "-framework SystemConfiguration")
 qt_import_plugins(cipherchat EXCLUDE_BY_TYPE tls INCLUDE Qt6::QSQLiteDriverPlugin)
-qt_add_resources(cipherchat shared PREFIX "/" FILES ${shared_views})
-file(GLOB pages CONFIGURE_DEPENDS "${mobile}/*.qml")
-qt_add_resources(cipherchat mobile PREFIX "/" BASE "${mobile}" FILES ${pages})
-qt_add_resources(cipherchat apple PREFIX "/" BASE "${platform}" FILES "${platform}/Unavailable.qml")
 set_target_properties(cipherchat PROPERTIES
     OUTPUT_NAME CipherChat
     MACOSX_BUNDLE_INFO_PLIST "${platform}/Info.plist"
@@ -58,7 +61,12 @@ set_target_properties(cipherchat PROPERTIES
     XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
     XCODE_ATTRIBUTE_SUPPORTS_MACCATALYST NO
-    QT_QML_IMPORT_SCANNER_EXTRA_ROOT_PATHS "${mobile}")
+    QT_NO_ENTRYPOINT ON
+    XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+    XCODE_ATTRIBUTE_CLANG_ENABLE_MODULES YES
+    XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${platform}/Core.h"
+    XCODE_ATTRIBUTE_ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES NO
+    XCODE_ATTRIBUTE_SWIFT_EMIT_LOC_STRINGS NO)
 option(CIPHERCHAT_XCODE_PERSONAL "Allow local Xcode signing with the user's Personal Team" OFF)
 if(CIPHERCHAT_XCODE_PERSONAL AND (DEFINED ENV{GITHUB_ACTIONS} OR NOT APPLE_SDK STREQUAL "iphoneos"))
     message(FATAL_ERROR "Personal Team signing is only for a local Xcode device project")
@@ -69,7 +77,7 @@ if(APPLE_SDK STREQUAL "iphonesimulator")
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-")
-    target_sources(cipherchat PRIVATE "${platform}/simulator.cpp" network.h server.cpp accounts.cpp contacts.cpp
+    target_sources(cipherchat PRIVATE "${platform}/Lab.cpp" network.h server.cpp accounts.cpp contacts.cpp
         sessions.cpp recovery.cpp secure.cpp directory.cpp spool.cpp groupledger.cpp blobstore.cpp blobroute.cpp)
     target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_SIMULATOR CIPHERCHAT_SERVER_ONLY)
 elseif(CIPHERCHAT_XCODE_PERSONAL)

@@ -2,7 +2,8 @@
 #include "guard.h"
 #include "phone.h"
 #include <QDateTime>
-#include <QGuiApplication>
+#include <QCoreApplication>
+#include <atomic>
 #include <QPointer>
 #include <QSslSocket>
 #include <QtPlugin>
@@ -14,10 +15,12 @@ Q_IMPORT_PLUGIN(QTlsBackendOpenSSL)
 
 namespace {
 LAContext *attempt;
+std::atomic_bool scanning=false;
 UIView *cover;
 void hide() {
     [attempt invalidate];
     attempt=nil;
+    scanning=false;
     if (cover) return;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -57,7 +60,7 @@ bool Apple::activate() {
 }
 
 void Phone::appearance(int mode) {
-    QMetaObject::invokeMethod(this,[mode] {
+    dispatch_async(dispatch_get_main_queue(),^{
         const auto style=mode==2 ? UIUserInterfaceStyleDark :
             mode==1 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -65,7 +68,7 @@ void Phone::appearance(int mode) {
             for (UIWindow *window in ((UIWindowScene *)scene).windows)
                 if (window.windowLevel==UIWindowLevelNormal) window.overrideUserInterfaceStyle=style;
         }
-    },Qt::QueuedConnection);
+    });
 }
 
 // iOS 在首次访问局域网时由系统弹出权限提示。
@@ -84,9 +87,11 @@ void Phone::request() { emit toast("此版本仅在应用内提醒，回到前�
 void Phone::minimize() {}
 void Phone::copy(const QString &text) {
     if (guard.locked() || text.isEmpty()) return;
-    [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text.toNSString()}]
+    dispatch_async(dispatch_get_main_queue(),^{
+        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":text.toNSString()}]
         options:@{UIPasteboardOptionLocalOnly:@YES,
                   UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:60]}];
+    });
 }
 
 bool Guard::supported() const {
@@ -94,7 +99,7 @@ bool Guard::supported() const {
 }
 
 void Guard::biometrics(QString password,bool enable) {
-    if (closed || !enabled() || attempt || !check(password)) return;
+    if (closed || !enabled() || scanning || !check(password)) return;
     if (!enable) {
         const auto previous=domain;
         domain.clear();
@@ -111,7 +116,7 @@ void Guard::biometrics(QString password,bool enable) {
 }
 
 void Guard::authenticate(bool enroll) {
-    if (!valid || !enabled() || attempt || closed==enroll || (!enroll && domain.isEmpty())) return;
+    if (!valid || !enabled() || scanning || closed==enroll || (!enroll && domain.isEmpty())) return;
     if (retry>QDateTime::currentSecsSinceEpoch()) { error("请稍后再试"); return; }
     LAContext *context=[LAContext new];
     context.localizedFallbackTitle=@"";
@@ -119,14 +124,22 @@ void Guard::authenticate(bool enroll) {
         error("生物识别不可用，请使用应用锁口令");
         return;
     }
-    attempt=context;
     const QPointer<Guard> owner(this);
+    scanning=true;
+    dispatch_async(dispatch_get_main_queue(),^{
+    if (!scanning || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
+        scanning=false;
+        return;
+    }
+    attempt=context;
     [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
             localizedReason:enroll ? @"允许本人使用生物识别解锁 CipherChat" : @"解锁 CipherChat"
             reply:^(BOOL success,NSError *) {
         dispatch_async(dispatch_get_main_queue(),^{
             if (attempt!=context) return;
             attempt=nil;
+            Apple::post([owner,enroll,context,success] {
+            if (!scanning.exchange(false)) return;
             if (!owner || !owner->valid || !owner->enabled() || owner->closed==enroll ||
                 owner->retry>QDateTime::currentSecsSinceEpoch()) return;
             NSData *state=context.domainState.biometry.stateHash;
@@ -150,8 +163,10 @@ void Guard::authenticate(bool enroll) {
             } else {
                 owner->open();
             }
+            });
         });
     }];
+    });
 }
 
 void Phone::attach() {
@@ -161,7 +176,8 @@ void Phone::attach() {
     nw_path_monitor_set_queue(monitor,dispatch_get_main_queue());
     nw_path_monitor_set_update_handler(monitor,^(nw_path_t path) {
         // 网络状态只通知已登录会话，首次连接仍以实际握手为准。
-        if (owner) owner->network(nw_path_get_status(path)!=nw_path_status_unsatisfied);
+        const bool online=nw_path_get_status(path)!=nw_path_status_unsatisfied;
+        Apple::post([owner,online] { if (owner) owner->network(online); });
     });
     connect(this,&QObject::destroyed,[monitor] { nw_path_monitor_cancel(monitor); });
     nw_path_monitor_start(monitor);

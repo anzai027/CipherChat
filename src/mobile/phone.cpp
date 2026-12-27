@@ -7,7 +7,11 @@
 #ifdef Q_OS_IOS
 #include "apple.h"
 #endif
+#ifndef CIPHERCHAT_NATIVE
 #include <QGuiApplication>
+#else
+#include <QCoreApplication>
+#endif
 #include <QPointer>
 #include <QSaveFile>
 
@@ -43,9 +47,11 @@ bool writeFile(const QString &path,const QByteArray &bytes) {
 Phone::Phone(const QString &root,Guard &guard)
     : root(root),settings(root+"/phone.ini",QSettings::IniFormat),guard(guard) {
     attach();
+#ifndef CIPHERCHAT_NATIVE
     connect(qGuiApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
         if (state==Qt::ApplicationActive) emit changed();
     });
+#endif
     connect(&guard,&Guard::switched,this,[this] {
         if (this->guard.locked()) {
             dismiss();
@@ -86,6 +92,9 @@ QString Phone::location(bool bound) const {
 
 bool Phone::prepare() {
     if (guard.locked() || settings.status()!=QSettings::NoError) return false;
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    if (settings.contains("certificate") && certificate().isEmpty()) return false;
+#endif
     Vault binding(root+"/binding.vault");
     const auto status=binding.load(previous);
     if (status==Vault::Status::Missing) {

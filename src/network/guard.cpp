@@ -32,8 +32,10 @@ Guard::Guard(const QString &path):vault(path) {
     closed=!valid || enabled();
     if (!valid) issue=QStringLiteral("无法读取应用锁，请检查设备目录或其他实例。");
     idle.start();
+#ifndef CIPHERCHAT_NATIVE
     qApp->installEventFilter(this);
     qApp->installNativeEventFilter(this);
+#endif
     connect(&tick,&QTimer::timeout,this,[this]{
         if (minutes && idle.elapsed()>=minutes*60000) lock();
     });
@@ -45,8 +47,10 @@ Guard::Guard(const QString &path):vault(path) {
 }
 Guard::~Guard() {
     watch(0);
+#ifndef CIPHERCHAT_NATIVE
     qApp->removeNativeEventFilter(this);
     qApp->removeEventFilter(this);
+#endif
 }
 bool Guard::eventFilter(QObject *,QEvent *event) {
     if (!closed && event->spontaneous() && (event->type()==QEvent::KeyPress ||

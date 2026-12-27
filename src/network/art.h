@@ -18,7 +18,9 @@ public:
     Q_INVOKABLE QVariantMap badge(QString id, QString name, QString glyph) const;
     Q_INVOKABLE QString portrait(QString key) const;
     Q_INVOKABLE QString replace(QString key, QUrl source);
+#ifndef CIPHERCHAT_NATIVE
     Q_INVOKABLE QString wallpaper(int style, bool dark) const;
+#endif
 signals:
     void changed();
 private:

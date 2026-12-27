@@ -3,9 +3,16 @@
 #include <QBuffer>
 #include <QDir>
 #include <QFileInfo>
+#ifndef CIPHERCHAT_NATIVE
 #include <QImageReader>
+#else
+#include "raster.h"
+#include <QFile>
+#endif
 #include <QJsonDocument>
+#ifndef CIPHERCHAT_NATIVE
 #include <QPainter>
+#endif
 #include <QRegularExpression>
 #include <QTextBoundaryFinder>
 #include "paths.h"
@@ -45,6 +52,7 @@ QByteArray crop(const QUrl &source) {
     if (bytes.size()!=info.size()) return {};
     const bool jpeg=bytes.startsWith("\xff\xd8\xff");
     if (!jpeg && !bytes.startsWith("\x89PNG\r\n\x1a\n")) return {};
+#ifndef CIPHERCHAT_NATIVE
     QBuffer buffer;
     buffer.setData(bytes);
     if (!buffer.open(QIODevice::ReadOnly)) return {};
@@ -71,6 +79,10 @@ QByteArray crop(const QUrl &source) {
     QBuffer out(&png);
     if (!out.open(QIODevice::WriteOnly) || !circle.save(&out,"PNG") || png.size()>limit) return {};
     return png;
+#else
+    auto png=Raster::convert(Raster::Portrait,bytes);
+    return png.size()<=limit && Raster::size(png)==QSize(extent,extent) ? png : QByteArray{};
+#endif
 }
 }
 
@@ -85,12 +97,17 @@ Art::Art(const QString &path) : vault(path+".portraits.vault") {
     for (auto it=values.begin();it!=values.end();++it) {
         const auto encoded=it.value().toString();
         if (!allowed(it.key()) || encoded.size()>limit*4/3+4) return;
+#ifndef CIPHERCHAT_NATIVE
         QBuffer buffer;
         buffer.setData(QByteArray::fromBase64(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors));
         if (!buffer.open(QIODevice::ReadOnly)) return;
         QImageReader reader(&buffer,"png");
         reader.setAutoDetectImageFormat(false);
         if (reader.size()!=QSize(extent,extent)) return;
+#else
+        const auto png=QByteArray::fromBase64(encoded.toLatin1(),QByteArray::AbortOnBase64DecodingErrors);
+        if (Raster::size(png)!=QSize(extent,extent)) return;
+#endif
     }
     pictures=values;
     valid=true;

@@ -130,6 +130,7 @@ public:
     Q_INVOKABLE void retryTarget(QString id);
     Q_INVOKABLE bool fitsMessage(const QString &text) const;
     Q_INVOKABLE bool send(QString body);
+    bool submitting() const { return groupSubmitting; }
     Q_INVOKABLE bool resend(QString id,qint64 version=0);
     Q_INVOKABLE void accept();
     Q_INVOKABLE void verify(QString digits);

@@ -6,8 +6,12 @@
 #include <QRegularExpression>
 #include <QBuffer>
 #include <QFileInfo>
+#ifndef CIPHERCHAT_NATIVE
 #include <QImageReader>
 #include <QImageIOHandler>
+#else
+#include "raster.h"
+#endif
 #include <QDateTime>
 #include <QMimeDatabase>
 #include <QTemporaryDir>
@@ -31,6 +35,7 @@ QByteArray thumbnail(QFile &file,const QString &media,const QString &name) {
         if (head!=QByteArray::fromHex("89504e470d0a1a0a") || tail!=QByteArray::fromHex("0000000049454e44ae426082")) return {};
     } else if (!head.startsWith(QByteArray::fromHex("ffd8ff")) || tail!=QByteArray::fromHex("ffd9")) return {};
     if (!file.seek(0)) return {};
+#ifndef CIPHERCHAT_NATIVE
     QImageReader reader(&file,png ? "png" : "jpeg");
     reader.setAutoDetectImageFormat(false);
     const auto size=reader.size();
@@ -44,6 +49,11 @@ QByteArray thumbnail(QFile &file,const QString &media,const QString &name) {
     QBuffer buffer;
     if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer,"PNG") || buffer.size()>128*1024) return {};
     return buffer.data();
+#else
+    const auto bytes=Raster::convert(Raster::Thumbnail,file.read(8*1024*1024+1));
+    const auto size=Raster::size(bytes);
+    return size.isEmpty() || size.width()>248 || size.height()>156 || bytes.size()>128*1024 ? QByteArray{} : bytes;
+#endif
 }
 }
 

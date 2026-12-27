@@ -1,0 +1,92 @@
+#import "Core.h"
+#include "apple.h"
+#include "bridge.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QPointer>
+#include <QStandardPaths>
+#include <QThread>
+#include <sodium.h>
+
+namespace {
+// 整个进程只有一套业务对象，窗口切换不会重建设备或网络连接。
+QObject *dispatcher=nullptr;
+Mobile::Bridge *bridge=nullptr;
+using Receiver=void (^)(NSDictionary<NSString *, id> *);
+Receiver callback;
+
+void deliver(NSDictionary *data) {
+    dispatch_async(dispatch_get_main_queue(),^{
+        if (callback) callback(data);
+    });
+}
+
+void setup() {
+    @autoreleasepool {
+        const auto root=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+#ifdef CIPHERCHAT_SIMULATOR
+        checkpoint("core");
+#endif
+        if (!Apple::activate() || !Mobile::prepare(root) || !Apple::prepare(root) || !Apple::protect(root+"/scratch")) {
+            deliver(@{@"failure":@"无法安全打开本机资料。请先解锁设备，确认沿用原签名和应用标识。保留应用，不要卸载。"});
+            return;
+        }
+#ifdef CIPHERCHAT_SIMULATOR
+        if (!Apple::validate(root)) {
+            deliver(@{@"failure":@"模拟器存储核验失败"});
+            return;
+        }
+#endif
+        bridge=new Mobile::Bridge(root,[](const QByteArray &bytes){
+            @autoreleasepool {
+                id data=[NSJSONSerialization JSONObjectWithData:bytes.toNSData() options:0 error:nil];
+                if ([data isKindOfClass:NSDictionary.class]) deliver(data);
+            }
+        });
+        bridge->setParent(dispatcher);
+        bridge->start();
+    }
+}
+}
+
+void Apple::post(std::function<void()> job) {
+    QMetaObject::invokeMethod(dispatcher,[job=std::move(job)]{
+        @autoreleasepool { job(); }
+    },Qt::QueuedConnection);
+}
+
+@implementation CCCore
++ (void)start:(Receiver)receive {
+    NSAssert(NSThread.isMainThread,@"Main queue only");
+    callback=[receive copy];
+    if (dispatcher) {
+        Apple::post([]{ if (bridge) bridge->request(); });
+        return;
+    }
+    static int count=1;
+    static char name[]="CipherChat";
+    static char *args[]={name,nullptr};
+    auto app=new QCoreApplication(count,args);
+    app->setOrganizationName("CipherChat");
+    app->setApplicationName("CipherChat");
+    Apple::shield();
+    auto thread=new QThread(app);
+    thread->setObjectName("CipherChat.Mobile");
+    dispatcher=new QObject;
+    dispatcher->moveToThread(thread);
+    QObject::connect(thread,&QThread::finished,dispatcher,&QObject::deleteLater);
+    thread->start();
+    Apple::post(setup);
+}
++ (void)send:(NSDictionary<NSString *, id> *)command {
+    if (!dispatcher || ![NSJSONSerialization isValidJSONObject:command]) return;
+    Apple::post([command]{
+        if (!bridge) return;
+        NSMutableData *data=[[NSJSONSerialization dataWithJSONObject:command options:0 error:nil] mutableCopy];
+        if (!data || data.length>128*1024) return;
+        auto bytes=QByteArray::fromRawData(static_cast<const char *>(data.bytes),qsizetype(data.length));
+        bridge->call(bytes);
+        sodium_memzero(data.mutableBytes,data.length);
+    });
+}
+@end

@@ -72,6 +72,8 @@ bool Apple::prepare(const QString &root) {
     const auto file=root+"/install.vault";
     const bool first=!QFile::exists(file) && !QFile::exists(root+"/profiles") &&
         !QFile::exists(root+"/privacy.vault") && !QFile::exists(root+"/phone.ini");
+    if (!first && (!QFileInfo::exists(file) || QFileInfo(file).isSymLink() ||
+        (QFileInfo::exists(root+"/binding.vault") && !QFileInfo::exists(root+"/phone.ini")))) return false;
     Key key;
     if (!key.load(first)) return false;
     Vault marker(file);

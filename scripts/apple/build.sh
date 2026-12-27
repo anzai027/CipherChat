@@ -8,6 +8,7 @@ mkdir -p "$out" evidence
 prepare() {
 if command -v 7zz >/dev/null; then seven=7zz; else seven=7z; fi
 while read -r kit digest archive; do
+    [[ $archive == *qtbase-* ]] || continue
     "$seven" x -y -o"$out/$kit" "$source/$archive" >/dev/null
 done <scripts/apple/qt.lock
 tar -xJf "$source/qtbase-everywhere-src-6.12.1.tar.xz" -C "$base" qtbase-everywhere-src-6.12.1/src/plugins/tls
@@ -54,6 +55,14 @@ compile() {
     otool -L "$app/CipherChat" | tee "evidence/$sdk-link.log"
     python3 scripts/apple/links.py "evidence/$sdk-link.log"
     xcrun lipo "$app/CipherChat" -verify_arch arm64
+    xcrun nm -j "$app/CipherChat" > "$build/symbols.txt"
+    if grep -E 'QQmlEngine|QQuickWindow|QGuiApplication|QQuickItem|_qt_main' "$build/symbols.txt"; then
+        echo "Unexpected Qt UI runtime" >&2
+        exit 1
+    fi
+    grep -q 'SwiftUI' "evidence/$sdk-link.log"
+    grep -q 'UIKit' "evidence/$sdk-link.log"
+    echo "PASS native UIKit + SwiftUI, no Qt UI symbols"
 }
 if [[ ${1:-all} == project ]]; then
     compile iphoneos device project
