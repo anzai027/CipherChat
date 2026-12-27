@@ -16,6 +16,7 @@ public:
     bool ready() const { return active; }
     bool put(const QString &peer,const QString &id,bool mine,const QString &text,const QString &reply={});
     QVariantMap page(const QString &peer,qint64 before,const QString &search={});
+    QVariantMap reference(const QString &peer,const QString &id,bool group);
     bool erase(const QString &peer,const QString &id,const QString &author,bool group);
     bool clear(const QString &peer);
     bool seen(const QString &peer);

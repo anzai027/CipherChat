@@ -270,9 +270,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
             return
         }
         if !line.reply.isEmpty && cell.containsQuote(gesture.location(in: cell)) {
-            let count = values.values.filter { $0.message == line.reply }.count
-            if count == 1 { locate(line.reply) }
-            else { onChoice?(.locate, line) }
+            onChoice?(.locate, line)
         } else if line.attachment && cell.bubble.frame.contains(gesture.location(in: cell)) {
             onChoice?(line.photo ? .preview : .receive, line)
         } else {

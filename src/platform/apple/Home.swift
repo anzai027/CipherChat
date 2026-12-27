@@ -44,6 +44,7 @@ final class Route {
 
 struct Home: View {
     @State private var route = Route()
+    @State private var columns = NavigationSplitViewVisibility.all
     @Environment(Client.self) private var client
     @Environment(\.horizontalSizeClass) private var horizontal
     private var incoming: Int { client.requests.filter { $0.flag("incoming") }.count }
@@ -103,7 +104,7 @@ struct Home: View {
     }
 
     private func split(_ width: CGFloat) -> some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             Group {
                 switch route.place {
                 case .chats: Inbox(wide: true)
@@ -130,36 +131,47 @@ struct Home: View {
             }
             .navigationSplitViewColumnWidth(min: 278, ideal: min(348, width * 0.34), max: 420)
         } detail: {
-            NavigationStack {
-                if route.selection.isEmpty {
-                    VStack(spacing: 20) {
-                        Brand(size: 70)
-                        Text("选择一个会话").font(.title2.weight(.semibold))
-                        Button("发起对话", systemImage: "square.and.pencil") { route.sheet = .add }
-                            .buttonStyle(.bordered)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(uiColor: .systemGroupedBackground))
-                } else {
-                    room(route.selection)
-                }
-            }
-            .inspector(isPresented: $route.inspector) {
+            HStack(spacing: 0) {
                 NavigationStack {
-                    Details()
-                        .inspectorColumnWidth(min: 280, ideal: 306, max: 380)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { route.inspector = false }
+                    if route.selection.isEmpty {
+                        ZStack {
+                            Color(uiColor: .systemGroupedBackground)
+                            Paper(style: client.device.int("wallpaper")).opacity(0.7)
+                            VStack(spacing: 16) {
+                                Brand(size: 72)
+                                Text("选择一个会话").font(.title2.weight(.semibold))
+                                Text("在左侧继续聊天，或发起新的对话。")
+                                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                Button("发起对话", systemImage: "square.and.pencil") { route.sheet = .add }
+                                    .buttonStyle(.bordered).controlSize(.large).padding(.top, 4)
+                            }.padding()
+                        }.ignoresSafeArea(.container)
+                    } else {
+                        room(route.selection, pane: width >= 1080)
+                    }
+                }
+                if width >= 1080 && route.inspector && !route.selection.isEmpty && route.selection == client.key {
+                    Divider()
+                    NavigationStack {
+                        Details().navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完成") { route.inspector = false }
+                                }
                             }
-                        }
+                    }
+                    .frame(width: min(346, max(294, width * 0.252)))
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .onChange(of: width >= 1080) { _, wide in if !wide { route.inspector = false } }
+            .onChange(of: route.selection) { _, id in if id.isEmpty { route.inspector = false } }
         }.navigationSplitViewStyle(.balanced)
     }
 
-    @ViewBuilder private func room(_ key: String) -> some View {
+    @ViewBuilder private func room(_ key: String, pane: Bool = false) -> some View {
         if key == client.key {
-            Room().id(key)
+            Room(pane: pane).id(key)
         } else if client.online {
             ProgressView("正在打开会话")
         } else {

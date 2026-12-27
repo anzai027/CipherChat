@@ -102,6 +102,7 @@ struct Inbox: View {
                     ThreadRow(item: item, draft: route.drafts[item.id] ?? "")
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("thread." + item.row.str("username"))
+                .record("thread")
                 .listRowBackground(wide && route.selection == item.id ? Color.jade.opacity(0.13) : Color.clear)
                 .contextMenu { actions(item) }
                 .swipeActions(edge: .leading) {
@@ -126,6 +127,7 @@ struct Inbox: View {
                 } else {
                     ContentUnavailableView {
                         Label("开始第一段对话", systemImage: "bubble.left.and.bubble.right")
+                            .symbolRenderingMode(.hierarchical).foregroundStyle(Color.jade)
                     } description: {
                         Text("通过用户名添加好友，或接受好友申请。")
                     } actions: {
@@ -134,7 +136,7 @@ struct Inbox: View {
                 }
             }
         }
-        .searchable(text: $search, isPresented: $searching, prompt: "搜索昵称、用户名或群聊")
+        .searchable(text: $search, isPresented: $searching, prompt: wide ? "搜索会话" : "搜索昵称、用户名或群聊")
         .navigationTitle(scopes[scope])
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

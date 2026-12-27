@@ -263,6 +263,9 @@ void Phone::level(int value) {
 void Phone::reset() {
     ++revision;
     task.clear(); waiting.clear(); digits.clear(); key.clear(); destination.clear(); path.clear(); message.clear();
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    files.clear(); picked.clear(); supply.reset();
+#endif
     folder.reset();
     emit changed();
 }
@@ -299,7 +302,20 @@ void Phone::imported(bool ok,bool save) {
         return;
     } else {
         task="pending";
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+        if (!panel || key!=panel->property("peer").toString() || destination!=panel->destination() ||
+            !panel->checkFiles(files).isEmpty() || destination.isEmpty()) {
+            reset();
+            return emit toast("收件人或文件已变化，请重新选择");
+        }
+        for (const auto &file:std::as_const(files)) {
+            const QFileInfo info(file.toLocalFile());
+            picked.append(QVariantMap{{"name",info.fileName()},{"bytes",info.size()}});
+        }
+        emit changed();
+#else
         resume(false);
+#endif
         return;
     }
     reset();
@@ -313,13 +329,20 @@ void Phone::resume(bool cancel) {
         return;
     }
     // 重试时同时核对私聊安全号码或群成员版本。
-    const auto url=QUrl::fromLocalFile(path);
-    const auto issue=panel->checkFiles({url});
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    const auto urls=files;
+#else
+    const QList<QUrl> urls{QUrl::fromLocalFile(path)};
+#endif
+    const auto issue=panel->checkFiles(urls);
     if (issue.isEmpty() && destination==panel->destination() && !destination.isEmpty() &&
         !panel->property("fileBusy").toBool() && !panel->property("fileRetry").toBool()) {
         task="upload";
         emit changed();
-        panel->submitFiles({url},destination);
+        panel->submitFiles(urls,destination);
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+        if (!panel->property("fileBusy").toBool()) reset();
+#endif
         return;
     }
     reset();
@@ -343,7 +366,18 @@ void Phone::receive(QString id,QString name,bool preview) {
     panel->saveFile(id,QUrl::fromLocalFile(path));
 }
 void Phone::finish(bool ok) {
-    if (task=="upload") return reset();
+    if (task=="upload") {
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+        // 本次信号早于下一项启动，等队列推进后再释放整批临时文件。
+        QTimer::singleShot(0,this,[this,token=revision] {
+            if (token==revision && task=="upload" && panel &&
+                !panel->property("fileBusy").toBool() && !panel->property("fileRetry").toBool()) reset();
+        });
+        return;
+#else
+        return reset();
+#endif
+    }
     if (task!="download" && task!="preview") return;
     if (!ok || guard.locked() || key!=panel->property("peer").toString()) return reset();
     if (task=="preview") {

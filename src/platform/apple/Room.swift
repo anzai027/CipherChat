@@ -1,12 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct Room: View {
     @Environment(Client.self) private var client
     @Environment(Route.self) private var route
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.horizontalSizeClass) private var size
+    var pane: Bool
     @State private var viewport = Viewport()
     @State private var visible = false
+    @State private var dragging = false
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
     private var watching: Bool {
@@ -60,6 +62,30 @@ struct Room: View {
             if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers() }
             bottom
         }
+        .onDrop(of: [.data, .image, .fileURL], isTargeted: $dragging) { items in
+            guard client.key == route.selection, client.writable, !client.device.flag("busy"),
+                  client.chat.flag("attachments"), !client.chat.flag("fileBusy"),
+                  !client.chat.flag("fileRetry") else {
+                client.notify("请先确认收件人身份，或等当前传输完成")
+                return false
+            }
+            guard (1...20).contains(items.count) else {
+                client.notify("一次最多选择 20 个文件")
+                return false
+            }
+            CCCore.drop(items, key: client.key, epoch: client.epoch)
+            return true
+        }
+        .overlay {
+            if dragging {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 20).fill(.regularMaterial)
+                        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.jade,
+                            style: StrokeStyle(lineWidth: 2, dash: [8, 5])))
+                    Label("松开后确认附件", systemImage: "tray.and.arrow.down").font(.headline)
+                }.padding().allowsHitTesting(false)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { title }
         .onAppear { visible = true }
@@ -101,7 +127,9 @@ struct Room: View {
     }
     private func info() {
         viewport.writing = false
-        if size == .regular { route.inspector.toggle() }
+        if pane {
+            withAnimation(reduce || client.device.flag("reduced") ? nil : .snappy) { route.inspector.toggle() }
+        }
         else { route.sheet = .details }
     }
     @ViewBuilder private var bottom: some View {
@@ -142,8 +170,7 @@ struct Room: View {
         case .resend: viewport.retry = line
         case .erase: viewport.erase = line
         case .locate:
-            if client.chat.flag("older") { client.send("older"); client.notify("正在载入更早的消息") }
-            else { client.notify("找不到唯一的原消息") }
+            client.send("reference", [line.message, line.author, line.reply])
         }
     }
 }
@@ -170,6 +197,8 @@ private struct EmptyRoom: View {
 
 struct Transfers: View {
     @Environment(Client.self) private var client
+    @State private var review = false
+    private var pending: Bool { client.device.flag("pending") }
     var body: some View {
         HStack {
             if client.chat.flag("fileBusy") {
@@ -177,15 +206,59 @@ struct Transfers: View {
                     ProgressView(value: min(value, 1)).frame(maxWidth: 100)
                 } else { ProgressView() }
             }
-            Text(client.device.flag("pending") ? "等待恢复传输" : client.chat.str("fileStatus")).font(.footnote)
+            Text(pending ? "已选择 \(client.device.rows("selection").count) 个附件" : client.chat.str("fileStatus")).font(.footnote)
             Spacer()
             if client.chat.flag("fileRetry") { Button("重试") { client.send("retryFile") } }
-            if client.device.flag("pending") { Button("继续") { client.send("resume", [false]) } }
+            if pending { Button("查看") { review = true } }
             Button("关闭", systemImage: "xmark.circle.fill") {
                 if client.device.flag("pending") { client.send("resume", [true]) }
                 else if client.chat.flag("fileBusy") || client.chat.flag("fileRetry") { client.send("cancelFile") }
                 else { client.send("dismiss") }
             }.labelStyle(.iconOnly)
         }.padding(.horizontal).padding(.vertical, 8).background(.bar)
+        .onChange(of: pending, initial: true) { _, value in review = value }
+        .sheet(isPresented: $review) {
+            AttachmentReview().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }
+    }
+}
+
+private struct AttachmentReview: View {
+    @Environment(Client.self) private var client
+    @Environment(\.dismiss) private var dismiss
+    private var files: [Fields] { client.device.rows("selection") }
+    private var total: Int64 { files.reduce(0) { $0 + Int64($1.int("bytes")) } }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(files.indices), id: \.self) { index in
+                        let file = files[index]
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(file.str("name")).lineLimit(2).truncationMode(.middle)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(file.int("bytes")), countStyle: .file))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: "doc.fill").foregroundStyle(Color.jade) }
+                    }
+                } header: { Text("发送给「\(client.title)」") } footer: {
+                    let bytes = ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+                    Text("共 \(files.count) 个附件，\(bytes)。将按所示顺序逐个加密发送。")
+                }
+            }
+            .navigationTitle("确认附件").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { client.send("resume", [true]); dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("发送") { client.send("resume", [false]); dismiss() }
+                        .disabled(files.isEmpty || !client.writable || !client.online)
+                        .accessibilityIdentifier("attachments.send")
+                }
+            }
+            .record("attachments")
+        }
     }
 }

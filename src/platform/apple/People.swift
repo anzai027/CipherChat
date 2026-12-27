@@ -137,7 +137,7 @@ struct GroupEditor: View {
     @State private var selected = Set<String>()
     private var people: [Fields] {
         let members = Set(client.group.rows("members").map { $0.str("account") })
-        let offers = Set(client.group["offers"] as? [String] ?? [])
+        let offers = Set(client.group.rows("pending").map { $0.str("account") })
         return client.friends.filter { item in
             let id = item.str("account")
             if mode == .invite && (members.contains(id) || offers.contains(id)) { return false }

@@ -166,7 +166,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
     });
     const auto role=qEnvironmentVariable("CIPHERCHAT_CASE").section('-',0,0);
     static QPointer<Service> local;
-    if ((role=="tablet" || QFileInfo::exists(folder()+"server.key")) && !local) {
+    if (QFileInfo::exists(folder()+"server.key") && !local) {
         auto *service=new Service(folder());
         local=service;
         service->setParent(QThread::currentThread()->eventDispatcher());

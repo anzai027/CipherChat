@@ -11,6 +11,7 @@ import tempfile
 import time
 
 import simulate as old
+import exercise
 from simulate import sim, require, devices, bundle, evidence, boot
 
 app = Path("build/apple/simulator.path").read_text().strip()
@@ -164,7 +165,13 @@ def fresh(device, cert):
     phone.authenticate(port)
     take(device, "phone-inbox-native")
     pair(phone)
+    phone.view("thread")
+    phone.wait(lambda x: x["listed"] >= 1 and x["requests"] == 0 and x["count"] >= 4)
     take(device, "phone-active")
+    exercise.test(phone, ["TranscriptTests", "Native/testConversation"],
+                  ["list", "conversation", "context", "keyboard", "sent", "details", "resumed"])
+    phone.order("peer.expect", "Meet at nine", lambda x: x["otherFound"] and x["mark"]=="read" and x["quote"])
+    require(True, "reply from native composer delivered with reference and read receipt")
     sim("terminate", device, bundle)
 
 

@@ -933,7 +933,7 @@ int Panel::position(const QList<QVariantMap> &rows,const QVariantMap &hit) const
         if (row.value(u"account"_s)!=peer || row.value(u"id"_s)!=hit.value(u"id"_s) ||
             row.value(u"mine"_s).toBool()!=hit.value(u"mine"_s).toBool() ||
             (roomSelected && row.value(u"author"_s)!=hit.value(u"author"_s))) continue;
-        if (index!=-1 || row.value(u"body"_s)!=hit.value(u"body"_s)) return -1;
+        if (index!=-1 || (!hit.value(u"reference"_s).toBool() && row.value(u"body"_s)!=hit.value(u"body"_s))) return -1;
         index=int(i);
     }
     return index;
@@ -1008,6 +1008,34 @@ void Panel::searchHistory(QString search,bool more) {
     });
     emit changed();
 }
+void Panel::follow(QString source,QString author,QString id) {
+    if (!accountMode || suspended || state!="online" || peer.isEmpty() || id.isEmpty() ||
+        id==source || author.isEmpty() || pages.request) return;
+    const auto &rows=timeline.formatted;
+    const auto found=std::find_if(rows.cbegin(),rows.cend(),[&](const QVariantMap &row) {
+        return row.value("account")==peer && row.value("id")==source &&
+               row.value("author")==author && row.value("reply")==id;
+    });
+    if (found==rows.cend()) return;
+    pages.request=-1;
+    QMetaObject::invokeMethod(worker,[this,account=peer,group=roomSelected,ticket=revision,id]{
+        const auto hit=suspended.load() ? QVariantMap{} : wire->reference(account,id,group);
+        QMetaObject::invokeMethod(this,[this,account,group,ticket,id,hit]{
+            if (account!=peer || group!=roomSelected || ticket!=revision || pages.request!=-1) return;
+            pages.request=0;
+            if (suspended) return;
+            const auto before=hit.value("before").toLongLong();
+            if (before<=0) return emit feedback("原消息不在本机，或无法唯一确定");
+            const auto index=position(timeline.formatted,hit);
+            if (index>=0) return emit located(index,id,hit.value("author").toString(),0,0);
+            pages.hit=hit;
+            pages.request=before;
+            if (group) loadGroup(before);
+            else load(before);
+        });
+    });
+}
+
 void Panel::erase(QString id,QString author) {
     if (!accountMode || suspended || state!="online" || peer.isEmpty() || id.isEmpty() || author.isEmpty() ||
         fileBusy || fileRetry || groupSubmitting) return;

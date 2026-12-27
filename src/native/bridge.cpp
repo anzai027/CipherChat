@@ -28,11 +28,29 @@ QJsonValue person(QJsonValue input) {
     }
     const auto source=input.toObject();
     QJsonObject result;
-    for (const auto *name:{"account","username","name","avatar","bio","online","incoming","muted","pinned"}) {
+    for (const auto *name:{"account","username","name","avatar","bio","online","incoming","muted","pinned",
+                           "invited","role","trust","contact","changed","verified","unread","last"}) {
         const auto key=QString::fromLatin1(name);
         if (source.contains(key)) result[key]=source.value(key);
     }
     return result;
+}
+
+QJsonObject channel(const QVariantMap &values,bool details) {
+    QJsonObject item;
+    static const auto names=QByteArray("key name username avatar account room pinned muted last unread group "
+        "joined invited dissolved canSend role author filename preview kind mark online").split(' ');
+    for (const auto &field:names) {
+        const auto name=QString::fromLatin1(field);
+        if (values.contains(name)) item[name]=QJsonValue::fromVariant(values.value(name));
+    }
+    if (details && values.contains("epoch")) item["epoch"]=values.value("epoch").toString();
+    for (const auto *field:{"members","pending","faces"}) {
+        const auto name=QString::fromLatin1(field);
+        if (values.contains(name) && (details || name=="faces"))
+            item[name]=person(QJsonValue::fromVariant(values.value(name)));
+    }
+    return item;
 }
 
 QVariantMap row(Rows *rows,int i) {
@@ -41,7 +59,7 @@ QVariantMap row(Rows *rows,int i) {
 
 QJsonArray list(Rows *rows) {
     QJsonArray result;
-    for (int i=0;i<rows->rowCount();++i) result.append(QJsonObject::fromVariantMap(row(rows,i)));
+    for (int i=0;i<rows->rowCount();++i) result.append(channel(row(rows,i),false));
     return result;
 }
 }
@@ -142,10 +160,11 @@ void Bridge::replace() {
     panel=std::make_unique<Panel>(vault,true,root+"/scratch");
     panel->setReading(false);
     phone->bind(panel.get());
+    configured=!phone->host().isEmpty() && !phone->prints().value(2).isEmpty();
     auto client=panel.get();
     auto device=phone.get();
     connect(client,&Panel::changed,this,&Bridge::refresh);
-    connect(client->artwork(),&Art::changed,this,&Bridge::update);
+    connect(client->artwork(),&Art::changed,this,[this]{ portraits=true; update(); });
     observe(client->conversations());
     observe(client->messages());
     observe(client->contacts());
@@ -162,7 +181,7 @@ void Bridge::replace() {
         add("preview",{url.toLocalFile(),name,previous,next});
     });
     connect(client,&Panel::located,this,[this](int index,QString id,QString author,int offset,int length){
-        add("located",{index,id,author,offset,length});
+        add("located",{index,id,author,offset,length,target()});
     });
     connect(client,&Panel::candidates,this,[this](QStringList ids){ candidates=ids; update(); });
     connect(client,&Panel::groupSent,this,[this](const QString &id,const QString &,bool ok){
@@ -196,6 +215,8 @@ void Bridge::refresh() {
 void Bridge::observe(Rows *rows) {
     auto change=[this,rows] {
         if (panel && rows==panel->messages()) dirty=true;
+        if (panel && rows==panel->contacts()) roster=true;
+        if (panel && rows==panel->conversations()) threads=true;
         update();
     };
     connect(rows,&Rows::modelReset,this,change);
@@ -207,10 +228,21 @@ void Bridge::observe(Rows *rows) {
 
 void Bridge::focus(bool shown,bool background) {
     active=shown;
+#ifdef Q_OS_IOS
+    if (shown) inspect=true;
+#endif
     if (!active && panel) panel->setReading(false);
     if (background) guard.lock();
     if (shown) update();
 }
+
+#ifdef Q_OS_IOS
+void Bridge::drop(std::shared_ptr<Apple::Drop> offer,const QString &key,int token) {
+    if (!active || !signedIn || guard.locked() || !panel || !phone || token!=epoch ||
+        key.isEmpty() || key!=target() || !failure.isEmpty()) return;
+    phone->drop(std::move(offer));
+}
+#endif
 
 void Bridge::touch() { guard.touch(); }
 void Bridge::request() { full=dirty=true; update(); }
@@ -230,16 +262,20 @@ QString Bridge::target() const {
 QJsonObject Bridge::collect() {
     QJsonObject out{{"epoch",epoch},{"failure",failure},{"signedIn",signedIn && !guard.locked()},
                     {"guard",values(guard,"enabled locked minutes warning")}};
-    #ifdef Q_OS_IOS
+#ifdef Q_OS_IOS
     auto lock=out.value("guard").toObject();
-    lock["supported"]=guard.supported();
+    if (inspect) { biometrics=guard.supported(); inspect=false; }
+    lock["supported"]=biometrics;
     lock["enrolled"]=guard.enrolled();
     out["guard"]=lock;
 #endif
     if (guard.locked() || !panel || !phone || !prefs) return out;
     auto device=values(*phone,"host port mode local username selectedRoot busy pending notifications needsLocal");
     device["level"]=phone->level();
-    device["configured"]=!phone->host().isEmpty() && !phone->prints().value(2).isEmpty();
+#ifdef Q_OS_IOS
+    if (phone->pending()) device["selection"]=QJsonArray::fromVariantList(phone->selection());
+#endif
+    device["configured"]=configured;
     device["theme"]=prefs->value("theme",0).toInt();
     device["wallpaper"]=prefs->value("wallpaper",1).toInt();
     device["reduced"]=prefs->value("reduced",false).toBool();
@@ -250,14 +286,23 @@ QJsonObject Bridge::collect() {
         "older detached moreMatches contactsReady groupsReady groupSelected attachments fileBusy fileRetry "
         "fileElsewhere fileStatus fraction looking keyword searched searchFailed");
     if (!signedIn) return out;
-    out["people"]=list(panel->contacts());
+    out["people"]=full || roster || !prior.contains("people") ? list(panel->contacts()) : prior.value("people").toArray();
     out["candidates"]=QJsonArray::fromStringList(candidates);
     for (const char *name:{"profile","requests","blocks","match","contact","groupFriends"})
         out[QString::fromLatin1(name)]=person(QJsonValue::fromVariant(panel->property(name)));
-    for (const char *name:{"group","groups","messageInfo","targetDetails","matches","security"})
+    out["group"]=channel(panel->group(),true);
+    for (const char *name:{"messageInfo","targetDetails","matches","security"})
         out[QString::fromLatin1(name)]=QJsonValue::fromVariant(panel->property(name));
-    const auto inbox=list(panel->conversations());
+    const auto inbox=full || threads || !prior.contains("inbox") ?
+        list(panel->conversations()) : prior.value("inbox").toArray();
     out["inbox"]=inbox;
+    const bool unchanged=!full && !portraits && !threads && !roster && prior.contains("photos") &&
+        out.value("groupFriends")==prior.value("groupFriends") && out.value("key")==prior.value("key");
+    roster=threads=portraits=false;
+    if (unchanged) {
+        out["photos"]=prior.value("photos");
+        return out;
+    }
     QJsonObject photos;
     const auto addPhoto=[&](const QString &key){
         if (key.size()<=2 || photos.contains(key)) return;
@@ -362,7 +407,10 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
     const auto digits=chat.property("number").toString();
     if (cmd=="lock") guard.lock();
     else if (!active && cmd!="reading" && cmd!="release") return;
-    else if (cmd=="login" && num(3)>=0 && num(3)<=2) phone->login(a,b,c,num(3),str(4));
+    else if (cmd=="login" && !signedIn && num(3)>=0 && num(3)<=2) {
+        if (!chat.passwordIssue(b).isEmpty()) return error("密码需为 12 至 256 字节");
+        phone->login(a,b,c,num(3),str(4));
+    }
     else if (cmd=="connection") phone->configure(num(0),b,num(2));
     else if (cmd=="probe") phone->probe();
     else if (cmd=="local") phone->allowLocal();
@@ -445,6 +493,7 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
         add("sent",{args.at(1),accepted,target()});
         if (!accepted) error("消息未发送，请检查连接、身份和消息长度");
     } else if (cmd=="quote") chat.quoteMessage(a,b);
+    else if (cmd=="reference") chat.follow(a,b,c);
     else if (cmd=="erase" && flag(2)) chat.erase(a,b);
     else if (cmd=="retry") chat.retry(a);
     else if (cmd=="resend") chat.resend(a,args.at(1).toInteger());

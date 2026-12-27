@@ -1,15 +1,6 @@
 import SwiftUI
 import Observation
 
-typealias Fields = [String: Any]
-extension Dictionary where Key == String, Value == Any {
-    func str(_ name: String) -> String { self[name] as? String ?? "" }
-    func flag(_ name: String) -> Bool { self[name] as? Bool ?? false }
-    func int(_ name: String) -> Int { self[name] as? Int ?? 0 }
-    func row(_ name: String) -> Fields { self[name] as? Fields ?? [:] }
-    func rows(_ name: String) -> [Fields] { self[name] as? [Fields] ?? [] }
-}
-
 struct ThreadItem: Identifiable {
     let id: String
     let row: Fields
@@ -37,7 +28,6 @@ final class Client {
     var inbox = [ThreadItem]()
     var people = [Fields]()
     var friends = [Fields]()
-    var groups = [Fields]()
     var contact = Fields()
     var group = Fields()
     var match = Fields()
@@ -139,7 +129,6 @@ final class Client {
         if reset || data["chat"] != nil { chat = data.row("chat") }
         if reset || data["contact"] != nil { contact = data.row("contact") }
         if reset || data["group"] != nil { group = data.row("group") }
-        if reset || data["groups"] != nil { groups = data.rows("groups") }
         if reset || data["groupFriends"] != nil { friends = data.rows("groupFriends") }
         if reset || data["blocks"] != nil { blocks = data.rows("blocks") }
         if reset || data["match"] != nil { match = data.row("match") }
@@ -180,7 +169,8 @@ final class Client {
                 if event.str("type") == "qr" { qr = args[2] as? String ?? "" }
                 else { compared = args[2] as? Bool == true ? "二维码与当前身份一致" : "核验失败，请核实双方身份" }
             case "located":
-                if args.count > 1, let id = args[1] as? String { focusID = id }
+                if args.count == 6, let id = args[1] as? String, let author = args[2] as? String,
+                   args[5] as? String == key { focusID = key + "/" + author + "/" + id }
             case "preview":
                 if args.count == 4, let name = args[1] as? String, let previous = args[2] as? Bool, let next = args[3] as? Bool {
                     preview = Picture(path: text, name: name, previous: previous, next: next)

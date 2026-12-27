@@ -8,6 +8,9 @@
 
 class Guard;
 class Panel;
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+namespace Apple { struct Drop; }
+#endif
 
 class Phone final : public QObject {
     Q_OBJECT
@@ -48,6 +51,10 @@ public:
     bool busy() const { return !task.isEmpty(); }
     bool pending() const { return task=="pending"; }
     void bind(Panel *panel);
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    void drop(std::shared_ptr<Apple::Drop> offer);
+    QVariantList selection() const { return picked; }
+#endif
     Q_INVOKABLE void appearance(int mode);
     Q_INVOKABLE void minimize();
     Q_INVOKABLE void request();
@@ -91,5 +98,10 @@ private:
     Panel *panel=nullptr;
     QString task,destination,key,path,chosen,digits,waiting,message;
     std::shared_ptr<QTemporaryDir> folder;
+#if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    std::shared_ptr<Apple::Drop> supply;
+    QList<QUrl> files;
+    QVariantList picked;
+#endif
     int revision=0;
 };

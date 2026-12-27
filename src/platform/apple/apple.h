@@ -1,6 +1,14 @@
 #pragma once
 #include <QString>
 #include <functional>
+#ifdef __OBJC__
+#import <Foundation/Foundation.h>
+namespace Apple {
+struct Drop {
+    NSArray<NSItemProvider *> *items;
+};
+}
+#endif
 class Panel;
 class Phone;
 class Guard;

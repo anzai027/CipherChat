@@ -3,6 +3,7 @@
 #include "guard.h"
 #include "phone.h"
 #include <QPointer>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QUuid>
@@ -46,44 +47,107 @@ bool importFile(NSURL *source,const QString &path,qint64 limit) {
 }
 
 @interface CipherPicker : NSObject<UIDocumentPickerDelegate,PHPickerViewControllerDelegate>
-@property(nonatomic,copy) void (^result)(NSURL *,NSString *);
+@property(nonatomic,copy) void (^result)(NSArray<NSString *> *,BOOL);
+@property(nonatomic,copy) NSString *directory;
+@property(nonatomic,strong) NSMutableArray<NSString *> *paths;
+@property(nonatomic) NSInteger maximum;
+@property(nonatomic) long long limit;
 @property(nonatomic) BOOL saving;
+@property(nonatomic) BOOL photos;
+- (void)load:(NSArray<NSItemProvider *> *)providers at:(NSUInteger)index;
 @end
 
 @implementation CipherPicker
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    self.result(nil,nil);
+    self.result(nil,YES);
 }
+
+- (BOOL)append:(NSURL *)source title:(NSString *)title {
+    if (!source.isFileURL || title.length==0 || title.length>255) return NO;
+    const auto name=QString::fromNSString(title);
+    const Attachment::Description item{QUuid::createUuid(),QUuid::createUuid(),0,name,"application/octet-stream"};
+    if (!item.valid() || name=="." || name==".." || name.contains('/') || name.contains('\\') ||
+        name.contains(QChar::Null) || name.toUtf8().size()>255) return NO;
+    // 同名附件也使用不同目录，发送时保留用户看到的原文件名。
+    const auto directory=QString::fromNSString(self.directory)+"/"+QString::number(self.paths.count);
+    if (!QDir().mkdir(directory) || !Apple::protect(directory)) return NO;
+    const auto path=directory+"/"+name;
+    if (!importFile(source,path,self.limit)) return NO;
+    [self.paths addObject:path.toNSString()];
+    return YES;
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *file=urls.firstObject;
-    if (!file || self.saving) { self.result(file,nil); return; }
+    if (urls.count==0) { self.result(nil,YES); return; }
+    if (self.saving) { self.result(@[],NO); return; }
+    if (urls.count>self.maximum) { self.result(nil,NO); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        BOOL access=[file startAccessingSecurityScopedResource];
-        NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
-        __block BOOL delivered=NO;
-        [coordinator coordinateReadingItemAtURL:file options:0 error:nil byAccessor:^(NSURL *url) {
-            delivered=YES;
-            self.result(url,file.lastPathComponent);
-        }];
-        if (access) [file stopAccessingSecurityScopedResource];
-        if (!delivered) self.result(nil,nil);
+        for (NSURL *file in urls) {
+            @autoreleasepool {
+                BOOL access=[file startAccessingSecurityScopedResource];
+                NSFileCoordinator *coordinator=[[NSFileCoordinator alloc] initWithFilePresenter:nil];
+                __block BOOL copied=NO;
+                NSError *error=nil;
+                [coordinator coordinateReadingItemAtURL:file options:0 error:&error byAccessor:^(NSURL *url) {
+                    copied=[self append:url title:file.lastPathComponent];
+                }];
+                if (access) [file stopAccessingSecurityScopedResource];
+                if (!copied || error) { self.result(nil,NO); return; }
+            }
+        }
+        self.result(self.paths,NO);
     });
 }
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
-    NSItemProvider *provider=results.firstObject.itemProvider;
-    if (!provider) { self.result(nil,nil); return; }
-    NSString *type=[provider hasItemConformingToTypeIdentifier:UTTypePNG.identifier] ?
-        UTTypePNG.identifier : UTTypeJPEG.identifier;
-    if (![provider hasItemConformingToTypeIdentifier:type]) type=UTTypeImage.identifier;
-    [provider loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url,NSError *) {
+    if (!results.count) { self.result(nil,YES); return; }
+    NSMutableArray<NSItemProvider *> *items=[NSMutableArray arrayWithCapacity:results.count];
+    for (PHPickerResult *item in results) [items addObject:item.itemProvider];
+    [self load:items at:0];
+}
+
+- (void)load:(NSArray<NSItemProvider *> *)providers at:(NSUInteger)index {
+    if (!providers.count || providers.count>self.maximum) { self.result(nil,NO); return; }
+    if (index==providers.count) { self.result(self.paths,NO); return; }
+    NSItemProvider *provider=providers[index];
+    NSString *type=nil;
+    if (self.photos) {
+        if ([provider hasItemConformingToTypeIdentifier:UTTypePNG.identifier]) type=UTTypePNG.identifier;
+        else if ([provider hasItemConformingToTypeIdentifier:UTTypeJPEG.identifier]) type=UTTypeJPEG.identifier;
+        else if ([provider hasItemConformingToTypeIdentifier:UTTypeImage.identifier]) type=UTTypeImage.identifier;
+    } else {
+        // 拖放只接收系统提供的文件副本，不解引用来自外部应用的路径。
+        for (NSString *identifier in provider.registeredTypeIdentifiers) {
+            UTType *value=[UTType typeWithIdentifier:identifier];
+            if ([value conformsToType:UTTypeData] && ![value conformsToType:UTTypeURL] &&
+                ![value conformsToType:UTTypeDirectory]) { type=identifier; break; }
+        }
+    }
+    if (!type) { self.result(nil,NO); return; }
+    NSString *suggestion=provider.suggestedName.lastPathComponent;
+    [provider loadFileRepresentationForTypeIdentifier:type completionHandler:^(NSURL *url,NSError *error) {
+        if (error || !url.isFileURL) { self.result(nil,NO); return; }
+        NSString *name=suggestion;
         NSString *suffix=url.pathExtension;
-        NSString *name=provider.suggestedName.lastPathComponent.stringByDeletingPathExtension;
-        if (!name.length) name=@"Photo";
-        self.result(url,[name stringByAppendingPathExtension:suffix.length ? suffix : @"jpg"]);
+        if (!suffix.length) suffix=[UTType typeWithIdentifier:type].preferredFilenameExtension;
+        if (self.photos) {
+            name=name.stringByDeletingPathExtension;
+            if (!name.length) name=[NSString stringWithFormat:@"Photo-%lu",(unsigned long)index+1];
+        } else if (!name.length) name=url.lastPathComponent;
+        if (!name.pathExtension.length && suffix.length) name=[name stringByAppendingPathExtension:suffix];
+        if (![self append:url title:name]) { self.result(nil,NO); return; }
+        dispatch_async(dispatch_get_main_queue(),^{ [self load:providers at:index+1]; });
     }];
 }
 @end
+
+void Phone::drop(std::shared_ptr<Apple::Drop> offer) {
+    if (!panel || guard.locked() || busy() || !offer || !offer->items.count || offer->items.count>20) return;
+    supply=std::move(offer);
+    choose("file");
+    supply.reset();
+}
 
 void Phone::picker(const QString &mime,const QString &name) {
     const bool save=!name.isEmpty();
@@ -100,52 +164,59 @@ void Phone::picker(const QString &mime,const QString &name) {
     const auto limit=task=="certificate" ? 1024*1024 : task=="qr" ? 4*1024*1024 :
         task=="portrait" ? 8*1024*1024 : Attachment::limit;
     const auto target=path;
+    const auto maximum=(task=="file" || task=="image") ? 20 : 1;
+    const auto offer=supply;
     dispatch_async(dispatch_get_main_queue(),^{
-    UIViewController *host=presenter();
-    if (!host) {
-        Apple::post([owner,token] {
-            if (!owner || owner->revision!=token) return;
-            owner->reset();
-            emit owner->toast("请返回应用后重试");
-        });
-        return;
-    }
-    CipherPicker *delegate=[CipherPicker new];
-    delegate.saving=save;
-    delegate.result=^(NSURL *url,NSString *title) {
-        const auto file=QString::fromNSString(title);
-        const Attachment::Description item{QUuid::createUuid(),QUuid::createUuid(),0,file,"application/octet-stream"};
-        const bool valid=item.valid() && !file.isEmpty() && file!="." && file!=".." && !file.contains('/') &&
-            !file.contains('\\') && !file.contains(QChar::Null) && file.toUtf8().size()<=255;
-        const auto location=valid ? keep->filePath(file) : QString{};
-        const bool ok=url && (save || (valid && importFile(url,location,limit)));
-        Apple::post([owner,token,url,location,save,ok]{
-            if (!owner || owner->revision!=token) return;
-            if (!url || owner->guard.locked()) return owner->reset();
-            if (!save) owner->path=location;
-            owner->imported(ok,save);
-        });
-    };
-    UIViewController *controller=nil;
-    if (!save && mime=="image/*") {
-        PHPickerConfiguration *config=[PHPickerConfiguration new];
-        config.selectionLimit=1;
-        config.filter=PHPickerFilter.imagesFilter;
-        config.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCompatible;
-        PHPickerViewController *photos=[[PHPickerViewController alloc] initWithConfiguration:config];
-        photos.delegate=delegate;
-        controller=photos;
-    } else {
-        UIDocumentPickerViewController *files=save ?
-            [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:target.toNSString()]] asCopy:YES] :
-            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
-        files.allowsMultipleSelection=NO;
-        files.delegate=delegate;
-        controller=files;
-    }
-    // 系统选择器只弱引用代理，随控制器保留它。
-    objc_setAssociatedObject(controller,@selector(picker:didFinishPicking:),delegate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [host presentViewController:controller animated:YES completion:nil];
+        UIViewController *host=presenter();
+        if (!host || !keep) {
+            Apple::post([owner,token] {
+                if (!owner || owner->revision!=token) return;
+                owner->reset();
+                emit owner->toast("请返回应用后重试");
+            });
+            return;
+        }
+        CipherPicker *delegate=[CipherPicker new];
+        delegate.saving=save;
+        delegate.directory=keep->path().toNSString();
+        delegate.paths=[NSMutableArray array];
+        delegate.limit=limit;
+        delegate.maximum=maximum;
+        delegate.result=^(NSArray<NSString *> *paths,BOOL cancelled) {
+            QList<QUrl> items;
+            for (NSString *location in paths) items.append(QUrl::fromLocalFile(QString::fromNSString(location)));
+            const bool ok=paths && (save || !items.isEmpty());
+            Apple::post([owner,token,items,save,ok,cancelled,keep]{
+                if (!owner || owner->revision!=token || owner->folder!=keep) return;
+                if (cancelled || owner->guard.locked()) return owner->reset();
+                if (!save && ok) {
+                    owner->path=items.first().toLocalFile();
+                    owner->files=items;
+                }
+                owner->imported(ok,save);
+            });
+        };
+        if (offer) { [delegate load:offer->items at:0]; return; }
+        UIViewController *controller=nil;
+        if (!save && mime=="image/*") {
+            delegate.photos=YES;
+            PHPickerConfiguration *config=[PHPickerConfiguration new];
+            config.selectionLimit=maximum;
+            config.filter=PHPickerFilter.imagesFilter;
+            config.preferredAssetRepresentationMode=PHPickerConfigurationAssetRepresentationModeCompatible;
+            PHPickerViewController *photos=[[PHPickerViewController alloc] initWithConfiguration:config];
+            photos.delegate=delegate;
+            controller=photos;
+        } else {
+            UIDocumentPickerViewController *files=save ?
+                [[UIDocumentPickerViewController alloc] initForExportingURLs:@[[NSURL fileURLWithPath:target.toNSString()]] asCopy:YES] :
+                [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:NO];
+            files.allowsMultipleSelection=!save && maximum>1;
+            files.delegate=delegate;
+            controller=files;
+        }
+        objc_setAssociatedObject(controller,@selector(picker:didFinishPicking:),delegate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [host presentViewController:controller animated:YES completion:nil];
     });
     emit changed();
 }

@@ -181,6 +181,30 @@ QVariantMap History::page(const QString &peer,qint64 before,const QString &searc
     return {{"rows",rows},{"next",scanned==limit ? cursor : 0}};
 }
 
+QVariantMap History::reference(const QString &peer,const QString &id,bool group) {
+    if (!active || !uuid(peer) || !uuid(id)) return {};
+    QSqlQuery find(db);
+    find.prepare(group ? "SELECT seq,sender,hidden FROM room_history WHERE room=? AND message=? LIMIT 2"
+                       : "SELECT seq,mine FROM history WHERE peer=? AND message=? LIMIT 2");
+    find.addBindValue(peer);
+    find.addBindValue(id);
+    if (!find.exec() || !find.next() || (group && find.value(2).toInt()!=0)) return {};
+    const auto seq=find.value(0).toLongLong();
+    const auto self=owner.toString(QUuid::WithoutBraces);
+    const auto author=group ? find.value(1).toString() : (find.value(1).toBool() ? self : peer);
+    // 同号引用没有发送者信息，不能靠顺序猜测。
+    if (seq<=0 || !uuid(author) || find.next() || find.lastError().isValid()) return {};
+    QSqlQuery around(db);
+    around.prepare(group ? "SELECT seq FROM room_history WHERE room=? AND hidden=0 AND seq>? ORDER BY seq LIMIT 1 OFFSET 24"
+                         : "SELECT seq FROM history WHERE peer=? AND seq>? ORDER BY seq LIMIT 1 OFFSET 24");
+    around.addBindValue(peer);
+    around.addBindValue(seq);
+    if (!around.exec()) return {};
+    const auto before=around.next() ? around.value(0).toLongLong() : std::numeric_limits<qint64>::max();
+    if (around.lastError().isValid() || before<=seq) return {};
+    return {{"author",author},{"mine",author==self},{"id",id},{"before",before},{"reference",true}};
+}
+
 bool History::erase(const QString &peer,const QString &id,const QString &author,bool group) {
     if (!active || !uuid(peer) || !uuid(id) || !uuid(author)) return false;
     const bool own=author==owner.toString(QUuid::WithoutBraces);

@@ -81,6 +81,14 @@ void Apple::post(std::function<void()> job) {
     thread->start();
     Apple::post(setup);
 }
++ (void)drop:(NSArray<NSItemProvider *> *)items key:(NSString *)key epoch:(NSInteger)epoch {
+    if (!dispatcher || !items.count || items.count>20 || key.length>128) return;
+    auto offer=std::make_shared<Apple::Drop>();
+    offer->items=[items copy];
+    Apple::post([offer,id=QString::fromNSString(key),epoch]{
+        if (bridge) bridge->drop(offer,id,int(epoch));
+    });
+}
 + (void)send:(NSDictionary<NSString *, id> *)command {
     if (!dispatcher || ![NSJSONSerialization isValidJSONObject:command]) return;
     // 先取值再跨线程，不捕获来自 Swift 的临时字典或借用缓冲区。

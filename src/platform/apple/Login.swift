@@ -10,7 +10,7 @@ struct Submit: View {
             ZStack {
                 Text(title).font(.headline).opacity(busy ? 0 : 1)
                 if busy { ProgressView().tint(.white) }
-            }.frame(maxWidth: .infinity, minHeight: 34)
+            }.frame(maxWidth: .infinity, minHeight: 28)
         }
         .buttonStyle(.borderedProminent)
         .tint(.pine)
@@ -24,6 +24,9 @@ struct Login: View {
     @Environment(Client.self) private var client
     @State private var user = ""
     @State private var pass = ""
+    @State private var confirm = ""
+    @State private var recover = false
+    @Environment(\.scenePhase) private var scene
     @State private var name = ""
     @State private var code = ""
     @State private var mode = 0
@@ -73,8 +76,9 @@ struct Login: View {
                                 }
                             }
                             Button { setup = true } label: {
-                                Label(client.device.str("host"), systemImage: "server.rack").lineLimit(1)
+                                Label("连接设置", systemImage: "server.rack")
                                     .font(.subheadline).foregroundStyle(.secondary)
+                                    .frame(minHeight: 40)
                             }
                             .accessibilityLabel("连接设置").disabled(busy)
                         } else {
@@ -84,7 +88,7 @@ struct Login: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    .frame(maxWidth: 368)
+                    .frame(maxWidth: frame.size.width >= 700 ? 406 : 368)
                     .padding(.horizontal, 26).padding(.vertical, 28)
                     .frame(maxWidth: .infinity, minHeight: frame.size.height)
                 }
@@ -93,7 +97,13 @@ struct Login: View {
             .background(Color(uiColor: .systemGroupedBackground))
             .sheet(isPresented: $setup) { Connection() }
             .onAppear { user = client.device.str("username") }
-            .onChange(of: mode) { _, _ in pass = ""; code = ""; field = nil }
+            .onChange(of: mode) { _, _ in pass = ""; confirm = ""; code = ""; field = nil }
+            .onChange(of: scene) { _, phase in
+                if phase == .background { pass = ""; confirm = ""; code = ""; recover = false }
+            }
+            .confirmationDialog("将账号迁移到本机？", isPresented: $recover, titleVisibility: .visible) {
+                Button("确认更换设备", role: .destructive) { authenticate() }
+            } message: { Text("原设备将失去访问权限，旧设备上的历史记录不会迁移。") }
             .record(configured ? "login" : "setup")
         }
     }
@@ -116,10 +126,19 @@ struct Login: View {
                 }
                 Divider()
             }
-            SecureField(mode == 0 ? "密码" : "密码（至少 12 字节）", text: $pass)
-                .textContentType(mode == 0 ? .password : .newPassword)
-                .focused($field, equals: 2).submitLabel(.go)
-                .onSubmit { submit() }.frame(minHeight: 54)
+            SecureField(mode == 1 ? "密码（12 至 256 字节）" : "密码", text: $pass)
+                .textContentType(mode == 1 ? .newPassword : .password)
+                .focused($field, equals: 2).submitLabel(mode == 1 ? .next : .go)
+                .onSubmit { if mode == 1 { field = 3 } else { submit() } }.frame(minHeight: 54)
+            if mode == 1 {
+                Divider()
+                SecureField("再次输入密码", text: $confirm).textContentType(.newPassword)
+                    .focused($field, equals: 3).submitLabel(.go)
+                    .onSubmit { submit() }.frame(minHeight: 54)
+                if !confirm.isEmpty && pass != confirm {
+                    Text("两次输入的密码不同").font(.footnote).foregroundStyle(.red).padding(.bottom, 12)
+                }
+            }
         }
         .padding(.horizontal).background(Color(uiColor: .secondarySystemGroupedBackground),
                                          in: RoundedRectangle(cornerRadius: 18))
@@ -127,9 +146,19 @@ struct Login: View {
     }
     private func submit() {
         guard !busy, !user.isEmpty, !pass.isEmpty else { return }
+        guard mode != 1 || (!name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pass == confirm)
+            else { client.notify("请填写昵称并确认两次输入的密码一致"); return }
         field = nil
-        client.send("login", [user, pass, name, mode, code])
+        if mode == 2 {
+            guard code.count == 32 else { client.notify("请输入 32 位恢复码"); return }
+            recover = true
+        } else { authenticate() }
+    }
+    private func authenticate() {
+        guard !busy && !pass.isEmpty else { return }
+        client.send("login", [user.trimmingCharacters(in: .whitespacesAndNewlines), pass, name, mode, code])
         pass = ""
+        confirm = ""
         code = ""
     }
 }

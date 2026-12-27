@@ -773,6 +773,10 @@ bool Messenger::flushHistory() {
 QVariantMap Messenger::historyPage(const QString &account,qint64 before,const QString &search) {
     return history && flushHistory() ? history->page(account,before,search) : QVariantMap{{"error",true}};
 }
+QVariantMap Messenger::reference(const QString &peer,const QString &id,bool group) {
+    if (phase!=4 || !history || !(group ? flushGroups() : flushHistory())) return {};
+    return history->reference(peer,id,group);
+}
 bool Messenger::erase(const QString &peer,const QString &id,const QString &author,bool group) {
     if (phase!=4 || !history || !(group ? flushGroups() : flushHistory()) ||
         !device.checkpoint() || !history->erase(peer,id,author,group)) return false;

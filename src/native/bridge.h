@@ -21,6 +21,9 @@ public:
     void start();
     void call(const QByteArray &input);
     void focus(bool active,bool background);
+#ifdef Q_OS_IOS
+    void drop(std::shared_ptr<Apple::Drop> offer,const QString &key,int token);
+#endif
     void touch();
     void request();
 private:
@@ -53,6 +56,10 @@ private:
     QStringList candidates;
     int epoch=0;
     bool full=true,dirty=true,active=false,signedIn=false;
+    bool roster=true,threads=true,portraits=true,configured=false;
+#ifdef Q_OS_IOS
+    bool biometrics=false,inspect=true;
+#endif
 };
 bool prepare(const QString &path);
 }
