@@ -190,8 +190,14 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
         if (gate->locked()) write("locked","yes");
     });
     QObject::connect(phone,&Phone::reload,window,[] { write("configured","yes"); });
-    QObject::connect(phone,&Phone::tested,window,[](bool ok,const QString &) {
-        write(ok ? "verified" : "failed",ok ? "yes" : "connection test");
+    QObject::connect(phone,&Phone::tested,window,[](bool ok,const QString &issue) {
+        // 只保留错误类别，不能把地址、证书或服务端原文带入日志。
+        if (ok) return write("verified","yes");
+        if (issue.startsWith("连接超时")) return write("failed","probe timeout");
+        if (issue.startsWith("对端在")) return write("failed","probe peer closed");
+        if (issue.startsWith("未能完成")) return write("failed","probe handshake");
+        if (issue.contains("证书")) return write("failed","probe verification");
+        write("failed","probe transport");
     });
     const auto role=qEnvironmentVariable("CIPHERCHAT_CASE").section('-',0,0);
     static QPointer<Service> local;

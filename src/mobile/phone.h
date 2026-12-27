@@ -9,7 +9,7 @@
 class Guard;
 class Panel;
 #if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
-namespace Apple { struct Drop; }
+namespace Apple { struct Drop; struct Picker; }
 #endif
 
 class Phone final : public QObject {
@@ -42,6 +42,7 @@ public:
     bool apple() const;
     QStringList prints() const;
     bool selectedRoot() const { return !chosen.isEmpty() && chosen!=certificate(); }
+    void cancelSelection();
     void discardRoot() {
         if (chosen.isEmpty() && task!="certificate") return;
         chosen.clear();
@@ -105,6 +106,8 @@ private:
     QString task,destination,key,path,chosen,digits,waiting,message;
     std::shared_ptr<QTemporaryDir> folder;
 #if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    void closePicker();
+    std::shared_ptr<Apple::Picker> dialog;
     std::shared_ptr<Apple::Drop> supply;
     QList<QUrl> files;
     QVariantList picked;

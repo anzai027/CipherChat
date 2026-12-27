@@ -260,10 +260,17 @@ void Phone::level(int value) {
     emit changed();
 }
 
+void Phone::cancelSelection() {
+    // 会话结束后，系统晚到的文件或核验图片不能在新会话继续处理。
+    if (task=="certificate" || task=="qr" || task=="portrait" || task=="image" ||
+        task=="file" || task=="export" || pending()) reset();
+}
+
 void Phone::reset() {
     ++revision;
     task.clear(); waiting.clear(); digits.clear(); key.clear(); destination.clear(); path.clear(); message.clear();
 #if defined(CIPHERCHAT_NATIVE) && defined(Q_OS_IOS)
+    closePicker();
     files.clear(); picked.clear(); supply.reset();
 #endif
     folder.reset();

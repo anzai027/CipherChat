@@ -2,6 +2,7 @@
 #include "attachment.h"
 #include "guard.h"
 #include "phone.h"
+#include <atomic>
 #include <QPointer>
 #include <QDir>
 #include <QFile>
@@ -12,7 +13,24 @@
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+namespace Apple {
+struct Picker {
+    std::atomic_bool closed{false};
+    __weak UIViewController *controller=nil;
+};
+}
+
 namespace {
+// 只在主线程关闭本次选择器，避免干扰新打开的系统窗口。
+void closeDialog(const std::shared_ptr<Apple::Picker> &dialog) {
+    UIViewController *controller=dialog->controller;
+    UIViewController *host=controller.presentingViewController;
+    if (controller && host && host.presentedViewController==controller &&
+        !controller.isBeingDismissed && !controller.isBeingPresented) {
+        [host dismissViewControllerAnimated:NO completion:nil];
+    }
+}
+
 UIViewController *presenter() {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class] ||
@@ -170,6 +188,13 @@ void Phone::drop(std::shared_ptr<Apple::Drop> offer) {
     supply.reset();
 }
 
+void Phone::closePicker() {
+    if (!dialog) return;
+    const auto prior=std::move(dialog);
+    prior->closed.store(true);
+    dispatch_async(dispatch_get_main_queue(),^{ closeDialog(prior); });
+}
+
 void Phone::picker(const QString &mime,const QString &name) {
     const bool save=!name.isEmpty();
     const bool images=!save && mime=="image/*";
@@ -188,7 +213,10 @@ void Phone::picker(const QString &mime,const QString &name) {
     const auto target=path;
     const auto maximum=(task=="file" || task=="image") ? 20 : 1;
     const auto offer=supply;
+    const auto picker=std::make_shared<Apple::Picker>();
+    dialog=picker;
     dispatch_async(dispatch_get_main_queue(),^{
+        if (picker->closed.load()) return;
         UIViewController *host=presenter();
         if (!host || !keep) {
             Apple::post([owner,token] {
@@ -208,8 +236,9 @@ void Phone::picker(const QString &mime,const QString &name) {
             QList<QUrl> items;
             for (NSString *location in paths) items.append(QUrl::fromLocalFile(QString::fromNSString(location)));
             const bool ok=paths && (save || !items.isEmpty());
-            Apple::post([owner,token,items,save,ok,cancelled,keep]{
-                if (!owner || owner->revision!=token || owner->folder!=keep) return;
+            Apple::post([owner,token,items,save,ok,cancelled,keep,picker]{
+                if (!owner || owner->revision!=token || owner->folder!=keep || owner->dialog!=picker) return;
+                owner->dialog.reset();
                 if (cancelled || owner->guard.locked()) return owner->reset();
                 if (!save && ok) {
                     owner->path=items.first().toLocalFile();
@@ -238,7 +267,11 @@ void Phone::picker(const QString &mime,const QString &name) {
             controller=files;
         }
         objc_setAssociatedObject(controller,@selector(picker:didFinishPicking:),delegate,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [host presentViewController:controller animated:YES completion:nil];
+        if (picker->closed.load()) return;
+        picker->controller=controller;
+        [host presentViewController:controller animated:YES completion:^{
+            if (picker->closed.load()) closeDialog(picker);
+        }];
     });
     emit changed();
 }

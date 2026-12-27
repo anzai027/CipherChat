@@ -57,9 +57,7 @@ def check(client, contact, safety, room):
     require(True, "group history and account checks complete")
 
 
-def reopen(first, port, cold=True):
-    if cold:
-        boot(first.device)
+def reopen(first, port):
     require((first.path/"storage").is_file() and not (first.path/"server.key").exists(),
             "original tablet client container with no server material")
     pad = Native("tablet", first.device, "tablet-upgrade", first.path)
@@ -101,6 +99,16 @@ def checkup(cert, port, *clients):
         print(client.role, "audit response in ms", round(1000*(time.monotonic()-start), 2), flush=True)
 
 
+def retained(restored, contact, safety, room, offline):
+    partner = restored.order("peer", contact, lambda row: row["peer"] == contact and row["trust"] == "verified")
+    require(partner["number"] == safety, "same number after restarting partner")
+    restored.order("expect", offline, lambda row: row["mark"] == "read" and row["copies"] == 1)
+    restored.order("expect", "trail.txt", lambda row: row["found"] and row["copies"] == 1)
+    restored.order("room", room, lambda row: row["peer"] == room and row["send"] and row["joined"])
+    restored.order("expect", "badge.png", lambda row: row["found"] and row["copies"] == 1)
+    require(True, "read state, membership and private and group file records preserved after restarting partner")
+
+
 def run(phone, tablet, cert, port):
     baseline()
     first = start(tablet, "tablet", cert, server=False)
@@ -108,7 +116,7 @@ def run(phone, tablet, cert, port):
     first.authenticate(port)
     # 先单独完成原账号恢复，iPhone 启动期间不在另一台模拟器重复登录。
     sim("terminate", tablet, bundle)
-    pad = reopen(first, port, cold=False)
+    pad = reopen(first, port)
     checkup(cert, port, pad)
     previous = old.Client("phone", phone, cert)
     previous.configure(port)
@@ -151,9 +159,9 @@ def run(phone, tablet, cert, port):
     check(current, pad.id, safety, room)
     require(pad.wait(lambda x: x["mark"] == "double")["copies"] == 1,
             "offline message acknowledged after authenticated decryption, no early read")
-    sim("shutdown", tablet)
+    # 保留原来的 iPad 会话，确认已读确实对应 iPhone 的界面操作。
+    checkup(cert, port, current, pad)
     exercise.test(current, ["Native/testUpgrade"], ["inbox", "direct", "restored-group"], "upgrade-phone")
-    pad = reopen(first, port)
     checkup(cert, port, current, pad)
     pad.order("peer", current.id, lambda row: row["peer"] == current.id and row["trust"] == "verified")
     pad.order("expect", offline, lambda row: row["mark"] == "read" and row["copies"] == 1)
@@ -176,6 +184,15 @@ def run(phone, tablet, cert, port):
     require(True, "both native processes still online with verified TLS after transfers")
     sim("shutdown", phone)
     exercise.test(pad, ["Native/testPartner"], ["received", "group-received"], "upgrade-pad")
+    # 单独测试整机冷启动，重启前后都独立检查宿主服务。
+    checkup(cert, port, pad)
+    sim("shutdown", tablet)
+    boot(tablet)
+    checkup(cert, port)
+    restored = reopen(first, port)
+    checkup(cert, port, restored)
+    retained(restored, current.id, safety, room, offline)
+    require(True, "iPad cold boot and authenticated session restored")
 
 
 if __name__ == "__main__":

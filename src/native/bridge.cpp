@@ -135,6 +135,7 @@ Bridge::~Bridge() {
 
 void Bridge::wipe() {
     ++epoch;
+    if (phone) phone->cancelSelection();
     events={};
     prior={};
     feed.clear();
