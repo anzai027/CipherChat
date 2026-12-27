@@ -11,6 +11,7 @@
 #include "spool.h"
 #include "vault.h"
 #include <QPointer>
+#include <utility>
 #include "apple.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -195,7 +196,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
         .value("mobile/theme",0).toInt();
     auto *timer=new QTimer(panel);
     QObject::connect(timer,&QTimer::timeout,window,[=,seq=0,expected=QString{},last=QByteArray{},pin=QString{},
-        other=QPointer<Panel>{},label=QString{}]() mutable {
+        other=QPointer<Panel>{},label=QString{},delayed=QString{},held=false]() mutable {
 
         const auto order=QJsonDocument::fromJson(read("order")).object();
         if (order.value("id").toInt()>seq) {
@@ -237,6 +238,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 else if (cmd=="join") other->groupAction("accept");
                 else if (cmd=="expect") expected=arg;
                 else if (cmd=="send") {
+                    expected=arg;
                     const auto accepted=other->send(arg);
                     if (!accepted && !other->submitting()) return write("failed","peer send");
                 } else if (cmd=="file" && (arg=="badge.png" || arg=="kit.bin")) {
@@ -307,12 +309,23 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             else if (op=="pin") panel->configure("p/"+arg,true,false);
             else if (op=="mute") panel->configure("p/"+arg,false,true);
             else if (op=="reading") panel->setReading(arg=="on");
+            else if (op=="onpage" && other && !arg.isEmpty() &&
+                     qEnvironmentVariable("CIPHERCHAT_CASE")=="tablet-speed-upgrade") {
+                delayed=arg;
+                held=false;
+            }
             else if (op=="older") panel->olderHistory();
             else if (op=="latest") panel->latestHistory();
             else if (op=="search") panel->searchHistory(arg,false);
             else if (op=="quote") panel->quoteMessage(find(panel,arg).value("id").toString(),arg);
             else if (op=="path") phone->network(arg=="ready");
             else write("failed","operation");
+        }
+        if (other && !delayed.isEmpty() && panel->messages()->rowCount()>=120 &&
+            !panel->isReading() && !panel->detached() && panel->property("peer")==
+            other->property("profile").toMap().value("account")) {
+            expected=std::exchange(delayed,QString{});
+            if (!other->send(expected)) return write("failed","page send");
         }
         const auto row=panel->groups().value(0).toMap();
         const auto number=panel->property("number").toString();
@@ -327,7 +340,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             {"listed",panel->conversations()->rowCount()},
             {"requests",int(panel->property("requests").toList().size())},{"friends",int(panel->groupFriends().size())},
             {"trust",panel->property("trust").toString()},{"number",number.isEmpty() ? QString{} : QString::fromLatin1(hash(number.toUtf8()))},
-            {"peer",panel->property("peer").toString()},{"found",!expected.isEmpty() && !find(panel,expected).isEmpty()},
+            {"peer",panel->property("peer").toString()},{"found",!expected.isEmpty() && !found.isEmpty()},
             {"busy",panel->property("fileBusy").toBool()},{"room",row.value("room").toString()},
             {"invited",row.value("invited").toBool()},{"joined",row.value("joined").toBool()},
             {"send",panel->group().value("canSend").toBool()},{"page",window->property("page").toString()},
@@ -347,6 +360,10 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             result["otherTrust"]=other->property("trust").toString();
             result["otherNumber"]=value.isEmpty() ? QString{} : QString::fromLatin1(hash(value.toUtf8()));
         }
+        if (other && delayed.isEmpty() && panel->messages()->rowCount()>120 &&
+            !panel->isReading() && result.value("otherMark").toString()=="double" && !found.isEmpty()) held=true;
+        result["armed"]=!delayed.isEmpty();
+        result["held"]=held;
         result["reading"]=panel->property("reading").toBool();
         int copies=0;
         auto *rows=panel->messages();

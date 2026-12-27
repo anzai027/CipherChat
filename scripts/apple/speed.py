@@ -1,0 +1,86 @@
+"""在独立 iPad 模拟器中生成真实加密历史，冷启动后测量切换、分页和滚动。"""
+import json
+import shutil
+import statistics
+import tempfile
+import time
+from pathlib import Path
+
+from studio import Native, bundle, start, connect, run, inputs, exercise, devices, sim, evidence, require, ready
+
+
+def inspect(path):
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    layouts = [r["ms"] for r in rows if r["event"] == "layout"]
+    drags = [r for r in rows if r["event"] == "drag"]
+    pages = [r for r in rows if r["event"] == "prepend"]
+    inserts = [r for r in rows if r["event"] == "arrival"]
+    for kind, events in [("page", pages), ("arrival", inserts)]:
+        require(len(events) > 0 and all(r["offset"] <= 1 and r["visible"] == 1 for r in events),
+                kind+" kept the same anchor visible within 1 point")
+        print(kind, len(events), "maximum anchor shift in points", max(r["offset"] for r in events))
+    require(any(r["rows"] >= 120 for r in pages), "at least two real history pages")
+    require(len(layouts) >= 12, "twelve UI requests reached a visible layout")
+    print("Layout timing in ms, from selection to first nonempty visible layout, n/median/max",
+          len(layouts), round(statistics.median(layouts), 3), round(max(layouts), 3))
+    require(drags and sum(r["samples"] for r in drags) > 0, "scroll gestures recorded")
+    print("Simulator CADisplayLink: drag count, intervals, over 1.5x target, worst ms",
+          len(drags), sum(r["samples"] for r in drags), sum(r["late"] for r in drags),
+          round(max(r["max"] for r in drags), 3))
+
+
+def measure(device, cert):
+    pad = start(device, "tablet", cert)
+    port = (pad.path/"port").read_text()
+    pad.configure(port)
+    pad.authenticate(port)
+    contacts = {}
+    for n, (name, text) in enumerate([("leaf/叶青", "下午在图书馆碰面吧"),
+                                      ("sable/Alex", "See you on Saturday!"),
+                                      ("robin/江野", "")], 1):
+        contacts[name] = connect(pad, name, n)
+        if text:
+            pad.order("peer.send", text)
+            pad.order("expect", text, lambda x: x["found"] and x["otherFound"] and x["copies"] == 1)
+    robin = contacts["robin/江野"]
+    pad.order("pin", robin)
+    pad.order("reading", "on", lambda r: r["reading"])
+    # 每条都由独立的协议客户端发送，收件端和发送端确认后再发下一条。
+    clock = time.monotonic()
+    captions = ["今天出发的时候天刚亮。", "湖边的风真舒服 🌳", "Coffee by the lake ☕️",
+                "木桥左转就是下一段步道。\n沿着河岸走到小屋，我们可以在那里歇一会儿。",
+                "到了给我发条消息吧。", "看，刚才飞过去一群白鹭！"]
+    for n in range(1, 301):
+        text = f"湖畔 {n:03d}  " + captions[n % len(captions)]
+        pad.order("peer.send", text, lambda x: x["copies"] == 1 and x["otherFound"] and x["count"] == n
+                  and x["otherMark"] == "read")
+        if n % 50 == 0:
+            print("PASS confirmed messages", n, "setup seconds", round(time.monotonic() - clock, 2), flush=True)
+    pad.order("reading", "off")
+    sim("terminate", device, bundle)
+    restored = Native("tablet", device, "tablet-speed-upgrade")
+    restored.authenticate(port, pad.id)
+    restored.wait(lambda r: r["listed"] == 3 and r["friends"] == 3)
+    restored.order("companion", "robin/江野", lambda x: x.get("partner") == robin and x.get("other") == "online")
+    restored.order("peer.select", restored.id, lambda x: x["otherTrust"] == "verified")
+    metrics = restored.path/"metrics.jsonl"
+    try:
+        exercise.test(restored, ["Native/testSwitching"], ["long", "switched"], "switch")
+        row = restored.wait(lambda x: x["peer"] == robin and x["reading"] and x["more"])
+        require(row["count"] == 60, "cold start loaded the latest 60 message page")
+        restored.order("onpage", "新的地图已经寄出，明天见。", lambda r: r["armed"])
+        exercise.test(restored, ["Native/testPagination"], ["anchored", "paged", "rotated", "latest"], "page")
+        restored.wait(lambda r: r["otherMark"] == "read" and r["copies"] == 1 and r["reading"] and r["held"])
+        require(True, "decrypted while reading history, marked read only after returning to the bottom")
+        exercise.test(restored, ["Native/testScrolling"], ["measured"], "scroll")
+        ready(metrics, lambda value: '"drag"' in value, "display link output")
+        inspect(metrics)
+    finally:
+        if metrics.is_file():
+            shutil.copyfile(metrics, evidence/"timing.jsonl")
+
+
+if __name__ == "__main__":
+    _, tablets = devices()
+    with tempfile.TemporaryDirectory() as folder:
+        run(tablets[0]["udid"], "tablet", measure, inputs(Path(folder)))

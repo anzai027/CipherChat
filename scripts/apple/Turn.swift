@@ -139,6 +139,89 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    func testSwitching() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let names = [("leaf", "图书馆"), ("sable", "See you"), ("robin", "湖畔 300")]
+        for pass in 0..<4 {
+            for (name, text) in names {
+                let row = app.buttons["thread." + name].firstMatch
+                try find(row, "switch-peer").tap()
+                let line = try find(message(app, text), "switch-message")
+                XCTAssertTrue(line.isHittable)
+                XCTAssertTrue(app.textViews["chat.input"].firstMatch.isHittable)
+                XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+                if pass == 0 && name == "robin" { capture("long") }
+            }
+        }
+        capture("switched")
+    }
+
+    @MainActor
+    func testPagination() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        try find(app.buttons["thread.robin"].firstMatch, "history-row").tap()
+        let list = try find(app.collectionViews["chat.timeline"].firstMatch, "history-list")
+        let bottom = try find(message(app, "湖畔 300"), "bottom")
+        XCTAssertTrue(bottom.isHittable)
+        let button = app.buttons["chat.latest"].firstMatch
+        let arrived = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND value CONTAINS %@", "chat.latest", "1 条新消息")).firstMatch
+        for _ in 0..<10 {
+            list.swipeDown(velocity: .fast)
+            if arrived.waitForExistence(timeout: 2) { break }
+        }
+        try find(arrived, "history-arrival")
+        XCTAssertFalse(bottom.exists && bottom.isHittable)
+        let hidden = message(app, "新的地图")
+        XCTAssertFalse(hidden.exists && hidden.isHittable)
+        capture("anchored")
+        for _ in 0..<3 { list.swipeDown() }
+        XCTAssertTrue(arrived.isHittable)
+        let box = list.frame.insetBy(dx: 0, dy: 32)
+        let tree = try list.snapshot()
+        func labels(_ node: XCUIElementSnapshot) -> [String] {
+            if node.identifier == "message.received", box.contains(CGPoint(x: node.frame.midX, y: node.frame.midY)) {
+                return [node.label]
+            }
+            return node.children.flatMap(labels)
+        }
+        let visible = labels(tree)
+        XCTAssertGreaterThan(visible.count, 2)
+        let reference = try XCTUnwrap(visible.dropFirst(visible.count / 2).first)
+        capture("paged")
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        XCTAssertTrue(arrived.isHittable)
+        let retained = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "message.received", reference)).firstMatch
+        try find(retained, "rotation-anchor")
+        XCTAssertTrue(retained.isHittable)
+        capture("rotated")
+        button.tap()
+        let newest = try find(message(app, "新的地图"), "latest-message")
+        XCTAssertTrue(button.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(newest.isHittable)
+        capture("latest")
+    }
+
+    @MainActor
+    func testScrolling() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        try find(app.buttons["thread.robin"].firstMatch, "scroll-peer").tap()
+        let list = try find(app.collectionViews["chat.timeline"].firstMatch, "scroll-list")
+        let options = XCTMeasureOptions()
+        options.iterationCount = 3
+        measure(metrics: [XCTClockMetric(), XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            list.swipeDown()
+            list.swipeUp()
+        }
+        capture("measured")
+    }
+
+    @MainActor
     func testTablet() throws {
         let app = try screen()
         let row = try find(app.buttons["thread.robin"].firstMatch, "sidebar")

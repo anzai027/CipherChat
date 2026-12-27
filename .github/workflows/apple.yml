@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, release]
+        options: [phone, tablet, upgrade, cross, personal, speed, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'personal' }}
+      SCOPE: ${{ inputs.suite || 'speed' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -115,6 +115,9 @@ jobs:
       - name: Upgrade a populated v17 iPhone and talk to native iPad
         if: "!cancelled() && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && env.SCOPE == 'cross'"
         run: python3 -u scripts/apple/cross.py 2>&1 | tee evidence/cross.log
+      - name: Measure iPad switching, pagination and scrolling
+        if: "!cancelled() && steps.driver.outcome == 'success' && env.SCOPE == 'speed'"
+        run: python3 -u scripts/apple/speed.py 2>&1 | tee evidence/speed.log
       - name: iPad portrait, landscape, inspector and group
         if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log

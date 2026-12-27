@@ -62,11 +62,31 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private var last = 0
     private var measured = CGSize.zero
     private var follow = true
+    private var settling = false
     private var request = ""
     private var applying = false
     private var deferred: ([Line], Int)?
     private var visible = false
     private var target = ""
+#if targetEnvironment(simulator)
+    private let probe = Probe()
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { probe.begin() }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { probe.end() }
+    }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { probe.end() }
+
+    private func sample(_ anchor: (String, CGFloat)?, prepend: Bool, appended: Bool) {
+        guard Probe.enabled, let (id, offset) = anchor, prepend || appended else { return }
+        let index = source.indexPath(for: id)
+        let attr = index.flatMap { layout.layoutAttributesForItem(at: $0) }
+        let delta = attr.map { abs($0.frame.minY - list.contentOffset.y - offset) } ?? .infinity
+        let shown = index.map { list.indexPathsForVisibleItems.contains($0) } ?? false
+        Probe.record(prepend ? "prepend" : "arrival", ["offset": delta.isFinite ? Double(delta) : -1,
+                     "visible": shown && delta.isFinite ? 1 : 0, "rows": Double(ids.count)])
+    }
+#endif
 
     override func loadView() {
         layout.minimumInteritemSpacing = 0
@@ -103,7 +123,21 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         visible = false
+#if targetEnvironment(simulator)
+        probe.end()
+#endif
         report()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        let anchor = isViewLoaded ? freeze() : nil
+        super.viewWillTransition(to: size, with: coordinator)
+        guard let anchor else { return }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            guard let self, !self.applying, !self.follow, !self.list.isDragging else { return }
+            self.list.layoutIfNeeded()
+            self.restore(anchor)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -114,8 +148,11 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         measured = size
         if width { sizes.removeAll(keepingCapacity: true); layout.invalidateLayout() }
         if !applying {
-            if width { updateVisible() }
-            if follow { pin(false) }
+            if width {
+                list.layoutIfNeeded()
+                updateVisible()
+            }
+            if follow && !settling { pin(false) }
             report()
         }
     }
@@ -133,7 +170,10 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         guard last != value else { return }
         last = value
         follow = true
-        if !applying { pin(!reduced); report() }
+        if !applying {
+            pin(!reduced)
+            report()
+        }
     }
 
     func display(_ rows: [Line], revision next: Int, revised: Range<Int>? = nil) {
@@ -191,6 +231,10 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
             self.list.layoutIfNeeded()
             self.applying = false
             self.restore(anchor)
+#if targetEnvironment(simulator)
+            self.list.layoutIfNeeded()
+            self.sample(anchor, prepend: prepend, appended: appended)
+#endif
             self.report()
             if let pending = self.deferred {
                 self.deferred = nil
@@ -248,8 +292,17 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 
     private func pin(_ animated: Bool) {
         let end = max(0, list.contentSize.height - list.bounds.height)
+        // 正在滚回底部时保留未读状态，直到最终内容真正进入视口。
+        settling = animated && abs(end - list.contentOffset.y) > 0.5
         guard abs(end - list.contentOffset.y) > 0.5 else { return }
-        list.setContentOffset(CGPoint(x: 0, y: end), animated: animated)
+        list.setContentOffset(CGPoint(x: 0, y: end), animated: settling)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard settling else { return }
+        settling = false
+        follow = scrollView.contentSize.height - scrollView.bounds.height - scrollView.contentOffset.y <= 36
+        report()
     }
 
     func locate(_ id: String) {
@@ -257,6 +310,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let hits = ids.filter { $0 == id || values[$0]?.message == id }
         guard hits.count == 1, let item = hits.first, let index = source.indexPath(for: item) else { return }
         follow = false
+        settling = false
         list.scrollToItem(at: index, at: .centeredVertically, animated: false)
         list.layoutIfNeeded()
         if let cell = list.cellForItem(at: index) as? Bubble {
@@ -270,10 +324,15 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     private func report() {
-        let end = follow
+        let end = follow && !settling
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.follow == end else { return }
+            guard let self, (self.follow && !self.settling) == end else { return }
             let shown = self.visible && self.list.window != nil && self.list.bounds.height > 0
+#if targetEnvironment(simulator)
+            if shown, let id = self.ids.first, !self.list.indexPathsForVisibleItems.isEmpty {
+                Probe.ready(id, count: self.ids.count)
+            }
+#endif
             if self.viewport?.presented != shown { self.viewport?.presented = shown }
             if self.viewport?.bottom != end { self.viewport?.bottom = end }
             if end && self.viewport?.arrivals != 0 { self.viewport?.arrivals = 0 }
@@ -283,7 +342,11 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     func scrollViewDidScroll(_ scroll: UIScrollView) {
         guard !applying && (scroll.isDragging || scroll.isDecelerating || scroll.isTracking) else { return }
         let end = scroll.contentSize.height - scroll.bounds.height - scroll.contentOffset.y <= 36
-        if end != follow { follow = end; report() }
+        if end != follow || settling {
+            settling = false
+            follow = end
+            report()
+        }
         if scroll.contentOffset.y < 100, more, let id = ids.first, id != request {
             request = id
             older?()

@@ -60,7 +60,10 @@ struct Room: View {
                         .frame(minWidth: 24, minHeight: 24).padding(10)
                         .background(.regularMaterial, in: Capsule()).shadow(color: .black.opacity(0.1), radius: 5)
                     }
-                    .accessibilityLabel("回到最新消息").padding(14)
+                    .accessibilityLabel("回到最新消息")
+                    .accessibilityIdentifier("chat.latest")
+                    .accessibilityValue(viewport.arrivals > 0 ? "\(viewport.arrivals) 条新消息" : "")
+                    .padding(14)
                 }
             }
             if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers() }

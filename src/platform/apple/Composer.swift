@@ -7,7 +7,7 @@ struct Composer: View {
     var viewport: Viewport
     @State private var composing = false
     var key: String
-    private var draft: String { route.drafts[key] ?? "" }
+    private var draft: String { route.draft(key).text }
     private var waiting: Bool { route.pending.values.contains { $0.key == key } }
     private var canSend: Bool {
         !waiting && !composing && client.key == key && client.writable &&
@@ -43,8 +43,8 @@ struct Composer: View {
                 .accessibilityLabel("附件")
                 .disabled(!client.chat.flag("attachments") || client.device.flag("busy") ||
                           client.chat.flag("fileBusy") || client.chat.flag("fileRetry"))
-                Editor(text: Binding(get: { route.drafts[key] ?? "" }, set: { text in
-                    if text.isEmpty { route.drafts[key] = nil } else { route.drafts[key] = text }
+                Editor(text: Binding(get: { route.draft(key).text }, set: { text in
+                    route.draft(key).text = text
                     client.touch()
                 }), focus: $viewport.writing, composing: $composing, submit: send)
                 .padding(.vertical, 3)

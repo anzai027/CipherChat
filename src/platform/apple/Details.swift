@@ -80,7 +80,7 @@ struct Details: View {
                     return
                 }
                 if item.action == "clear" {
-                    route.drafts[item.key] = nil
+                    route.draft(item.key).text = ""
                     client.send("clear", [item.key, true])
                 } else if room {
                     client.send("group", [item.action, item.target])

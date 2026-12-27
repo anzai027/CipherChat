@@ -27,7 +27,8 @@ extension ThreadItem {
 
 struct ThreadRow: View {
     let item: ThreadItem
-    var draft: String
+    let entry: Draft
+    private var draft: String { entry.text }
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 52
     private var row: Fields { item.row }
     private var unread: Int { row.int("unread") }
@@ -99,7 +100,7 @@ struct Inbox: View {
             }
             ForEach(current) { item in
                 Button { route.show(item.id, using: client) } label: {
-                    ThreadRow(item: item, draft: route.drafts[item.id] ?? "")
+                    ThreadRow(item: item, entry: route.draft(item.id))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(item.room ? "thread.group" : "thread." + item.row.str("username"))
@@ -164,7 +165,7 @@ struct Inbox: View {
             get: { clear != nil }, set: { if !$0 { clear = nil } }
         ), titleVisibility: .visible, presenting: clear) { item in
             Button("清空记录", role: .destructive) {
-                route.drafts[item.id] = nil
+                route.draft(item.id).text = ""
                 client.send("clear", [item.id, true])
             }
         } message: { item in Text("仅清空与「\(item.name)」的本机记录。待发送的消息将保留。") }

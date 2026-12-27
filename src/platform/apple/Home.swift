@@ -17,13 +17,25 @@ enum Sheet: String, Identifiable {
 }
 
 @MainActor @Observable
+final class Draft {
+    var text = ""
+}
+
+@MainActor @Observable
 final class Route {
     var place = Place.chats
     var path = [String]()
     var sheet: Sheet?
     var inspector = false
     var find = 0
-    var drafts = [String: String]()
+    // 草稿按会话订阅，输入一个字只更新输入框和对应的侧栏行。
+    @ObservationIgnored private var drafts = [String: Draft]()
+    func draft(_ key: String) -> Draft {
+        if let current = drafts[key] { return current }
+        let value = Draft()
+        drafts[key] = value
+        return value
+    }
     var selection: String { path.last ?? "" }
     var pending: [String: (key: String, text: String)] = [:]
     func show(_ value: String, using client: Client) {
@@ -31,6 +43,9 @@ final class Route {
         sheet = nil
         place = .chats
         guard value != selection || client.key != value else { return }
+#if targetEnvironment(simulator)
+        Probe.opening(value)
+#endif
         client.send("select", [String(value.dropFirst(2)), value.hasPrefix("g/")])
         path = [value]
     }
@@ -79,8 +94,8 @@ struct Home: View {
             }
             .onChange(of: client.ticket) { _, id in
                 if let draft = route.pending.removeValue(forKey: id), client.sent == id,
-                   route.drafts[draft.key] == draft.text {
-                    route.drafts[draft.key] = nil
+                   route.draft(draft.key).text == draft.text {
+                    route.draft(draft.key).text = ""
                 }
             }
         }
