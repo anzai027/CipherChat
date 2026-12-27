@@ -83,7 +83,8 @@ class Native(old.Client):
         print("Window", name, result.split()[1:])
 
     def authenticate(self, port, existing=None):
-        self.order("probe", until=lambda x: (self.path/"verified").exists() and not x["busy"])
+        (self.path/"verified").unlink(missing_ok=True)
+        self.order("probe", until=lambda x: (self.path/"verified").exists() and not x["working"])
         status = self.order("restore" if existing else "login", port,
                             lambda x: x["state"] == "online" and x["id"])
         self.id = status["id"]
@@ -252,9 +253,13 @@ def media(phone):
 def tools(phone):
     text = "这里是我刚加的书签。\nBookmarked 🌱"
     phone.order("peer.send", text, lambda r: r["copies"] == 1 and r["otherMark"] == "read")
+    marker = phone.path/"reference"
+    require(not marker.exists(), "no earlier jump to an original")
     exercise.test(phone, ["Native/testTools"], ["results", "found", "original", "delete", "copied"], "tools")
     require(sim("pbpaste", phone.device) == text,
             "copied exact test text, emoji and newline inside same simulator")
+    require(marker.is_file() and marker.read_text() == "visible",
+            "located visible reply followed by the exact original in the collection view")
     phone.wait(lambda r: r["otherFound"] and not r["found"] and r["copies"] == 0)
     phone.order("search", "书签", lambda r: r["searched"] and not r["looking"] and r["matches"] == 0 and not r["searchFailed"])
     require(True, "one device deleted the selected message and other device kept its copy")
@@ -275,10 +280,11 @@ def tools(phone):
 
 def pinyin(device, cert):
     phone = start(device, "phone", cert, language=True)
-    if os.environ.get("SCOPE") == "interaction":
+    if os.environ.get("SCOPE") in ("interaction", "typing"):
         (evidence/"phone-setup-native.png").rename(evidence/"pinyin-setup-native.png")
     port = (phone.path/"port").read_text()
     phone.configure(port)
+    (evidence/"phone-login.png").rename(evidence/"pinyin-login.png")
     phone.authenticate(port)
     pair(phone)
     phone.view("thread")
@@ -293,6 +299,10 @@ def fresh(device, cert):
     port = (phone.path/"port").read_text()
     phone.configure(port)
     phone.view("login")
+    phone.order("stage", until=lambda row: row["provisional"])
+    exercise.test(phone, ["Native/testConnection"], ["register", "pending", "verified", "edited"], "setup")
+    phone.wait(lambda row: not row["provisional"] and not row["working"])
+    require((phone.path/"verified").is_file(), "UI cancelled second root, verified original, hid stale result on edit")
     phone.authenticate(port)
     take(device, "phone-inbox-native")
     pair(phone)
@@ -339,7 +349,7 @@ if __name__ == "__main__":
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
         elif sys.argv[1] == "pinyin":
-            index = 1 if os.environ.get("SCOPE") == "interaction" else 0
+            index = 1 if os.environ.get("SCOPE") in ("interaction", "typing") else 0
             require(len(phones) > index and (index == 0 or phones[1]["udid"] != phones[0]["udid"]),
                     "separate phone containers for keyboard and normal tests")
             print("Pinyin on", phones[index]["name"], flush=True)

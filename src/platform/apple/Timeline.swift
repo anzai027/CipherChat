@@ -392,6 +392,11 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         list.scrollToItem(at: index, at: .centeredVertically, animated: false)
         list.layoutIfNeeded()
         if let cell = list.cellForItem(at: index) as? Bubble {
+#if targetEnvironment(simulator)
+            if cell.window != nil, cell.id == item, cell.frame.intersects(list.bounds), let line = values[item] {
+                Probe.located(line)
+            }
+#endif
             let color = cell.bubble.backgroundColor
             cell.bubble.backgroundColor = .systemYellow.withAlphaComponent(0.42)
             UIView.animate(withDuration: reduced ? 0 : 0.65, delay: 0.2, options: [.allowUserInteraction]) {

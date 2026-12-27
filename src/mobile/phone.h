@@ -42,6 +42,12 @@ public:
     bool apple() const;
     QStringList prints() const;
     bool selectedRoot() const { return !chosen.isEmpty() && chosen!=certificate(); }
+    void discardRoot() {
+        if (chosen.isEmpty() && task!="certificate") return;
+        chosen.clear();
+        if (task=="certificate") reset();
+        else emit changed();
+    }
     qreal scale() const;
     bool reduced() const;
     bool notifications() const;

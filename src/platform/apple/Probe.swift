@@ -6,6 +6,16 @@ import UIKit
 final class Probe: NSObject {
     static let enabled = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "tablet-speed-upgrade"
     private static let queue = DispatchQueue(label: "CipherChat.UI.Measure")
+    private static var reference: String?
+    static func located(_ line: Line) {
+        guard ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone" else { return }
+        if line.own && !line.reply.isEmpty { reference = line.reply; return }
+        guard !line.own, line.message == reference else { return }
+        reference = nil
+        let path = URL.documentsDirectory.appending(path: "Checks/reference")
+        queue.async { try? Data("visible".utf8).write(to: path, options: .atomic) }
+    }
+
     private static var pending: (String, CFTimeInterval)?
     private static var received: CFTimeInterval?
     private static var hits = 0

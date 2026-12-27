@@ -51,7 +51,7 @@ private:
     QJsonObject prior;
     QJsonArray events;
     QList<QVariantMap> feed;
-    QString current,failure,pending;
+    QString current,failure,pending,fingerprint;
     QJsonValue ticket;
     QStringList candidates;
     int epoch=0;

@@ -62,6 +62,11 @@ struct Login: View {
                                         .font(.callout).foregroundStyle(.secondary)
                                 }
                                 fields
+                                if mode == 1 {
+                                    Text("用户名用 3 至 24 位英文字母、数字或下划线。每个账号绑定一台设备，另一台设备请单独注册。")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                                 if !client.chat.str("problem").isEmpty {
                                     Text(client.chat.str("problem")).font(.footnote).foregroundStyle(.red)
                                 }
@@ -77,10 +82,10 @@ struct Login: View {
                             }
                             Button { setup = true } label: {
                                 Label("连接设置", systemImage: "server.rack")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                    .frame(minHeight: 40)
+                                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.jade)
+                                    .frame(minHeight: 44).contentShape(Rectangle())
                             }
-                            .accessibilityLabel("连接设置").disabled(busy)
+                            .accessibilityLabel("连接设置").accessibilityIdentifier("account.connection").disabled(busy)
                         } else {
                             Submit(title: "设置服务器") { setup = true }
                                 .accessibilityIdentifier("server.open")
@@ -95,7 +100,10 @@ struct Login: View {
                 .scrollDismissesKeyboard(.interactively)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .sheet(isPresented: $setup) { Connection() }
+            .sheet(isPresented: $setup, onDismiss: {
+                client.probe = ""
+                client.send("discardRoot")
+            }) { Connection() }
             .onAppear { user = client.device.str("username") }
             .onChange(of: mode) { _, _ in
                 pass = ""; confirm = ""; code = ""; field = nil
@@ -122,6 +130,7 @@ struct Login: View {
             if mode != 0 {
                 if mode == 1 {
                     TextField("昵称（最多 24 个字，不含空格）", text: $name).focused($field, equals: 1)
+                        .accessibilityIdentifier("account.nickname")
                         .submitLabel(.next).onSubmit { field = 2 }.frame(minHeight: 54)
                 } else {
                     SecureField("一次性恢复码", text: $code).focused($field, equals: 1)
@@ -177,7 +186,7 @@ struct Connection: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("服务器") {
+                Section {
                     LabeledContent("地址") {
                         TextField("域名或 IP 地址", text: $host)
                             .multilineTextAlignment(.trailing).keyboardType(.URL)
@@ -189,6 +198,8 @@ struct Connection: View {
                             .multilineTextAlignment(.trailing).keyboardType(.numberPad)
                             .accessibilityIdentifier("server.port")
                     }
+                } header: { Text("服务器") } footer: {
+                    Text("地址只填域名或 IP，端口单独填写。不要加 https:// 或路径。")
                 }
                 Section {
                     Button { client.send("pick", ["certificate"]) } label: {
@@ -197,6 +208,7 @@ struct Connection: View {
                     if !client.prints.isEmpty {
                         Text("证书指纹（SHA-256）").font(.footnote).foregroundStyle(.secondary)
                         Text(client.prints).font(.caption.monospaced()).textSelection(.enabled)
+                            .accessibilityIdentifier("server.identity")
                     }
                 } header: { Text("服务器身份") } footer: {
                     Text("选择管理员提供的公开根证书（.pem），通过可信渠道核对指纹。请勿导入私钥。")
@@ -206,8 +218,8 @@ struct Connection: View {
                         Button("验证已保存的连接") {
                             client.probe = "正在验证…"
                             client.send("probe")
-                        }.disabled(changed)
-                        if !client.probe.isEmpty { Text(client.probe).font(.callout) }
+                        }.disabled(changed).accessibilityIdentifier("server.verify")
+                        if !changed && !client.probe.isEmpty { Text(client.probe).font(.callout) }
                     } footer: {
                         if changed { Text("保存更改后再验证连接。切换服务器会打开独立的本机资料。") }
                     }
@@ -216,9 +228,11 @@ struct Connection: View {
             .disabled(client.device.flag("busy"))
             .navigationTitle("连接设置").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.accessibilityIdentifier("server.cancel")
+                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { client.send("connection", [2, host, Int(port) ?? 0]) }
+                    Button("保存") { client.send("connection", [2, host, Int(port) ?? 0, client.prints]) }
                         .disabled(client.device.flag("busy") || host.isEmpty || client.prints.isEmpty ||
                                   !(1...65535).contains(Int(port) ?? 0))
                 }
@@ -229,7 +243,8 @@ struct Connection: View {
                 client.probe = ""
                 client.send("prints")
             }
-            .onChange(of: client.device.flag("busy")) { _, busy in if !busy { client.send("prints") } }
+            .onChange(of: changed) { _, _ in client.probe = "" }
+            .onChange(of: client.prints) { _, _ in client.probe = "" }
             .record("connection")
         }
     }

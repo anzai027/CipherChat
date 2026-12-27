@@ -66,7 +66,7 @@ final class Client {
     var epoch = -1
     var alert = ""
     var probe = ""
-    var prints = ""
+    var prints: String { device.str("fingerprint") }
     var saved = false
     var active = false
     var shielding = false
@@ -135,7 +135,6 @@ final class Client {
             sent = ""
             destination = ""
             alert = ""
-            prints = ""
             probe = ""
         }
         if let value = data["epoch"] as? Int { epoch = value }
@@ -180,7 +179,6 @@ final class Client {
             case "toast", "banner": notify(text)
             case "tested":
                 probe = args.first as? Bool == true ? "连接成功，已核对服务器身份" : (args.last as? String ?? "未能连接")
-            case "prints": prints = args.last as? String ?? ""
             case "saved": saved = true
             case "room": created = text
             case "sent":

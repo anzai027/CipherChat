@@ -90,6 +90,7 @@ Bridge::Bridge(QString folder,Output output)
             if (panel) {
                 panel->setReading(false);
                 panel->cancelFile();
+                if (phone) phone->discardRoot();
             }
             wipe();
             state();
@@ -128,7 +129,10 @@ void Bridge::reset() {
     panel.reset();
     failure.clear();
     phone=std::make_unique<Phone>(root,guard);
-    connect(phone.get(),&Phone::changed,this,&Bridge::update);
+    connect(phone.get(),&Phone::changed,this,[this] {
+        if (!signedIn && !phone->busy()) fingerprint=phone->prints().value(2);
+        update();
+    });
     connect(phone.get(),&Phone::reload,this,[this] {
         // 返回事件循环后再释放触发信号的对象。
         QTimer::singleShot(0,phone.get(),[this] { reset(); });
@@ -174,7 +178,8 @@ void Bridge::replace() {
     panel=std::make_unique<Panel>(vault,true,root+"/scratch");
     panel->setReading(false);
     phone->bind(panel.get());
-    configured=!phone->host().isEmpty() && !phone->prints().value(2).isEmpty();
+    fingerprint=phone->prints().value(2);
+    configured=!phone->host().isEmpty() && !fingerprint.isEmpty();
     auto client=panel.get();
     auto device=phone.get();
     connect(client,&Panel::changed,this,&Bridge::refresh);
@@ -290,6 +295,7 @@ QJsonObject Bridge::collect() {
     if (phone->pending()) device["selection"]=QJsonArray::fromVariantList(phone->selection());
 #endif
     device["configured"]=configured;
+    if (!signedIn) device["fingerprint"]=fingerprint;
     device["theme"]=prefs->value("theme",0).toInt();
     device["wallpaper"]=prefs->value("wallpaper",1).toInt();
     device["reduced"]=prefs->value("reduced",false).toBool();
@@ -446,18 +452,31 @@ void Bridge::execute(const QString &cmd,const QJsonArray &args) {
     auto &chat=*panel;
     const auto peer=chat.property("peer").toString();
     const auto digits=chat.property("number").toString();
-    if (cmd=="lock") guard.lock();
+    if (cmd=="discardRoot" && !signedIn) phone->discardRoot();
+    else if (cmd=="lock") guard.lock();
     else if (!active && cmd!="reading" && cmd!="release") return;
     else if (cmd=="resetForm" && !signedIn) chat.resetForm();
     else if (cmd=="login" && !signedIn && num(3)>=0 && num(3)<=2) {
         if (!chat.passwordIssue(b).isEmpty()) return error("密码需为 12 至 256 字节");
         phone->login(a,b,c,num(3),str(4));
     }
-    else if (cmd=="connection") phone->configure(num(0),b,num(2));
+    else if (cmd=="connection" && !signedIn && num(0)==2) {
+        const auto current=phone->prints().value(2);
+        // 只保存界面刚显示过的证书，防止选择器晚到的结果替换已核对的证书。
+        if (current.isEmpty() || current!=str(3) || current!=fingerprint) {
+            fingerprint=current;
+            update();
+            return error("证书已变化，请重新核对指纹后保存");
+        }
+        phone->configure(2,b,num(2));
+    }
     else if (cmd=="probe") phone->probe();
     else if (cmd=="local") phone->allowLocal();
-    else if (cmd=="prints") add("prints",QJsonArray::fromStringList(phone->prints()));
-    else if (cmd=="pick" && (a=="certificate" || signedIn)) phone->choose(a,b);
+    else if (cmd=="prints" && !signedIn) {
+        fingerprint=phone->prints().value(2);
+        update();
+    }
+    else if (cmd=="pick" && (a=="certificate")!=signedIn) phone->choose(a,b);
     else if (cmd=="prefs" && (a=="theme" || a=="wallpaper") && num(1)>=0 && num(1)<=(a=="theme" ? 2 : 3)) {
         prefs->setValue(a,num(1));
         prefs->sync();

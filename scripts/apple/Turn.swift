@@ -161,6 +161,49 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    func testConnection() throws {
+        let app = try screen()
+        let modes = app.segmentedControls.firstMatch.buttons
+        try find(modes.element(boundBy: 1), "registration").tap()
+        let nickname = try find(app.textFields["account.nickname"].firstMatch, "nickname")
+        XCTAssertFalse(app.buttons["account.submit"].firstMatch.isEnabled)
+        capture("register")
+        modes.element(boundBy: 0).tap()
+        XCTAssertTrue(nickname.waitForNonExistence(timeout: 6))
+        let show = app.buttons["account.connection"].firstMatch
+        try find(show, "setup").tap()
+        let verify = try find(app.buttons["server.verify"].firstMatch, "probe")
+        let identity = try find(app.descendants(matching: .any).matching(identifier: "server.identity").firstMatch, "identity")
+        let other = identity.label
+        XCTAssertFalse(other.isEmpty)
+        XCTAssertFalse(verify.isEnabled)
+        capture("pending")
+        let cancel = try find(app.buttons["server.cancel"].firstMatch, "cancel")
+        cancel.tap()
+        XCTAssertTrue(verify.waitForNonExistence(timeout: 6))
+        try find(show, "reopen").tap()
+        try find(verify, "probe-original")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: verify)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 6), .completed)
+        try find(identity, "original")
+        XCTAssertFalse(identity.label.isEmpty)
+        XCTAssertNotEqual(identity.label, other)
+        XCTAssertEqual(app.textFields["server.host"].firstMatch.value as? String, "127.0.0.1")
+        verify.tap()
+        let success = try find(app.staticTexts["连接成功，已核对服务器身份"].firstMatch, "connected")
+        capture("verified")
+        let port = try find(app.textFields["server.port"].firstMatch, "port")
+        port.tap()
+        port.typeText("1")
+        XCTAssertTrue(success.waitForNonExistence(timeout: 6))
+        XCTAssertFalse(verify.isEnabled)
+        capture("edited")
+        cancel.tap()
+        XCTAssertTrue(verify.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(show.isHittable)
+    }
+
+    @MainActor
     func testSwitching() throws {
         let app = try screen()
         XCUIDevice.shared.orientation = .landscapeRight
@@ -541,10 +584,26 @@ final class Native: XCTestCase {
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
         try option(settings, "General", "general").tap()
         try option(settings, "Keyboards?", "keyboard").tap()
-        try option(settings, "Keyboards", "keyboards", scroll: 0).tap()
+        // 标题和首行都叫 Keyboards，只点导航栏下的设置项。
+        let matches = settings.descendants(matching: .any).matching(NSPredicate(
+            format: "label ==[c] %@ OR identifier ==[c] %@", "Keyboards", "Keyboards"))
+        let top = settings.navigationBars.firstMatch.frame.maxY
+        let options = matches.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.minY >= top - 1 }
+        guard let item = options.first else {
+            capture("keyboard-list-missing")
+            XCTFail("Missing keyboard list row below the navigation bar")
+            throw Failure.missing
+        }
+        item.tap()
+        capture("keyboards")
         let pattern = ".*(Pinyin|简体拼音|拼音|Chinese.*Simplified).*"
         if !named(settings, pattern).waitForExistence(timeout: 2) {
             try option(settings, "Add New Keyboard.*", "new-keyboard", scroll: 0).tap()
+            let filter = settings.searchFields.firstMatch
+            if filter.waitForExistence(timeout: 2), filter.isHittable {
+                filter.tap()
+                filter.typeText("Chinese")
+            }
             try option(settings, "Chinese.*Simplified.*", "chinese", scroll: 7).tap()
             let pinyin = try option(settings, "Pinyin.*QWERTY.*", "qwerty", scroll: 0)
             if !pinyin.isSelected { pinyin.tap() }

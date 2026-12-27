@@ -268,6 +268,10 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                 phone->configure(2,"127.0.0.1",arg.toInt());
                 return;
             }
+            else if (op=="stage") {
+                if (phone->host()!="127.0.0.1" || !phone->trust(folder()+"other.pem") || !phone->selectedRoot())
+                    return write("failed","staged certificate");
+            }
             else if (op=="probe") phone->probe();
             else if (op=="login" || op=="restore") {
                 // 仅模拟器测试账号在升级后复用随机口令。
@@ -394,6 +398,7 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
         result["pending"]=int(phone->selection().size());
         result["working"]=phone->busy();
 #endif
+        result["provisional"]=phone->selectedRoot();
         result["more"]=panel->property("older").toBool();
         result["looking"]=panel->property("looking").toBool();
         result["searched"]=panel->keyword()==QStringLiteral("书签");
