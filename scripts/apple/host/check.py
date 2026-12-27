@@ -45,6 +45,7 @@ def host(cert):
 def verify(cert, port):
     context = ssl.create_default_context(cafile=str(cert/"ca.pem"))
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.verify_flags |= ssl.VERIFY_X509_STRICT
     with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as raw:
         with context.wrap_socket(raw, server_hostname="localhost") as secure:
             if secure.version() != "TLSv1.3" or not secure.getpeercert():

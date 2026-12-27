@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'review' }}
+      SCOPE: ${{ inputs.suite || 'cross' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -49,6 +49,7 @@ jobs:
             xcrun --sdk iphonesimulator --show-sdk-version
             xcrun simctl list runtimes
             python3 --version
+            openssl version
             cmake --version
             ninja --version
             df -h .
