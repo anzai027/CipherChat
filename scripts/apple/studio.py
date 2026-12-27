@@ -272,7 +272,7 @@ def media(phone):
     phone.order("peer.send", text)
     phone.order("expect", text, lambda x: x["found"] and x["otherMark"]=="read")
     sim("ui", phone.device, "appearance", "dark")
-    exercise.test(phone, ["Native/testMedia"], ["files", "image", "zoom", "thumbnail", "swipe"], "media")
+    exercise.test(phone, ["Native/testMedia"], ["files", "image", "export", "zoom", "thumbnail", "swipe"], "media")
     phone.wait(lambda x: not x["working"] and x["jobs"] == 0 and x["reading"])
     require(True, "preview released temporary job and returned to reading")
     for name, content in batch.items():

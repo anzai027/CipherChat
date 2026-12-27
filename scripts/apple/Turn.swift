@@ -1194,8 +1194,10 @@ final class Native: XCTestCase {
         try find(message(app, "徒步路线"), "joined-room")
         try find(message(app, "带上相机"), "joined-peer")
         capture("created")
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
-        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.52)))
+        // 新群先用系统返回按钮，补收后的私聊仍用屏幕边缘手势返回。
+        let back = try find(app.navigationBars.firstMatch.buttons.element(boundBy: 0), "group-back")
+        XCTAssertTrue(back.isHittable && back.frame.midX < app.frame.width / 3)
+        back.tap()
         let direct = try find(app.buttons["thread.robin"].firstMatch, "leave-contact")
         let group = try find(app.buttons["thread.group"].firstMatch, "leave-room")
         XCTAssertTrue(direct.isHittable && group.isHittable)
@@ -1286,6 +1288,16 @@ final class Native: XCTestCase {
         let viewer = try find(app.scrollViews["viewer.canvas"].firstMatch, "photo")
         try find(app.buttons["viewer.close"].firstMatch, "close")
         capture("image")
+        let export = try find(app.buttons["viewer.export"].firstMatch, "image-export")
+        export.tap()
+        let proceed = try find(app.buttons["export.proceed"].firstMatch, "image-proceed")
+        let warning = try find(named(app, ".*不再受 CipherChat.*"), "image-privacy")
+        XCTAssertTrue(warning.isHittable && proceed.isHittable)
+        capture("export")
+        try find(app.buttons["export.cancel"].firstMatch, "image-cancel").tap()
+        XCTAssertTrue(proceed.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(viewer.isHittable)
         viewer.doubleTap()
         let enlarged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "250%"), object: viewer)
         XCTAssertEqual(XCTWaiter.wait(for: [enlarged], timeout: 5), .completed)
@@ -1644,29 +1656,30 @@ final class Native: XCTestCase {
     @MainActor
     private func firstPhoto(_ app: XCUIApplication) throws {
         _ = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
-        // 照片载入时，聊天列表的单元格仍能被辅助功能查询到。
-        let cells = app.collectionViews.cells.matching(NSPredicate(format: "NOT (identifier BEGINSWITH %@)", "message."))
-        let loaded = cells.firstMatch.waitForExistence(timeout: 12)
+        // iOS 26 的网格使用图片元素，载入提示消失时全屏图标下标会变化。
+        let first = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        let loaded = first.wait(for: \.isHittable, toEqual: true, timeout: 12)
         capture("grid")
-        let choices = loaded ? cells.allElementsBoundByIndex : app.images.allElementsBoundByIndex
-        let candidates = choices.filter { item in
-            let rect = item.frame
-            return item.isHittable && rect.width > 54 && abs(rect.height - rect.width) < 5 && rect.width < app.frame.width / 2
-        }
-        guard let first = candidates.min(by: { left, right in
-            let a = left.frame, b = right.frame
-            return abs(a.minY - b.minY) < 1 ? a.minX < b.minX : a.minY < b.minY
-        }) else {
+        guard loaded else {
             capture("missing-tile")
             XCTFail("No photo in the picker")
-            return
+            throw Failure.missing
         }
+        let rect = first.frame
+        XCTAssertGreaterThan(rect.width, 54)
+        XCTAssertLessThan(abs(rect.height - rect.width), 5)
+        XCTAssertLessThan(rect.width, app.frame.width / 2)
+        XCTAssertLessThan(rect.midX, app.frame.width / 2)
         first.tap()
     }
 
     @MainActor
     private func openCard(_ app: XCUIApplication, _ username: String) throws {
-        try find(app.buttons["thread." + username].firstMatch, "card-peer").tap()
+        let row = try find(app.buttons["thread." + username].firstMatch, "card-peer")
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.36)).tap()
+        let title = try find(app.buttons["room.title"].firstMatch, "card-opened")
+        XCTAssertTrue(title.label.contains(username == "leaf" ? "叶青" : "江野"))
         try find(app.buttons["核对安全号码后可发送文件"].firstMatch, "before-check")
         let attach = try find(app.buttons["chat.attach"].firstMatch, "before-attach")
         XCTAssertFalse(attach.isEnabled)
