@@ -481,7 +481,9 @@ final class Native: XCTestCase {
         let result = try find(app.buttons["history.result"].firstMatch, "match")
         XCTAssertTrue(result.label.contains("Meet at nine"))
         capture("results")
+        XCTAssertTrue(result.isHittable)
         result.tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 6))
         let mine = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier == %@ AND label CONTAINS %@", "message.sent", "Meet at nine")).firstMatch
         try find(mine, "found-reply")
@@ -511,6 +513,97 @@ final class Native: XCTestCase {
         erase.tap()
         XCTAssertTrue(note.waitForNonExistence(timeout: 8))
         XCTAssertTrue(message(app, "lake.png").isHittable)
+    }
+
+    @MainActor
+    private func named(_ app: XCUIApplication, _ pattern: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES[c] %@", pattern)).firstMatch
+    }
+
+    @MainActor
+    private func option(_ app: XCUIApplication, _ name: String, _ stage: String, scroll: Int = 2) throws -> XCUIElement {
+        let row = named(app, name)
+        if row.waitForExistence(timeout: 4), row.isHittable { return row }
+        for _ in 0..<scroll {
+            app.swipeUp()
+            if row.waitForExistence(timeout: 1), row.isHittable { return row }
+        }
+        capture(stage + "-missing")
+        XCTFail("System option unavailable: " + stage)
+        throw Failure.missing
+    }
+
+    @MainActor
+    func testPinyinSettings() throws {
+        continueAfterFailure = false
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15))
+        try option(settings, "General", "general").tap()
+        try option(settings, "Keyboards?", "keyboard").tap()
+        try option(settings, "Keyboards", "keyboards", scroll: 0).tap()
+        let pattern = ".*(Pinyin|简体拼音|拼音|Chinese.*Simplified).*"
+        if !named(settings, pattern).waitForExistence(timeout: 2) {
+            try option(settings, "Add New Keyboard.*", "new-keyboard", scroll: 0).tap()
+            try option(settings, "Chinese.*Simplified.*", "chinese", scroll: 7).tap()
+            let pinyin = try option(settings, "Pinyin.*QWERTY.*", "qwerty", scroll: 0)
+            if !pinyin.isSelected { pinyin.tap() }
+            let done = try find(settings.buttons["Done"].firstMatch, "accept-keyboard")
+            if !done.isEnabled { pinyin.tap() }
+            XCTAssertTrue(done.isEnabled)
+            capture("pinyin")
+            done.tap()
+            let keep = named(settings, "Keep.*English.*|Use English")
+            if keep.waitForExistence(timeout: 3), keep.isHittable { keep.tap() }
+        }
+        try find(named(settings, pattern), "pinyin-installed")
+        capture("installed")
+    }
+
+    @MainActor
+    func testPinyin() throws {
+        let app = try screen()
+        try find(app.buttons["thread.robin"].firstMatch, "pinyin-thread").tap()
+        let input = try find(app.textViews["chat.input"].firstMatch, "pinyin-input")
+        let send = try find(app.buttons["chat.send"].firstMatch, "pinyin-submit")
+        let list = try find(app.collectionViews["chat.timeline"].firstMatch, "pinyin-list")
+        input.tap()
+        let tutorial = app.buttons["Continue"].firstMatch
+        if tutorial.waitForExistence(timeout: 3) { tutorial.tap() }
+        let keyboard = try find(app.keyboards.firstMatch, "software-keyboard")
+        try find(keyboard.keys.firstMatch, "keycap")
+        capture("before")
+        let globe = keyboard.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label MATCHES[c] %@", "NextKeyboard", "Next keyboard|Change keyboard|Switch keyboard|Globe|切换键盘")).firstMatch
+        if globe.exists && globe.isHittable {
+            globe.press(forDuration: 1)
+        } else {
+            let outside = named(app, "Next keyboard|Change keyboard|Switch keyboard|Globe|切换键盘")
+            if outside.exists && outside.isHittable { outside.press(forDuration: 1) }
+            else { keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.086, dy: 0.91)).press(forDuration: 1) }
+        }
+        capture("languages")
+        let chinese = try find(named(app, ".*(Pinyin|简体拼音|拼音|Chinese.*Simplified).*"), "choose-pinyin")
+        XCTAssertTrue(chinese.isHittable)
+        chinese.tap()
+        for letter in "nihao" {
+            let key = keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", String(letter))).firstMatch
+            try find(key, "letter-" + String(letter)).tap()
+        }
+        let suggestion = try find(named(app, "你好"), "candidate")
+        XCTAssertFalse(send.isEnabled)
+        capture("candidate")
+        suggestion.tap()
+        XCTAssertEqual(input.value as? String, "你好")
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertLessThanOrEqual(input.frame.maxY, keyboard.frame.minY + 2)
+        XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
+        capture("chosen")
+        send.tap()
+        let sent = try find(message(app, "你好"), "sent-pinyin")
+        XCTAssertTrue(sent.isHittable)
+        XCTAssertLessThanOrEqual(sent.frame.maxY, input.frame.minY + 2)
+        capture("sent")
     }
 
     @MainActor

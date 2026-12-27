@@ -46,6 +46,7 @@ final class Client {
     var destination = ""
     var focusID = ""
     var preview: Picture?
+    let geometry = Geometry()
     var feed = Transcript()
     var online: Bool { chat.str("state") == "online" }
     var archived: Bool {
@@ -94,9 +95,14 @@ final class Client {
                 shielding = true
                 preview = nil
             }
-            Pictures.shared.clear()
+            purge()
         }
         send("focus", [active, scene == .background])
+    }
+
+    func purge() {
+        geometry.clear()
+        Pictures.shared.clear()
     }
 
     func touch() {
@@ -121,7 +127,7 @@ final class Client {
         guard data.int("v") == 1 else { return }
         let reset = data.flag("reset")
         if reset {
-            Pictures.shared.clear()
+            purge()
             preview = nil
             created = ""
             focusID = ""
@@ -163,6 +169,9 @@ final class Client {
         if reset || data["requests"] != nil { requests = data.rows("requests") }
         if reset || data["patch"] != nil {
             if !feed.apply(data.row("patch"), key: key, reset: reset) { send("refresh") }
+#if targetEnvironment(simulator)
+            if let row = feed.rows.first { Probe.data(row.id) }
+#endif
         }
         for event in data.rows("events") {
             let args = event["args"] as? [Any] ?? []

@@ -23,10 +23,19 @@ def inspect(path):
     require(len(layouts) >= 12, "twelve UI requests reached a visible layout")
     print("Layout timing in ms, from selection to first nonempty visible layout, n/median/max",
           len(layouts), round(statistics.median(layouts), 3), round(max(layouts), 3))
+    events = [r for r in rows if r["event"] == "layout"]
+    require(all(r["recorded"] == 1 and min(r["model"], r["visible"]) >= 0 for r in events),
+            "tracked model and visible UI phase independently")
+    print("Phase medians, model / visible after model in ms",
+          *(round(statistics.median(r[k] for r in events), 3) for k in ("model", "visible")))
+    print("Layout cache hits / misses", *(sum(r[k] for r in events) for k in ("hits", "misses")))
+    require(any(r["rows"] >= 60 and r["hits"] > 0 for r in events), "cached geometry served repeated chat")
     require(drags and sum(r["samples"] for r in drags) > 0, "scroll gestures recorded")
     print("Simulator CADisplayLink: drag count, intervals, over 1.5x target, worst ms",
           len(drags), sum(r["samples"] for r in drags), sum(r["late"] for r in drags),
           round(max(r["max"] for r in drags), 3))
+    print("Consecutive callback gaps over 1.5x target / worst ms",
+          sum(r["slowCallbacks"] for r in drags), round(max(r["longestCallback"] for r in drags), 3))
 
 
 def measure(device, cert):

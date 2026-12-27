@@ -48,6 +48,9 @@ struct CipherChatApp: App {
                     client.connect()
                     client.focus(phase)
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                    client.purge()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                     client.focus(.background)
                 }

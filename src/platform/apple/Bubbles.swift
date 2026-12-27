@@ -1,5 +1,54 @@
 import UIKit
 
+// 只保留尺寸和样式，不把正文或图片存入排版缓存。
+@MainActor
+final class Geometry {
+    private final class Entry {
+        let value: Metrics
+        init(_ value: Metrics) { self.value = value }
+    }
+    private let cache = NSCache<NSNumber, Entry>()
+    init() { cache.countLimit = 640 }
+    func clear() { cache.removeAllObjects() }
+
+    func size(_ line: Line, width: CGFloat, traits: UITraitCollection, group: Bool) -> Metrics {
+        var code = Hasher()
+        code.combine(width)
+        code.combine(traits.preferredContentSizeCategory.rawValue)
+        code.combine(traits.legibilityWeight == .bold)
+        code.combine(group)
+        code.combine(line.own)
+        code.combine(line.first)
+        code.combine(line.last)
+        code.combine(line.boundary)
+        code.combine(line.divider)
+        code.combine(line.text)
+        code.combine(line.citation)
+        code.combine(line.time)
+        code.combine(line.attachment)
+        code.combine(!line.source.isEmpty && line.photo)
+        code.combine(line.aspect)
+        if group && line.first && !line.own { code.combine(line.name) }
+        switch line.mark {
+        case "invalid", "failed", "expired", "unknown": code.combine(line.mark)
+        default: break
+        }
+        let key = NSNumber(value: code.finalize())
+        if let saved = cache.object(forKey: key) {
+#if targetEnvironment(simulator)
+            Probe.measured(hit: true)
+#endif
+            return saved.value
+        }
+#if targetEnvironment(simulator)
+        Probe.measured(hit: false)
+#endif
+        let value = Metrics(line, width: width, traits: traits, group: group)
+        cache.setObject(Entry(value), forKey: key)
+        return value
+    }
+}
+
 struct Metrics {
     var bubble = CGRect.zero
     var date = CGRect.zero

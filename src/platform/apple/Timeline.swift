@@ -28,6 +28,7 @@ struct Timeline: UIViewControllerRepresentable {
         controller.onChoice = onChoice
         controller.viewport = viewport
         controller.reduced = reduced
+        controller.geometry = client.geometry
         controller.group = client.key.hasPrefix("g/")
         controller.writable = client.writable
         controller.more = client.chat.flag("older")
@@ -57,6 +58,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     var writable = false
     var more = false
     var reduced = false
+    var geometry: Geometry?
     private let layout = UICollectionViewFlowLayout()
     private let latest = UIButton(type: .system)
     private var arrivals = -1
@@ -69,6 +71,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private var revision = -1
     private var last = 0
     private var measured = CGSize.zero
+    private var initial: ([Line], Int)?
     private var follow = true
     private var settling = false
     private var request = ""
@@ -179,6 +182,11 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let width = measured.width != size.width
         measured = size
         if width { sizes.removeAll(keepingCapacity: true); layout.invalidateLayout() }
+        if let next = initial {
+            initial = nil
+            display(next.0, revision: next.1)
+            return
+        }
         if !applying {
             if width {
                 list.layoutIfNeeded()
@@ -230,6 +238,12 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     func display(_ rows: [Line], revision next: Int, revised: Range<Int>? = nil) {
         loadViewIfNeeded()
         guard revision != next else { return }
+        // 等到窗口给出实际宽度再排版，避免先按零宽度量一遍整页。
+        if revision == -1 && (list.bounds.width <= 1 || list.bounds.height <= 1) {
+            initial = (rows, next)
+            return
+        }
+        initial = nil
         guard !applying else { deferred = (rows, next); return }
         if next == revision &+ 1, let range = revised, ids.count == rows.count,
            range.allSatisfy({ ids[$0] == rows[$0].id }) {
@@ -300,7 +314,9 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
 
     private func measure(_ line: Line) -> Metrics {
         if let saved = sizes[line.id] { return saved }
-        let value = Metrics(line, width: max(1, list.bounds.width), traits: traitCollection, group: group)
+        let width = max(1, list.bounds.width)
+        let value = geometry?.size(line, width: width, traits: traitCollection, group: group)
+            ?? Metrics(line, width: width, traits: traitCollection, group: group)
         if list.bounds.width > 1 { sizes[line.id] = value }
         return value
     }
@@ -368,7 +384,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     }
 
     func locate(_ id: String) {
-        if applying { target = id; return }
+        if applying || initial != nil { target = id; return }
         let hits = ids.filter { $0 == id || values[$0]?.message == id }
         guard hits.count == 1, let item = hits.first, let index = source.indexPath(for: item) else { return }
         follow = false

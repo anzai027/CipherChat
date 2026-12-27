@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import plistlib
 import shutil
 import subprocess
@@ -128,9 +129,11 @@ def migrate(device, cert):
     sim("terminate", device, bundle)
 
 
-def start(device, role, cert, server=True):
+def start(device, role, cert, server=True, language=False):
     boot(device)
     sim("install", device, app)
+    if language:
+        exercise.test(SimpleNamespace(device=device), ["Native/testPinyinSettings"], ["installed"], "keyboard")
     path = folder(device)
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
@@ -270,6 +273,21 @@ def tools(phone):
     require(True, "lock on real background, no reading, wrong passphrase rejected, original account restored")
 
 
+def pinyin(device, cert):
+    phone = start(device, "phone", cert, language=True)
+    if os.environ.get("SCOPE") == "interaction":
+        (evidence/"phone-setup-native.png").rename(evidence/"pinyin-setup-native.png")
+    port = (phone.path/"port").read_text()
+    phone.configure(port)
+    phone.authenticate(port)
+    pair(phone)
+    phone.view("thread")
+    exercise.test(phone, ["Native/testPinyin"], ["before", "languages", "candidate", "chosen", "sent"], "pinyin")
+    phone.order("peer.expect", "你好", lambda r: r["otherFound"] and r["copies"] == 1 and r["mark"] == "read")
+    require(True, "Apple Pinyin QWERTY: real taps, candidate chosen, single delivery and authenticated read")
+    sim("terminate", device, bundle)
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -320,6 +338,12 @@ if __name__ == "__main__":
             run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
+        elif sys.argv[1] == "pinyin":
+            index = 1 if os.environ.get("SCOPE") == "interaction" else 0
+            require(len(phones) > index and (index == 0 or phones[1]["udid"] != phones[0]["udid"]),
+                    "separate phone containers for keyboard and normal tests")
+            print("Pinyin on", phones[index]["name"], flush=True)
+            run(phones[index]["udid"], "phone", pinyin, cert)
         elif sys.argv[1] == "phone":
             run(phones[0]["udid"], "phone", fresh, cert)
         else:

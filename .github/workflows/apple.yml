@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, upgrade, cross, personal, speed, release]
+        options: [phone, tablet, upgrade, cross, personal, speed, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'cross' }}
+      SCOPE: ${{ inputs.suite || 'interaction' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -134,13 +134,16 @@ jobs:
         if: "!cancelled() && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && steps.service.outcome == 'success' && env.SCOPE == 'cross'"
         run: python3 -u scripts/apple/cross.py 2>&1 | tee evidence/cross.log
       - name: Measure iPad switching, pagination and scrolling
-        if: "!cancelled() && steps.driver.outcome == 'success' && env.SCOPE == 'speed'"
+        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'interaction')"
         run: python3 -u scripts/apple/speed.py 2>&1 | tee evidence/speed.log
+      - name: Type with the Apple Simplified Chinese Pinyin keyboard
+        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction')"
+        run: python3 -u scripts/apple/studio.py pinyin 2>&1 | tee evidence/pinyin.log
       - name: iPad portrait, landscape, inspector and group
         if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log
       - name: Fresh install on iPhone
-        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'personal' || env.SCOPE == 'release')"
+        if: "!cancelled() && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'interaction' || env.SCOPE == 'personal' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py phone 2>&1 | tee evidence/phone.log
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()

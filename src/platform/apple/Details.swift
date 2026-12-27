@@ -252,7 +252,10 @@ struct History: View {
                             }
                             Text(row.str("body")).lineLimit(3)
                         }
-                    }.buttonStyle(.plain).accessibilityIdentifier("history.result")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .foregroundStyle(.primary)
+                        .contentShape(Rectangle())
+                    }.accessibilityIdentifier("history.result")
                 }
                 if client.hits.isEmpty { Text("本页没有匹配的消息").foregroundStyle(.secondary) }
                 if client.chat.flag("moreMatches") {
