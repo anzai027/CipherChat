@@ -269,6 +269,11 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
                     panel->send(arg);
                 } else if (!panel->send(arg)) write("failed","send");
             } else if (op=="expect") expected=arg;
+#ifdef Q_OS_IOS
+            else if (op=="offer") {
+                if (!Apple::sample(phone,folder())) return write("failed","provider unavailable");
+            }
+#endif
             else if (op=="file") {
                 if (!QFile::copy(folder()+arg,root+arg)) write("failed","input");
                 panel->sendFile(QUrl::fromLocalFile(root+arg));
@@ -334,6 +339,13 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             result["otherTrust"]=other->property("trust").toString();
             result["otherNumber"]=value.isEmpty() ? QString{} : QString::fromLatin1(hash(value.toUtf8()));
         }
+        result["reading"]=panel->property("reading").toBool();
+#ifdef Q_OS_IOS
+        const QDir scratch(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/scratch");
+        result["jobs"]=int(scratch.entryList({"job-??????"},QDir::Dirs|QDir::NoSymLinks).size());
+        result["pending"]=int(phone->selection().size());
+        result["working"]=phone->busy();
+#endif
         result["more"]=panel->property("older").toBool();
         result["matches"]=int(panel->property("matches").toList().size());
         result["quote"]=!found.value("reply").toString().isEmpty();

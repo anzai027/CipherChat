@@ -60,7 +60,8 @@ struct Metrics {
         let short = message.height < font.lineHeight * 1.5 && !line.attachment
         let inline = short && message.width + total + 10 <= cap
         let name = leading && line.first ? size(line.name, small, cap).width : 0
-        let body = preview ? min(230,cap) : message.width + fileWidth
+        let fileLength = line.attachment ? min(cap, max(156, message.width + fileWidth)) : message.width
+        let body = preview ? min(230,cap) : fileLength
         let citation = line.citation.isEmpty ? 0 : min(cap, size(line.citation, small, cap).width+16)
         let content = min(cap, max(body + (inline ? total+10 : 0), max(name, max(total, citation))))
         let length = content+inset*2
@@ -251,6 +252,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate {
         size.font = m.small
         size.text = m.file.isEmpty ? nil : ByteCountFormatter.string(fromByteCount: Int64(line.bytes), countStyle: .file)
         preview.frame = m.photo
+        preview.isHidden = m.photo.isEmpty
         if shown != line.source {
             preview.image = nil
             shown = line.source

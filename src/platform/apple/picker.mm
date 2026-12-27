@@ -142,6 +142,25 @@ bool importFile(NSURL *source,const QString &path,qint64 limit) {
 }
 @end
 
+#ifdef CIPHERCHAT_SIMULATOR
+// 仅模拟器将两份本地样例交给系统文件提供器。
+bool Apple::sample(Phone *phone,const QString &dir) {
+    if (!qEnvironmentVariableIsSet("CIPHERCHAT_CASE") || !phone) return false;
+    NSMutableArray<NSItemProvider *> *items=[NSMutableArray array];
+    for (const auto &name:{QStringLiteral("trail.txt"),QStringLiteral("lake.png")}) {
+        NSURL *url=[NSURL fileURLWithPath:(dir+name).toNSString()];
+        NSItemProvider *item=[[NSItemProvider alloc] initWithContentsOfURL:url];
+        if (!item) return false;
+        item.suggestedName=name.toNSString();
+        [items addObject:item];
+    }
+    auto offer=std::make_shared<Apple::Drop>();
+    offer->items=[items copy];
+    phone->drop(offer);
+    return true;
+}
+#endif
+
 void Phone::drop(std::shared_ptr<Apple::Drop> offer) {
     if (!panel || guard.locked() || busy() || !offer || !offer->items.count || offer->items.count>20) return;
     supply=std::move(offer);

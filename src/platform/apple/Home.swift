@@ -151,17 +151,20 @@ struct Home: View {
                 NavigationStack {
                     if route.selection.isEmpty {
                         ZStack {
-                            Color(uiColor: .systemGroupedBackground)
-                            Paper(style: client.device.int("wallpaper")).opacity(0.7)
+                            Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                            Paper(style: client.device.int("wallpaper")).opacity(0.7).ignoresSafeArea()
                             VStack(spacing: 16) {
                                 Brand(size: 72)
-                                Text("选择一个会话").font(.title2.weight(.semibold))
-                                Text("在左侧继续聊天，或发起新的对话。")
+                                Text(client.inbox.isEmpty ? "CipherChat" : "选择一个会话")
+                                    .font(.title2.weight(.semibold))
+                                Text(client.inbox.isEmpty ? "你的消息和附件均采用端到端加密。" : "选择左侧的联系人或群聊，继续对话。")
                                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                Button("发起对话", systemImage: "square.and.pencil") { route.sheet = .add }
-                                    .buttonStyle(.bordered).controlSize(.large).padding(.top, 4)
-                            }.padding()
-                        }.ignoresSafeArea(.container)
+                                if !client.inbox.isEmpty {
+                                    Button("发起对话", systemImage: "square.and.pencil") { route.sheet = .add }
+                                        .buttonStyle(.bordered).controlSize(.large).padding(.top, 4)
+                                }
+                            }.frame(maxWidth: 330).padding(.horizontal, 28)
+                        }
                     } else {
                         room(route.selection, pane: width >= 1080)
                     }
@@ -188,7 +191,7 @@ struct Home: View {
 
     @ViewBuilder private func room(_ key: String, pane: Bool = false) -> some View {
         if key == client.key {
-            Room(pane: pane).id(key)
+            Room(channel: key, session: client.epoch, pane: pane).id(key)
         } else if client.online {
             ProgressView("正在打开会话")
         } else {

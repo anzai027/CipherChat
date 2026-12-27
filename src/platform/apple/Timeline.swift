@@ -7,6 +7,7 @@ enum Choice {
 
 @MainActor @Observable
 final class Viewport {
+    var presented = false
     var bottom = true
     var arrivals = 0
     var last = 0
@@ -64,7 +65,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
     private var request = ""
     private var applying = false
     private var deferred: ([Line], Int)?
-    private var finger: CGPoint?
+    private var visible = false
     private var target = ""
 
     override func loadView() {
@@ -93,6 +94,18 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        visible = true
+        report()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        visible = false
+        report()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = list.bounds.size
@@ -103,6 +116,7 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         if !applying {
             if width { updateVisible() }
             if follow { pin(false) }
+            report()
         }
     }
 
@@ -258,6 +272,8 @@ final class Stream: UIViewController, UICollectionViewDelegateFlowLayout {
         let end = follow
         DispatchQueue.main.async { [weak self] in
             guard let self, self.follow == end else { return }
+            let shown = self.visible && self.list.window != nil && self.list.bounds.height > 0
+            if self.viewport?.presented != shown { self.viewport?.presented = shown }
             if self.viewport?.bottom != end { self.viewport?.bottom = end }
             if end && self.viewport?.arrivals != 0 { self.viewport?.arrivals = 0 }
         }

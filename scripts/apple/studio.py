@@ -204,6 +204,35 @@ def tablet(device, cert):
     sim("terminate", device, bundle)
 
 
+def media(phone):
+    png = Path("src/network/brand.png").read_bytes()
+    batch = {"trail.txt": ("湖畔步道 · Morning route\n"*105).encode(), "lake.png": png}
+    for name, content in (("kit.bin", os.urandom(131073)), ("badge.png", png)):
+        (phone.path/name).write_bytes(content)
+        phone.order("peer.file", name)
+        phone.order("expect", name, lambda x: x["found"] and x["otherFound"] and not x["otherBusy"])
+        phone.order("download", name, lambda x: x.get("digest") == hashlib.sha256(content).hexdigest() and not x["busy"])
+        require(True, name+" incoming encrypted, SHA256 match "+hashlib.sha256(content).hexdigest())
+    text = "今天的云像一座小岛 ☁️\nWalking map · https://example.org/lake"
+    phone.order("peer.send", text)
+    phone.order("expect", text, lambda x: x["found"] and x["otherMark"]=="read")
+    sim("ui", phone.device, "appearance", "dark")
+    exercise.test(phone, ["Native/testMedia"], ["files", "image", "zoom", "thumbnail", "swipe"], "media")
+    phone.wait(lambda x: not x["working"] and x["jobs"] == 0 and x["reading"])
+    require(True, "preview released temporary job and returned to reading")
+    for name, content in batch.items():
+        (phone.path/name).write_bytes(content)
+    phone.order("offer", until=lambda x: x["pending"] == len(batch) and x["jobs"] == 1)
+    phone.view("attachments")
+    exercise.test(phone, ["Native/testBatch"], ["review", "batch"], "offer")
+    phone.wait(lambda x: not x["working"] and not x["busy"] and x["jobs"] == 0)
+    for name, content in batch.items():
+        phone.order("peer.expect", name, lambda x: x["found"] and x["otherFound"])
+        phone.order("peer.download", name, lambda x: x.get("digest") == hashlib.sha256(content).hexdigest() and not x["otherBusy"])
+        require(True, name+" outgoing encrypted, SHA256 match "+hashlib.sha256(content).hexdigest())
+    require(True, "two real NSItemProvider files reviewed, submitted in order and removed from scratch")
+
+
 def fresh(device, cert):
     phone = start(device, "phone", cert)
     port = (phone.path/"port").read_text()
@@ -219,6 +248,7 @@ def fresh(device, cert):
                   ["list", "conversation", "context", "keyboard", "sent", "details", "resumed"])
     phone.order("peer.expect", "Meet at nine", lambda x: x["otherFound"] and x["mark"]=="read" and x["quote"])
     require(True, "reply from native composer delivered with reference and read receipt")
+    media(phone)
     sim("terminate", device, bundle)
 
 

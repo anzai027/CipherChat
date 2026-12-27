@@ -5,6 +5,8 @@ struct Room: View {
     @Environment(Client.self) private var client
     @Environment(Route.self) private var route
     @Environment(\.accessibilityReduceMotion) private var reduce
+    let channel: String
+    let session: Int
     var pane: Bool
     @State private var viewport = Viewport()
     @State private var visible = false
@@ -12,7 +14,8 @@ struct Room: View {
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
     private var watching: Bool {
-        visible && viewport.bottom && !client.chat.flag("detached") && route.sheet == nil &&
+        visible && viewport.presented && viewport.bottom && !client.chat.flag("detached") &&
+            session == client.epoch && channel == client.key && route.sheet == nil &&
             client.active && client.online && !client.gate.flag("locked") && client.preview == nil &&
             route.selection == client.key
     }
@@ -89,8 +92,8 @@ struct Room: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { title }
         .onAppear { visible = true }
-        .onDisappear { visible = false; client.send("reading", [false]) }
-        .onChange(of: watching, initial: true) { _, shown in client.send("reading", [shown]) }
+        .onDisappear { visible = false; watch(false) }
+        .onChange(of: watching, initial: true) { _, shown in watch(shown) }
         .onChange(of: client.sent) { _, id in
             if !id.isEmpty { viewport.last += 1 }
         }
@@ -108,6 +111,11 @@ struct Room: View {
             Viewer(photo: photo)
         }
         .record("room")
+    }
+
+    private func watch(_ shown: Bool) {
+        guard session == client.epoch, client.key == channel else { return }
+        client.send("reading", [shown])
     }
 
     @ToolbarContentBuilder private var title: some ToolbarContent {

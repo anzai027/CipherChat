@@ -205,6 +205,7 @@ final class Native: XCTestCase {
         capture("night")
         try find(app.buttons["thread.group"].firstMatch, "night-group").tap()
         try find(message(app, "带上相机"), "night-members")
+        XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
         capture("night-group")
     }
 
@@ -238,6 +239,7 @@ final class Native: XCTestCase {
             try find(app.buttons["Continue"].firstMatch, "quickpath").tap()
         }
         try find(keyboard.keys.firstMatch, "keyboard-keys")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "sliding your finger")).firstMatch.exists)
         input.typeText("Meet at nine")
         capture("keyboard")
         XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
@@ -263,5 +265,52 @@ final class Native: XCTestCase {
         try find(input, "resume")
         XCTAssertTrue(mine.exists)
         capture("resumed")
+    }
+
+    @MainActor
+    func testMedia() throws {
+        let app = try screen()
+        let file = try find(message(app, "kit.bin"), "download-file")
+        let image = try find(message(app, "badge.png"), "download-image")
+        XCTAssertTrue(file.isHittable && image.isHittable)
+        capture("files")
+        image.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.5)).tap()
+        let viewer = try find(app.scrollViews["viewer.canvas"].firstMatch, "photo")
+        try find(app.buttons["viewer.close"].firstMatch, "close")
+        capture("image")
+        viewer.doubleTap()
+        let enlarged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "250%"), object: viewer)
+        XCTAssertEqual(XCTWaiter.wait(for: [enlarged], timeout: 5), .completed)
+        capture("zoom")
+        viewer.doubleTap()
+        viewer.swipeDown()
+        XCTAssertTrue(viewer.waitForNonExistence(timeout: 6))
+        try find(image, "thumbnail")
+        capture("thumbnail")
+        let cell = try find(message(app, "今天的云"), "multiline")
+        let start = cell.coordinate(withNormalizedOffset: CGVector(dx: 0.20, dy: 0.6))
+        let end = cell.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.6))
+        start.press(forDuration: 0.06, thenDragTo: end)
+        let cancel = try find(app.buttons["取消回复"].firstMatch, "swipe")
+        capture("swipe")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        let list = try find(app.collectionViews["chat.timeline"].firstMatch, "return-list")
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.45)).tap()
+    }
+
+    @MainActor
+    func testBatch() throws {
+        let app = try screen()
+        let send = try find(app.buttons["attachments.send"].firstMatch, "review")
+        try find(app.staticTexts["trail.txt"].firstMatch, "review-document")
+        try find(app.staticTexts["lake.png"].firstMatch, "review-photo")
+        XCTAssertTrue(send.isEnabled)
+        capture("review")
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        try find(message(app, "lake.png"), "uploaded-photo")
+        try find(message(app, "trail.txt"), "uploaded-document")
+        capture("batch")
     }
 }

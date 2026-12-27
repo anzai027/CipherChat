@@ -25,6 +25,7 @@ void shield();
 void post(std::function<void()> job);
 #ifdef CIPHERCHAT_SIMULATOR
 bool validate(const QString &root);
+bool sample(Phone *,const QString &dir);
 void observe(Panel *,Phone *,Guard *);
 #endif
 }

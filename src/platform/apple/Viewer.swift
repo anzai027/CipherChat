@@ -20,6 +20,7 @@ struct Viewer: View {
         .safeAreaInset(edge: .top) {
             HStack {
                 Button("关闭", systemImage: "xmark") { close() }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                    .accessibilityIdentifier("viewer.close")
                 Spacer()
                 Text(photo.name).lineLimit(1).truncationMode(.middle)
                 Spacer()
@@ -76,6 +77,9 @@ private struct Zoom: UIViewRepresentable {
         override init(frame: CGRect) {
             super.init(frame: frame)
             delegate = self
+            accessibilityIdentifier = "viewer.canvas"
+            accessibilityLabel = "图片预览"
+            accessibilityValue = "100%"
             minimumZoomScale = 1
             maximumZoomScale = 6
             showsHorizontalScrollIndicator = false
@@ -97,7 +101,10 @@ private struct Zoom: UIViewRepresentable {
             }
         }
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
-        func scrollViewDidZoom(_ scrollView: UIScrollView) { changed?(zoomScale > 1.01) }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            accessibilityValue = String(Int((zoomScale * 100).rounded())) + "%"
+            changed?(zoomScale > 1.01)
+        }
         @objc private func toggle(_ gesture: UITapGestureRecognizer) {
             let point = gesture.location(in: photo)
             if zoomScale > 1 { setZoomScale(1, animated: true) }

@@ -390,6 +390,8 @@ void Bridge::call(const QByteArray &input) {
     }
     if (!phone || !panel || !failure.isEmpty()) return;
     if (cmd!="select" && obj.value("key").toString()!=target()) {
+        // 旧页面退出时的可见性通知不能改变新会话的已读状态。
+        if (cmd=="reading") return;
         error("会话已切换，请重新操作");
         return request();
     }
