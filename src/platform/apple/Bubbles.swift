@@ -128,8 +128,8 @@ final class Checks: UIView {
             (mark == "read" ? UIColor.systemBlue : UIColor.secondaryLabel).setStroke()
             let path = UIBezierPath()
             path.lineWidth = 1.5
-            path.lineCap = .round
-            path.lineJoin = .round
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
             let start: CGFloat = mark == "saved" ? 3 : 0.8
             path.move(to: CGPoint(x: start, y: 8.5))
             path.addLine(to: CGPoint(x: start+3.4, y: 12))

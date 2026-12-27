@@ -19,6 +19,22 @@ QJsonObject values(const QObject &source,const QByteArray &names) {
     return out;
 }
 
+// 账号目录中的协议公钥和设备记录不传给界面。
+QJsonValue person(QJsonValue input) {
+    if (input.isArray()) {
+        QJsonArray filtered;
+        for (auto value:input.toArray()) filtered.append(person(value));
+        return filtered;
+    }
+    const auto source=input.toObject();
+    QJsonObject result;
+    for (const auto *name:{"account","username","name","avatar","bio","online","incoming","muted","pinned"}) {
+        const auto key=QString::fromLatin1(name);
+        if (source.contains(key)) result[key]=source.value(key);
+    }
+    return result;
+}
+
 QVariantMap row(Rows *rows,int i) {
     return rows->data(rows->index(i),Qt::UserRole).toMap();
 }
@@ -236,8 +252,9 @@ QJsonObject Bridge::collect() {
     if (!signedIn) return out;
     out["people"]=list(panel->contacts());
     out["candidates"]=QJsonArray::fromStringList(candidates);
-    for (const char *name:{"profile","requests","blocks","match","contact","group","groups","groupFriends",
-                           "messageInfo","targetDetails","matches","security"})
+    for (const char *name:{"profile","requests","blocks","match","contact","groupFriends"})
+        out[QString::fromLatin1(name)]=person(QJsonValue::fromVariant(panel->property(name)));
+    for (const char *name:{"group","groups","messageInfo","targetDetails","matches","security"})
         out[QString::fromLatin1(name)]=QJsonValue::fromVariant(panel->property(name));
     const auto inbox=list(panel->conversations());
     out["inbox"]=inbox;
