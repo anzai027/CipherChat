@@ -1,7 +1,6 @@
 """iPhone 先运行原第 17 版，保留沙箱覆盖安装，再和独立的原生 iPad 互通。"""
 import os
-from contextlib import contextmanager
-import select
+from host.check import host
 from pathlib import Path
 import subprocess
 import tempfile
@@ -54,29 +53,6 @@ def check(client, contact, safety, room):
         client.order("expect", body, lambda row: row["found"] and row["copies"] == 1)
     client.order("peer", contact, lambda x: x["peer"] == contact and x["trust"] == "verified")
     require(True, "group history and account checks complete")
-
-
-@contextmanager
-def host(cert):
-    home = Path("build/apple/host")
-    plugins = (home/"plugins").read_text().strip()
-    with subprocess.Popen([home/"sandbox", cert], text=True, stdout=subprocess.PIPE,
-                          env=dict(os.environ, QT_PLUGIN_PATH=plugins)) as process:
-        try:
-            require(bool(select.select([process.stdout], [], [], 25)[0]), "macOS test service started")
-            port = process.stdout.readline().strip()
-            require(port.isdecimal() and 0 < int(port) <= 65535 and process.poll() is None,
-                    "macOS test service, loopback only, TLS 1.3 and isolated database")
-            yield port
-            require(process.poll() is None, "same loopback service throughout both installations")
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
 
 
 def reopen(first, port):

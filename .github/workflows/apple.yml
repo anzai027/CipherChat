@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'typing' }}
+      SCOPE: ${{ inputs.suite || 'cross' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -100,7 +100,9 @@ jobs:
       - name: Build isolated macOS loopback service
         id: service
         if: env.SCOPE == 'cross'
-        run: bash scripts/apple/host.sh server 2>&1 | tee evidence/loopback.log
+        run: |
+          bash scripts/apple/host.sh server 2>&1 | tee evidence/loopback.log
+          python3 -u scripts/apple/host/check.py 2>&1 | tee evidence/handshake.log
       - name: Build arm64 simulator
         run: bash scripts/apple/build.sh simulator 2>&1 | tee evidence/simulator-build.log
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
