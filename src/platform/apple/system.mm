@@ -12,6 +12,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 
 Q_IMPORT_PLUGIN(QTlsBackendOpenSSL)
+Q_IMPORT_PLUGIN(QSQLiteDriverPlugin)
 
 namespace {
 LAContext *attempt;

@@ -36,23 +36,26 @@ set(assets "${PROJECT_SOURCE_DIR}/build/apple/Assets.xcassets")
 set(native "${PROJECT_SOURCE_DIR}/src/native")
 list(REMOVE_ITEM client_panel wallpaper.cpp)
 file(GLOB screens CONFIGURE_DEPENDS "${platform}/*.swift")
-qt_add_executable(cipherchat MANUAL_FINALIZATION MACOSX_BUNDLE
-    ${screens} ${platform}/Core.mm ${platform}/Raster.mm
+# Swift 目标不继承 Qt 的 C++ 编译选项。
+add_library(chatcore STATIC
+    ${platform}/Core.mm ${platform}/Raster.mm
     ${native}/bridge.cpp ${native}/bridge.h ${native}/raster.h
     ${client_core} ${client_panel} protocol.cpp rows.cpp
     ${crypto}/engine.cpp ${crypto}/device.cpp ${crypto}/context.cpp ${crypto}/attachment.cpp
     ${platform}/vault.mm ${platform}/system.mm ${platform}/picker.mm
-    ${mobile}/paths.cpp ${mobile}/session.cpp ${mobile}/phone.cpp ${mobile}/phone.h
-    "${assets}")
+    ${mobile}/paths.cpp ${mobile}/session.cpp ${mobile}/phone.cpp ${mobile}/phone.h)
 set_source_files_properties("${assets}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_NATIVE CIPHERCHAT_VERSION="${PROJECT_VERSION}")
-target_compile_options(cipherchat PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
-target_include_directories(cipherchat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${crypto}" "${native}" "${mobile}" "${platform}" "${deps}/include")
-target_link_libraries(cipherchat PRIVATE Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent
+target_compile_definitions(chatcore PRIVATE CIPHERCHAT_NATIVE CIPHERCHAT_VERSION="${PROJECT_VERSION}")
+target_compile_options(chatcore PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+target_include_directories(chatcore PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${crypto}" "${native}" "${mobile}" "${platform}" "${deps}/include")
+target_link_libraries(chatcore PRIVATE Qt6::Core Qt6::Network Qt6::Sql Qt6::Concurrent
     apple_tls "${deps}/lib/libcipherchat_crypto.a" "${deps}/lib/libsodium.a" ZXing::ZXing
     "-framework ImageIO" "-framework CoreGraphics" "-framework SwiftUI" "-framework UIKit" "-framework LocalAuthentication" "-framework PhotosUI"
     "-framework Network" "-framework UniformTypeIdentifiers" "-framework Security" "-framework SystemConfiguration")
-qt_import_plugins(cipherchat EXCLUDE_BY_TYPE tls INCLUDE Qt6::QSQLiteDriverPlugin)
+target_link_libraries(chatcore PRIVATE Qt6::QSQLiteDriverPlugin)
+add_executable(cipherchat MACOSX_BUNDLE ${screens} "${assets}")
+target_link_libraries(cipherchat PRIVATE chatcore "-lc++")
+set_target_properties(cipherchat PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 set_target_properties(cipherchat PROPERTIES
     OUTPUT_NAME CipherChat
     MACOSX_BUNDLE_INFO_PLIST "${platform}/Info.plist"
@@ -77,9 +80,9 @@ if(APPLE_SDK STREQUAL "iphonesimulator")
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-")
-    target_sources(cipherchat PRIVATE "${platform}/Lab.cpp" network.h server.cpp accounts.cpp contacts.cpp
+    target_sources(chatcore PRIVATE "${platform}/Lab.cpp" network.h server.cpp accounts.cpp contacts.cpp
         sessions.cpp recovery.cpp secure.cpp directory.cpp spool.cpp groupledger.cpp blobstore.cpp blobroute.cpp)
-    target_compile_definitions(cipherchat PRIVATE CIPHERCHAT_SIMULATOR CIPHERCHAT_SERVER_ONLY)
+    target_compile_definitions(chatcore PRIVATE CIPHERCHAT_SIMULATOR CIPHERCHAT_SERVER_ONLY)
 elseif(CIPHERCHAT_XCODE_PERSONAL)
     set_target_properties(cipherchat PROPERTIES
         XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
@@ -93,4 +96,3 @@ else()
         XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED NO
         XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "")
 endif()
-qt_finalize_executable(cipherchat)
