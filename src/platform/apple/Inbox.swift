@@ -155,6 +155,10 @@ struct Inbox: View {
             }
         }
         .scrollDismissesKeyboard(wide ? .immediately : .interactively)
+        .onScrollPhaseChange { _, phase in
+            // 滚动分栏时让出被聊天键盘遮住的会话。
+            if wide && phase == .interacting && route.viewport.writing { route.viewport.writing = false }
+        }
         .searchable(text: $search, isPresented: $route.find, prompt: wide ? "搜索会话" : "搜索昵称、用户名或群聊")
         .navigationTitle(scopes[scope])
         .toolbar {

@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, account, access, roster, forms, upgrade, cross, personal, typing, controls, speed, workspace, navigation, document, review, library, contacts, drop, picker, identity, photos, offline, pinyin, interaction, release]
+        options: [phone, tablet, account, access, roster, forms, upgrade, cross, personal, typing, controls, speed, workspace, selection, navigation, document, review, library, contacts, drop, picker, identity, photos, offline, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'controls' }}
+      SCOPE: ${{ inputs.suite || 'selection' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -147,7 +147,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction' || env.SCOPE == 'typing' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py pinyin 2>&1 | tee evidence/pinyin.log
       - name: Check a populated iPhone inbox, real contact request and group navigation
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'workspace' || env.SCOPE == 'contacts' || env.SCOPE == 'navigation' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'library' || env.SCOPE == 'workspace' || env.SCOPE == 'selection' || env.SCOPE == 'contacts' || env.SCOPE == 'navigation' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/studio.py library 2>&1 | tee evidence/library.log
       - name: Drag a file into a verified iPad chat and check cancellation and delivery
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'drop' || env.SCOPE == 'workspace' || env.SCOPE == 'contacts')"
@@ -171,7 +171,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'offline' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/offline.py 2>&1 | tee evidence/offline.log
       - name: iPad portrait, landscape, inspector and group
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'workspace' || env.SCOPE == 'photos' || env.SCOPE == 'release')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'tablet' || env.SCOPE == 'workspace' || env.SCOPE == 'selection' || env.SCOPE == 'photos' || env.SCOPE == 'release')"
         run: python3 -u scripts/apple/studio.py tablet 2>&1 | tee evidence/tablet.log
       - name: Fresh install on iPhone
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'phone' || env.SCOPE == 'typing' || env.SCOPE == 'interaction' || env.SCOPE == 'personal' || env.SCOPE == 'release')"

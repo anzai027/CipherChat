@@ -320,6 +320,9 @@ Panel::Panel(const QString &path, bool accounts, const QString &folder)
 }
 QString Panel::problem() const {
     if (notice.isEmpty() || state!="offline") return {};
+    // 登录时旧连接未释放也会触发冲突。
+    if (notice=="identity_conflict")
+        return QStringLiteral("设备身份冲突。先确认原连接已断开，再用原设备登录。若仍有冲突，请停止发送并核对设备，切勿卸载。");
     const auto text=Notice::text(notice);
     return text.isEmpty() ? QStringLiteral("登录未完成，请检查网络和账号设置。") : text;
 }

@@ -1253,13 +1253,10 @@ final class Native: XCTestCase {
         // 横屏键盘会缩短可见侧栏，只在左栏滚动到目标会话。
         for _ in 0..<4 {
             if item.exists && item.isHittable { return }
-            let bounds = app.frame
-            let keys = app.keyboards.firstMatch
-            let available = keys.exists ? (keys.frame.minY - bounds.minY) / bounds.height : 1
-            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.14))
-            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: max(0.28, available - 0.13)))
-            let start = below ? bottom : top
-            start.press(forDuration: 0.05, thenDragTo: below ? top : bottom)
+            let query = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "thread."))
+            let rows = query.allElementsBoundByIndex.filter { $0.isHittable }
+            guard let anchor = below ? rows.first : rows.last else { break }
+            if below { anchor.swipeUp(velocity: .fast) } else { anchor.swipeDown(velocity: .fast) }
         }
     }
 
@@ -1425,7 +1422,9 @@ final class Native: XCTestCase {
     @MainActor
     func testAccepted() throws {
         let app = try screen()
-        let start = try find(app.buttons["发消息"].firstMatch, "lookup-accepted")
+        let start = try find(app.buttons["people.open"].firstMatch, "lookup-accepted")
+        XCTAssertEqual(start.label, "发消息")
+        XCTAssertTrue(start.isEnabled && start.isHittable)
         XCTAssertFalse(app.buttons["发送好友申请"].firstMatch.exists)
         capture("ready")
         start.tap()

@@ -220,7 +220,7 @@ def tablet(device, cert):
     sim("ui", device, "content_size", "extra-extra-large")
     exercise.test(pad, ["Native/testDark"], ["night", "night-group"], "tablet-dark")
     exercise.test(pad, ["Native/testDrafts"], ["writing", "separate", "restored"], "tablet-drafts")
-    if os.environ.get("SCOPE") == "workspace":
+    if os.environ.get("SCOPE") in ("workspace", "selection"):
         exercise.test(pad, ["Native/testWindow"], ["wide", "compact", "expanded"], "window")
         pad.wait(lambda r: r["peer"] == robin and r["reading"])
         pad.order("companion", "robin/江野", lambda r: r["other"] == "online" and r.get("partner") == robin)
@@ -332,9 +332,16 @@ def library(device, cert):
     lookup.wait(lambda r: r["requests"] == r["otherRequests"] == 1 and r["friends"] == 5)
     lookup.order("peer.accept", first.id, lambda r: r["friends"] == 6 and r["people"] == 1
                  and not r["requests"] and not r["otherRequests"])
-    exercise.test(lookup, ["Native/testAccepted"], ["ready", "conversation"], "accepted")
-    lookup.wait(lambda r: r["peer"] == guest and r["friends"] == 6)
-    require(True, "mixed case @username opened the correct chat after the independent peer accepted")
+    problem = None
+    try:
+        exercise.test(lookup, ["Native/testAccepted"], ["ready", "conversation"], "accepted")
+        lookup.wait(lambda r: r["peer"] == guest and r["friends"] == 6)
+        require(True, "mixed case @username opened the correct chat after the independent peer accepted")
+    except (RuntimeError, AssertionError, TimeoutError) as error:
+        # 已成为好友后，打开会话和修改个人资料分别验收。
+        problem = error
+        print("Opening the accepted contact failed:", type(error).__name__, flush=True)
+        take(device, "accepted-open-failure")
     sim("terminate", device, bundle)
     profile = Native("phone", device, "phone-profile-upgrade")
     profile.authenticate(port, first.id)
@@ -345,6 +352,8 @@ def library(device, cert):
     exercise.test(profile, ["Native/testProfile"], ["editing", "updated"], "profile")
     profile.wait(lambda r: r["id"] == first.id and r["edited"] and r["shared"])
     require(True, "same account, updated nickname and avatar seen by friend, own biography received from server")
+    if problem is not None:
+        raise problem
     sim("terminate", device, bundle)
 
 

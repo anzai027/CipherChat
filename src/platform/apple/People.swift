@@ -88,6 +88,7 @@ struct Directory: View {
 }
 
 struct AddFriend: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(Client.self) private var client
     @Environment(Route.self) private var route
     @State private var name = ""
@@ -120,7 +121,18 @@ struct AddFriend: View {
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("people.result")
                         if client.friends.contains(where: { $0.str("account") == id }) {
-                            Button("发消息") { route.show("p/" + id, using: client) }
+                            Button {
+                                guard route.sheet == .add, !id.isEmpty, client.online else { return }
+                                route.pending = (id, client.epoch)
+                                dismiss()
+                            } label: {
+                                Label("发消息", systemImage: "bubble.left.fill")
+                                    .frame(maxWidth: .infinity, minHeight: 32)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!client.online || id.isEmpty)
+                            .accessibilityLabel("发消息")
+                            .accessibilityIdentifier("people.open")
                         } else if let request = client.requests.first(where: { $0.str("account") == id }) {
                             if request.flag("incoming") {
                                 Button("接受好友申请") { client.send("relate", [id, "accept"]) }

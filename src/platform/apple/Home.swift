@@ -40,6 +40,16 @@ final class Route {
         return value
     }
     var selection: String { path.last ?? "" }
+    @ObservationIgnored var pending: (account: String, epoch: Int)?
+    func dismissed(using client: Client) {
+        guard let requested = pending else { return }
+        pending = nil
+        // 等添加页收起，再核对登录和好友关系后跳到会话。
+        guard sheet == nil, requested.epoch == client.epoch, client.active, client.signed,
+              !client.gate.flag("locked"), client.online, !requested.account.isEmpty,
+              client.friends.contains(where: { $0.str("account") == requested.account }) else { return }
+        show("p/" + requested.account, using: client)
+    }
     func show(_ value: String, using client: Client) {
         guard value.count > 2, client.online else { return }
         if sheet != nil { sheet = nil }
@@ -131,7 +141,7 @@ struct Home: View {
                 if !split { route.inspector = false }
             }
             .focusedSceneValue(\.chatFocus, ChatFocus(route: route, wide: wide, session: client.epoch))
-            .sheet(item: $route.sheet) { sheet in
+            .sheet(item: $route.sheet, onDismiss: { route.dismissed(using: client) }) { sheet in
                 NavigationStack {
                     destination(sheet)
                         .navigationBarTitleDisplayMode(.inline)
