@@ -64,22 +64,22 @@ struct Composer: View {
                 }
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
                 .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color(uiColor: .separator).opacity(0.38), lineWidth: 0.5))
-                let action = Button(action: send) {
+                Button(action: send) {
                     Image(systemName: "arrow.up").font(.title3.weight(.semibold)).foregroundStyle(.white)
                         .frame(width: 38, height: 38)
                         .background(canSend ? Color.pine : Color(uiColor: .systemGray3), in: Circle())
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .accessibilityLabel("发送").accessibilityIdentifier("chat.send").disabled(!canSend)
-                if viewport.writing && !composing && allowed() {
-                    action.keyboardShortcut(.return, modifiers: .command)
-                } else {
-                    action
-                }
+                .focusedSceneValue(\.postDraft, viewport.writing && canSend ? send : nil)
+                .focusedSceneValue(\.hideEditor, viewport.writing && !composing && allowed() ? hide : nil)
             }
             .frame(maxWidth: 850)
             .padding(.horizontal, 7).padding(.vertical, 4)
         }.background(.bar)
+    }
+    private func hide() {
+        if allowed() && !composing { viewport.writing = false }
     }
     private func send() {
         guard canSend else { return }

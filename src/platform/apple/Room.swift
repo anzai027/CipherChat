@@ -96,7 +96,7 @@ struct Room: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if client.key == channel { title } }
+        .toolbar { if client.key == channel && route.selection == channel { title } }
         .onAppear { visible = true }
         .onDisappear { visible = false; watch(false) }
         .onChange(of: watching, initial: true) { _, shown in watch(shown) }
@@ -169,6 +169,7 @@ struct Room: View {
         }
     }
     private func info() {
+        guard exposed else { return }
         viewport.writing = false
         if pane {
             withAnimation(reduce || client.device.flag("reduced") ? nil : .snappy) { route.inspector.toggle() }

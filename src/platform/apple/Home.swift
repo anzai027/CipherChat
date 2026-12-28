@@ -22,8 +22,15 @@ final class Route {
     var path = [String]()
     var sheet: Sheet?
     var inspector = false
-    var find = 0
+    var find = false
     private(set) var viewport = Viewport()
+    @ObservationIgnored private weak var previous: Viewport?
+
+    // 新数据到达前只遮住原界面，不提前把空列表和新输入框装上去。
+    func displayed(_ current: String) -> Viewport {
+        if current != selection, let previous, previous.channel == current { return previous }
+        return viewport
+    }
     // 草稿按会话订阅，输入一个字只更新输入框和对应的侧栏行。
     @ObservationIgnored private var drafts = [String: Draft]()
     func draft(_ key: String) -> Draft {
@@ -35,14 +42,16 @@ final class Route {
     var selection: String { path.last ?? "" }
     func show(_ value: String, using client: Client) {
         guard value.count > 2, client.online else { return }
-        sheet = nil
-        place = .chats
+        if sheet != nil { sheet = nil }
+        if place != .chats { place = .chats }
         guard value != selection || client.key != value else { return }
 #if targetEnvironment(simulator)
         Probe.opening(value)
 #endif
         client.send("select", [String(value.dropFirst(2)), value.hasPrefix("g/")])
-        viewport = Viewport()
+        if viewport.writing { viewport.writing = false }
+        if viewport.channel == client.key { previous = viewport }
+        viewport = Viewport(value)
         path = [value]
     }
     func step(_ delta: Int, using client: Client) {
@@ -50,6 +59,52 @@ final class Route {
         guard !rows.isEmpty else { return }
         let index = rows.firstIndex { $0.id == selection } ?? (delta == 1 ? -1 : 0)
         show(rows[(index + delta + rows.count) % rows.count].id, using: client)
+    }
+}
+
+struct ChatFocus {
+    let route: Route
+    let wide: Bool
+    let session: Int
+}
+
+extension FocusedValues {
+    @Entry var chatFocus: ChatFocus?
+    @Entry var postDraft: (() -> Void)?
+    @Entry var hideEditor: (() -> Void)?
+}
+
+// 命令只作用于当前窗口，锁定、预览和弹窗期间不转发。
+struct ChatMenu: Commands {
+    let client: Client
+    @FocusedValue(\.chatFocus) private var focus
+    @FocusedValue(\.postDraft) private var post
+    @FocusedValue(\.hideEditor) private var hide
+
+    var body: some Commands {
+        CommandMenu("会话") {
+            if let focus, focus.session == client.epoch, client.signed, client.active,
+               !client.shielding, !client.gate.flag("locked"), client.preview == nil,
+               focus.route.sheet == nil, focus.route.viewport.erase == nil, focus.route.viewport.retry == nil {
+                let route = focus.route
+                Button("查找会话") {
+                    route.viewport.writing = false
+                    route.place = .chats
+                    if !focus.wide { route.path = [] }
+                    route.find = true
+                }.keyboardShortcut("f")
+                Button("添加好友") { route.sheet = .add }.keyboardShortcut("n")
+                Button("新建群聊") { route.sheet = .group }.keyboardShortcut("n", modifiers: [.command, .shift])
+                Divider()
+                Button("下一个会话") { route.step(1, using: client) }.keyboardShortcut(.downArrow, modifiers: [.option])
+                Button("上一个会话") { route.step(-1, using: client) }.keyboardShortcut(.upArrow, modifiers: [.option])
+                Button("发送消息") { post?() }.keyboardShortcut(.return, modifiers: .command).disabled(post == nil)
+                Button("收起键盘") { hide?() }.keyboardShortcut(.escape, modifiers: []).disabled(hide == nil)
+                Divider()
+                Button("设置") { route.place = .settings }.keyboardShortcut(",")
+                Button("锁定") { client.send("lock") }.keyboardShortcut("l").disabled(!client.gate.flag("enabled"))
+            }
+        }
     }
 }
 
@@ -75,7 +130,7 @@ struct Home: View {
             .onChange(of: wide) { _, split in
                 if !split { route.inspector = false }
             }
-            .overlay(alignment: .top) { shortcuts(wide: wide) }
+            .focusedSceneValue(\.chatFocus, ChatFocus(route: route, wide: wide, session: client.epoch))
             .sheet(item: $route.sheet) { sheet in
                 NavigationStack {
                     destination(sheet)
@@ -183,8 +238,9 @@ struct Home: View {
                     } else {
                         // 分栏只替换消息内容，保留 UIKit 列表和可复用的单元。
                         let ready = route.selection == client.key
-                        Room(channel: route.selection, session: client.epoch, pane: width >= 1080, viewport: route.viewport)
-                            .disabled(!ready)
+                        let page = route.displayed(client.key)
+                        Room(channel: page.channel, session: client.epoch, pane: width >= 1080, viewport: page)
+                            .allowsHitTesting(ready)
                             .accessibilityHidden(!ready)
                             .opacity(ready ? 1 : 0)
                             .overlay { if !ready { waiting } }
@@ -222,22 +278,6 @@ struct Home: View {
         } else {
             ContentUnavailableView("连接已中断", systemImage: "wifi.exclamationmark")
         }
-    }
-
-    private func shortcuts(wide: Bool) -> some View {
-        HStack {
-            Button("查找会话") {
-                route.place = .chats
-                if !wide { route.path = [] }
-                route.find += 1
-            }.keyboardShortcut("f")
-            Button("添加好友") { route.sheet = .add }.keyboardShortcut("n")
-            Button("新建群聊") { route.sheet = .group }.keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("下一个会话") { route.step(1, using: client) }.keyboardShortcut(.downArrow, modifiers: [.option])
-            Button("上一个会话") { route.step(-1, using: client) }.keyboardShortcut(.upArrow, modifiers: [.option])
-            Button("设置") { route.place = .settings }.keyboardShortcut(",")
-            Button("锁定") { client.send("lock") }.keyboardShortcut("l").disabled(!client.gate.flag("enabled"))
-        }.frame(width: 0, height: 0).clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 
     @ViewBuilder private func destination(_ value: Sheet) -> some View {

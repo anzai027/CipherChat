@@ -1015,7 +1015,10 @@ final class Native: XCTestCase {
         let line = try find(message(app, "新的地图"), "click-open")
         XCTAssertTrue(row.isHittable && line.isHittable)
         capture("opened")
-        line.rightClick()
+        // 接收气泡靠左，单元格的中心可能只命中壁纸。
+        let point = line.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.80))
+        print("Message cell and secondary click", line.frame, point.screenPoint)
+        point.rightClick()
         let quote = try find(app.buttons["回复"].firstMatch, "right-click")
         XCTAssertTrue(quote.isHittable)
         capture("menu")
@@ -1025,6 +1028,25 @@ final class Native: XCTestCase {
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
         XCTAssertTrue(line.isHittable)
         capture("closed")
+    }
+
+    @MainActor
+    func testStandardKey() throws {
+        // 在普通系统输入框验证全选，独立于聊天编辑器和自定义快捷键。
+        let app = try sidebar()
+        try find(app.buttons["发起对话"].firstMatch, "standard-add").tap()
+        let field = try find(app.textFields["people.username"].firstMatch, "standard-field")
+        field.tap()
+        try typing(app)
+        field.typeText("spring")
+        entered(field, "spring")
+        capture("before")
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("fall")
+        capture("after")
+        XCTAssertEqual(field.value as? String, "fall")
+        try find(app.buttons["完成"].firstMatch, "standard-close").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 6))
     }
 
     @MainActor

@@ -58,6 +58,7 @@ struct CipherChatApp: App {
                     if scene == .active { client.focus(.active) }
                 }
         }
+        .commands { ChatMenu(client: client) }
     }
 }
 

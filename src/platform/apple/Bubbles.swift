@@ -266,7 +266,7 @@ final class Bubble: UICollectionViewCell, UIGestureRecognizerDelegate, UIContext
     var activate: ((String) -> Bool)?
     override var accessibilityActivationPoint: CGPoint {
         get {
-            guard activate != nil, window != nil else { return super.accessibilityActivationPoint }
+            guard !id.isEmpty, !bubble.bounds.isEmpty, window != nil else { return super.accessibilityActivationPoint }
             let frame = UIAccessibility.convertToScreenCoordinates(bubble.bounds, in: bubble)
             return CGPoint(x: frame.midX, y: frame.midY)
         }

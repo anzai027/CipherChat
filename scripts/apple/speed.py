@@ -147,6 +147,7 @@ def controls(device, cert):
         pad.order("expect", text, lambda x: x["found"] and x["otherFound"] and x["copies"] == 1)
     pad.wait(lambda r: r["listed"] == 2 and r["friends"] == 2)
     tests = [("pointer", "Pointer", ["hover", "opened", "menu", "closed"]),
+             ("standard", "StandardKey", ["before", "after"]),
              ("escape", "EscapeKey", ["multiline", "hidden"]),
              ("add", "NewContactKey", ["new"]),
              ("find", "SearchKey", ["filtered"]),

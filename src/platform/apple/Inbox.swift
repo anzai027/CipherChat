@@ -91,7 +91,6 @@ struct Inbox: View {
     @State private var search = ""
     @State private var scope = 0
     @State private var clear: ThreadItem?
-    @State private var searching = false
     var wide = false
     private let scopes = ["聊天", "未读", "群聊", "已静音"]
     private var rows: [ThreadItem] {
@@ -108,6 +107,7 @@ struct Inbox: View {
     }
 
     var body: some View {
+        @Bindable var route = route
         let current = rows
         List {
             if client.chat.str("state") == "connecting" {
@@ -155,7 +155,7 @@ struct Inbox: View {
             }
         }
         .scrollDismissesKeyboard(wide ? .immediately : .interactively)
-        .searchable(text: $search, isPresented: $searching, prompt: wide ? "搜索会话" : "搜索昵称、用户名或群聊")
+        .searchable(text: $search, isPresented: $route.find, prompt: wide ? "搜索会话" : "搜索昵称、用户名或群聊")
         .navigationTitle(scopes[scope])
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -176,7 +176,6 @@ struct Inbox: View {
                 .accessibilityLabel("筛选会话")
             }
         }
-        .onChange(of: route.find) { _, _ in searching = true }
         .confirmationDialog("清空本机聊天记录？", isPresented: Binding(
             get: { clear != nil }, set: { if !$0 { clear = nil } }
         ), titleVisibility: .visible, presenting: clear) { item in

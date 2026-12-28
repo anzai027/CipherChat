@@ -7,6 +7,8 @@ enum Choice {
 
 @MainActor @Observable
 final class Viewport {
+    let channel: String
+    init(_ channel: String = "") { self.channel = channel }
     @ObservationIgnored weak var owner: Stream?
     var presented = false
     var bottom = true

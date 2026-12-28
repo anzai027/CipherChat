@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'workspace' }}
+      SCOPE: ${{ inputs.suite || 'controls' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -165,7 +165,7 @@ jobs:
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'document' || env.SCOPE == 'forms' || env.SCOPE == 'navigation')"
         run: python3 -u scripts/apple/studio.py document 2>&1 | tee evidence/document.log
       - name: System photo selection, file cancellation and encrypted delivery
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'contacts' || env.SCOPE == 'review' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'picker' || env.SCOPE == 'controls' || env.SCOPE == 'contacts' || env.SCOPE == 'review' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
         run: python3 -u scripts/apple/studio.py picker 2>&1 | tee evidence/picker.log
       - name: Verify disconnected direct and group messages with independent read receipts
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'offline' || env.SCOPE == 'photos' || env.SCOPE == 'access')"
