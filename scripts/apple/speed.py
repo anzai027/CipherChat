@@ -10,6 +10,22 @@ from pathlib import Path
 from studio import Native, bundle, start, connect, run, inputs, exercise, devices, sim, evidence, require, ready
 
 
+def collect(path, name):
+    if not path.is_file():
+        return
+    target = evidence/(name+".jsonl")
+    shutil.copyfile(path, target)
+    for line in target.read_bytes().splitlines():
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            print("Incomplete trace in", name, flush=True)
+            continue
+        if row.get("event") == "shortcut":
+            flags = ("command", "modifier", "menu", "newline", "submit")
+            print("Shortcut", name, {k: row[k] for k in flags if row.get(k) in (0, 1)}, flush=True)
+
+
 def inspect(path):
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     layouts = [r["ms"] for r in rows if r["event"] == "layout"]
@@ -115,8 +131,7 @@ def measure(device, cert):
         restored.order("peer.expect", "Map 425", lambda r: r["otherFound"] and r["copies"] == 1 and r["mark"] == "read")
         require(True, "keyboard command posted exactly once, independent peer read it")
     finally:
-        if metrics.is_file():
-            shutil.copyfile(metrics, evidence/"timing.jsonl")
+        collect(metrics, "timing")
 
 
 def controls(device, cert):
@@ -159,8 +174,7 @@ def controls(device, cert):
             print("FAILED", name, str(error)[:160], flush=True)
         finally:
             metrics = current.path/"metrics.jsonl"
-            if metrics.is_file():
-                shutil.copyfile(metrics, evidence/"controls.jsonl")
+            collect(metrics, "controls")
             sim("terminate", device, bundle)
     if errors:
         raise RuntimeError("iPad input checks failed: "+", ".join(errors))

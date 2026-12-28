@@ -84,7 +84,7 @@ final class Probe: NSObject {
     private var samples = 0
 
     static func record(_ event: String, _ fields: [String: Double]) {
-        guard enabled else { return }
+        guard enabled, fields["event"] == nil else { return }
         let path = URL.documentsDirectory.appending(path: "Checks/metrics.jsonl")
         queue.async {
             var data: [String: Any] = fields

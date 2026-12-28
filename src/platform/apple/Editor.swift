@@ -41,7 +41,7 @@ final class Writer: UITextView {
 #if targetEnvironment(simulator)
         if key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter {
             Probe.record("shortcut", ["command": key.modifierFlags.contains(.command) ? 1 : 0,
-                                      "event": flags.contains(.command) ? 1 : 0])
+                                      "modifier": flags.contains(.command) ? 1 : 0])
         }
 #endif
         if Self.sending(key.keyCode, flags: key.modifierFlags, event: flags) {

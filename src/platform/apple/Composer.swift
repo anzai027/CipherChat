@@ -84,6 +84,9 @@ struct Composer: View {
     private func send() {
         guard canSend else { return }
         guard let id = client.outbox.begin(route.draft(key), key: key) else { return }
+#if targetEnvironment(simulator)
+        Probe.record("shortcut", ["submit": 1])
+#endif
         client.send("send", [draft, id])
     }
 }
