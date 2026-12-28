@@ -36,10 +36,9 @@ struct Login: View {
     private var configured: Bool { client.device.flag("configured") }
     private var title: String { ["登录", "创建账号", "恢复账号"][mode] }
     private var complete: Bool {
-        guard !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !pass.isEmpty else { return false }
+        guard Username.normalized(user) != nil, !pass.isEmpty else { return false }
         if mode == 1 {
-            return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                Password.fits(pass) && Password.same(pass, confirm)
+            return Nickname.issue(name).isEmpty && Password.fits(pass) && Password.same(pass, confirm)
         }
         return mode != 2 || code.count == 32
     }
@@ -74,6 +73,13 @@ struct Login: View {
                                     Text("用户名用 3 至 24 位英文字母、数字或下划线。每个账号绑定一台设备，另一台设备请单独注册。")
                                         .font(.footnote).foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
+                                    if !name.isEmpty && !Nickname.issue(name).isEmpty {
+                                        Text(Nickname.issue(name)).font(.footnote).foregroundStyle(.red)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                } else if !user.isEmpty && Username.normalized(user) == nil && field != 0 {
+                                    Text("用户名可带 @，使用 3 至 24 位英文字母、数字或下划线。")
+                                        .font(.footnote).foregroundStyle(.secondary)
                                 }
                                 if !client.chat.str("problem").isEmpty {
                                     Text(client.chat.str("problem")).font(.footnote).foregroundStyle(.red)
@@ -182,7 +188,8 @@ struct Login: View {
     }
     private func authenticate() {
         guard !busy && !pass.isEmpty else { return }
-        client.send("login", [user.trimmingCharacters(in: .whitespacesAndNewlines), pass, name, mode, code])
+        guard let account = Username.normalized(user) else { return }
+        client.send("login", [account, pass, name, mode, code])
         pass = ""
         confirm = ""
         code = ""

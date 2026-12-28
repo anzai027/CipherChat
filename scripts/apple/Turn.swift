@@ -37,6 +37,24 @@ final class TranscriptTests: XCTestCase {
         XCTAssertFalse(direct.matches(direct))
     }
 
+    func testUsername() {
+        XCTAssertEqual(Username.normalized("  @KeViN\n"), "kevin")
+        XCTAssertEqual(Username.normalized("A_2"), "a_2")
+        let last = String(repeating: "W", count: 24)
+        XCTAssertEqual(Username.normalized(last), last.lowercased())
+        for text in ["", "@", "@Ab", "@@Kevin", "@ KeVin", "ro bin", "a-b", "小明1",
+                     "Kevin", "a\u{301}bc", "user@home", last + "0"] {
+            XCTAssertNil(Username.normalized(text))
+        }
+        for nick in ["林夏7", " Zoë_3 ", "A-Ⅵ", String(repeating: "山", count: 24)] {
+            XCTAssertTrue(Nickname.issue(nick).isEmpty)
+        }
+        for nick in ["", "  ", "林 夏", "A🛶", "a\u{301}", "a\tb", "A+B", String(repeating: "山", count: 25)] {
+            XCTAssertFalse(Nickname.issue(nick).isEmpty)
+        }
+        XCTAssertFalse(Password.same("Case", "case"))
+    }
+
     func testPasswordEntry() {
         let first = "a\u{0301}", second = "\u{e1}"
         XCTAssertEqual(first, second)
@@ -82,6 +100,19 @@ final class TranscriptTests: XCTestCase {
         XCTAssertFalse(second.waiting)
         XCTAssertEqual(second.sent, 1)
         XCTAssertEqual(second.text, "一段新消息")
+        first.text = String(repeating: "🌱", count: 2048)
+        XCTAssertEqual(first.excess, 0)
+        let exact = try XCTUnwrap(box.begin(first, key: "p/lake"))
+        box.finish(exact, key: "p/lake", accepted: false)
+        first.text += "界"
+        XCTAssertEqual(first.excess, 3)
+        XCTAssertNil(box.begin(first, key: "p/lake"))
+        XCTAssertFalse(first.waiting)
+        first.text = "a\u{301}"
+        let changed = try XCTUnwrap(box.begin(first, key: "p/lake"))
+        first.text = "\u{e1}"
+        box.finish(changed, key: "p/lake", accepted: true)
+        XCTAssertTrue(first.text.utf8.elementsEqual("\u{e1}".utf8))
     }
 
     @MainActor
@@ -116,6 +147,7 @@ final class TranscriptTests: XCTestCase {
         XCTAssertFalse(feed.allows(original, key: "g/alice", resend: false))
     }
 
+    @MainActor
     func testConversationBoundary() throws {
         let feed = Transcript()
         let a = item(1), b = item(2)
@@ -843,6 +875,94 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func dragDocument(_ app: XCUIApplication, to name: String) throws -> XCUIElement {
+        let start = try find(app.descendants(matching: .any)["drop.trail"].firstMatch, "drag-source")
+        let input = try find(app.textViews["chat.input"].firstMatch, "drag-room")
+        let attach = try find(app.buttons["chat.attach"].firstMatch, "drag-trusted")
+        XCTAssertTrue(attach.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        XCTAssertTrue(start.isHittable && input.isHittable)
+        XCTAssertLessThan(start.frame.maxX, input.frame.midX)
+        let source = start.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5))
+        let target = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.54))
+        source.press(forDuration: 0.9, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.4)
+        let person = try find(app.staticTexts["attachments.recipient"].firstMatch, "drag-recipient")
+        XCTAssertTrue(person.label.contains(name))
+        try find(app.staticTexts["trail.txt"].firstMatch, "drag-file")
+        let send = try find(app.buttons["attachments.send"].firstMatch, "drag-confirm")
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        return send
+    }
+
+    @MainActor
+    func testDropCancel() throws {
+        let app = try sidebar()
+        app.buttons["thread.leaf"].firstMatch.tap()
+        try find(message(app, "图书馆"), "drag-leaf")
+        let send = try dragDocument(app, to: "叶青")
+        capture("review")
+        try find(app.buttons["取消"].firstMatch, "drag-cancel").tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(message(app, "trail.txt").exists)
+        capture("cancelled")
+    }
+
+    @MainActor
+    func testDropReview() throws {
+        let app = try sidebar()
+        app.buttons["thread.robin"].firstMatch.tap()
+        try find(message(app, "新的地图"), "drag-robin")
+        _ = try dragDocument(app, to: "江野")
+        capture("review")
+    }
+
+    @MainActor
+    func testDropSend() throws {
+        let app = try screen()
+        let person = try find(app.staticTexts["attachments.recipient"].firstMatch, "drag-confirm-recipient")
+        XCTAssertTrue(person.label.contains("江野"))
+        let send = try find(app.buttons["attachments.send"].firstMatch, "drag-send")
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 8))
+        try find(message(app, "trail.txt"), "drag-delivered")
+        capture("sent")
+    }
+
+    @MainActor
+    func testPaste() throws {
+        let app = try screen()
+        let expected = (1...9).map { "Lake \($0) · 湖畔 🌱" }.joined(separator: "\n")
+        let note = try find(message(app, "Lake 9"), "paste-note")
+        XCTAssertTrue(note.isHittable)
+        note.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.52)).press(forDuration: 0.9)
+        try find(app.buttons["复制"].firstMatch, "paste-copy").tap()
+        try find(app.staticTexts["已复制，剪贴板将在一分钟后清除"].firstMatch, "paste-copied")
+        let input = try find(app.textViews["chat.input"].firstMatch, "paste-input")
+        input.tap()
+        try typing(app)
+        let height = input.frame.height
+        input.tap()
+        let item = try find(named(app, "Paste|粘贴|粘貼"), "paste-menu")
+        XCTAssertTrue(item.isHittable)
+        item.tap()
+        entered(input, expected)
+        XCTAssertGreaterThan(input.frame.height, height + 20)
+        XCTAssertLessThanOrEqual(input.frame.height, 165)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertLessThanOrEqual(input.frame.maxY, keyboard.frame.minY + 2)
+        let send = try find(app.buttons["chat.send"].firstMatch, "paste-send")
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        input.typeText("7")
+        entered(input, expected + "7")
+        capture("draft")
+        send.tap()
+        let reply = try find(message(app, "湖畔 🌱7"), "paste-result")
+        XCTAssertLessThanOrEqual(reply.frame.maxY, input.frame.minY + 2)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertLessThanOrEqual(input.frame.height, height + 2)
+        capture("sent")
+    }
+
+    @MainActor
     func testPointer() throws {
         let app = try sidebar()
         let row = app.buttons["thread.robin"].firstMatch
@@ -1060,6 +1180,21 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func reveal(_ item: XCUIElement, in app: XCUIApplication, below: Bool) {
+        // 横屏键盘会缩短可见侧栏，只在左栏滚动到目标会话。
+        for _ in 0..<4 {
+            if item.exists && item.isHittable { return }
+            let bounds = app.frame
+            let keys = app.keyboards.firstMatch
+            let available = keys.exists ? (keys.frame.minY - bounds.minY) / bounds.height : 1
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.14))
+            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: max(0.28, available - 0.13)))
+            let start = below ? bottom : top
+            start.press(forDuration: 0.05, thenDragTo: below ? top : bottom)
+        }
+    }
+
+    @MainActor
     func testDrafts() throws {
         let app = try screen()
         XCUIDevice.shared.orientation = .landscapeRight
@@ -1076,8 +1211,9 @@ final class Native: XCTestCase {
         entered(input, "Map 204")
         XCTAssertEqual(input.value as? String, "Map 204")
         XCTAssertTrue(send.isEnabled)
-        XCTAssertTrue(group.isHittable)
         capture("writing")
+        reveal(group, in: app, below: true)
+        XCTAssertTrue(group.isHittable)
         group.tap()
         try find(message(app, "带上相机"), "draft-group")
         try find(input, "draft-other")
@@ -1088,12 +1224,16 @@ final class Native: XCTestCase {
         entered(input, "Book 103")
         XCTAssertEqual(input.value as? String, "Book 103")
         capture("separate")
+        reveal(friend, in: app, below: false)
+        XCTAssertTrue(friend.isHittable)
         friend.tap()
         try find(message(app, "樱花"), "draft-back")
         XCTAssertEqual(input.value as? String, "Map 204")
         XCTAssertTrue(send.isEnabled)
         XCTAssertFalse(message(app, "Map 204").exists)
         capture("restored")
+        reveal(group, in: app, below: true)
+        XCTAssertTrue(group.isHittable)
         group.tap()
         try find(message(app, "带上相机"), "draft-other-back")
         XCTAssertEqual(input.value as? String, "Book 103")
@@ -1127,6 +1267,85 @@ final class Native: XCTestCase {
         capture("preferences")
         try find(tabs.buttons["聊天"].firstMatch, "chats-tab").tap()
         try find(app.buttons["thread.group"].firstMatch, "group-row")
+    }
+
+    @MainActor
+    func testLookup() throws {
+        let app = try screen()
+        let contacts = try find(app.tabBars.firstMatch.buttons["联系人"].firstMatch, "lookup-tab")
+        XCTAssertTrue(contacts.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        contacts.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try find(app.buttons["people.add"].firstMatch, "lookup-add").tap()
+        let name = try find(app.textFields["people.username"].firstMatch, "lookup-name")
+        let search = try find(app.buttons["people.find"].firstMatch, "lookup-search")
+        name.tap()
+        try typing(app)
+        name.typeText("@Ke")
+        entered(name, "@Ke")
+        XCTAssertFalse(search.isEnabled)
+        name.typeText("ViN")
+        entered(name, "@KeViN")
+        XCTAssertTrue(search.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        search.tap()
+        let send = try find(app.buttons["发送好友申请"].firstMatch, "lookup-result")
+        let identity = try find(app.descendants(matching: .any)["people.result"].firstMatch, "lookup-person")
+        XCTAssertTrue(identity.label.contains("@kevin") && identity.label.contains("林越"))
+        capture("matched")
+        send.tap()
+        let waiting = try find(app.descendants(matching: .any)["people.waiting"].firstMatch, "lookup-sent")
+        XCTAssertEqual(waiting.label, "已发送申请")
+        XCTAssertTrue(send.waitForNonExistence(timeout: 6))
+        capture("waiting")
+    }
+
+    @MainActor
+    func testAccepted() throws {
+        let app = try screen()
+        let start = try find(app.buttons["发消息"].firstMatch, "lookup-accepted")
+        XCTAssertFalse(app.buttons["发送好友申请"].firstMatch.exists)
+        capture("ready")
+        start.tap()
+        let title = try find(app.buttons["room.title"].firstMatch, "new-room")
+        XCTAssertTrue(title.label.contains("林越"))
+        XCTAssertFalse(app.navigationBars["添加好友"].firstMatch.exists)
+        capture("conversation")
+    }
+
+    @MainActor
+    func testProfile() throws {
+        let app = try screen()
+        let tab = try find(app.tabBars.firstMatch.buttons["设置"].firstMatch, "profile-tab")
+        XCTAssertTrue(tab.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        tab.tap()
+        let row = try find(app.buttons["settings.profile"].firstMatch, "profile-open")
+        XCTAssertTrue(row.label.contains("林夏") && row.label.contains("@phone"))
+        row.tap()
+        let name = try find(app.textFields["profile.name"].firstMatch, "profile-nickname")
+        let glyph = try find(app.textFields["profile.glyph"].firstMatch, "profile-symbol")
+        let bio = try find(app.descendants(matching: .any)["profile.bio"].firstMatch, "profile-info")
+        let save = try find(app.buttons["profile.save"].firstMatch, "profile-commit")
+        entered(name, "林夏")
+        XCTAssertFalse(save.isEnabled)
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        try typing(app)
+        name.typeText("7")
+        entered(name, "林夏7")
+        glyph.tap()
+        glyph.typeText("L")
+        entered(glyph, "L")
+        bio.tap()
+        bio.typeText("Lake")
+        entered(bio, "Lake")
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 6))
+        if !save.isHittable { app.swipeUp() }
+        XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        capture("editing")
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: false, timeout: 8))
+        try find(app.buttons["完成"].firstMatch, "profile-close").tap()
+        try find(row, "profile-returned")
+        XCTAssertTrue(row.label.contains("林夏7") && row.label.contains("@phone"))
+        capture("updated")
     }
 
     @MainActor
@@ -1781,23 +2000,60 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func firstTile(_ app: XCUIApplication) throws -> CGRect? {
+        // 从一次完整快照定位系统网格，避开载入提示和不可点击的照片说明图标。
+        let root = try app.snapshot()
+        let width = root.frame.width
+        var tiles = [CGRect]()
+        var pending = root.children
+        while let node = pending.popLast() {
+            let frame = node.frame
+            if frame.width > width * 0.26 && frame.width < width * 0.37 &&
+                abs(frame.width - frame.height) < 5 && frame.minY > 54 && root.frame.insetBy(dx: -1, dy: -1).contains(frame) {
+                tiles.append(frame)
+            }
+            pending.append(contentsOf: node.children)
+        }
+        for first in tiles.sorted(by: { $0.minY < $1.minY }) where first.midX < width / 4 {
+            let row = tiles.filter { abs($0.midY - first.midY) < 4 && abs($0.width - first.width) < 4 }
+            if row.contains(where: { abs($0.midX - width / 2) < 10 }) &&
+                row.contains(where: { $0.midX > width * 0.75 }) { return first }
+        }
+        return nil
+    }
+
+    @MainActor
     private func firstPhoto(_ app: XCUIApplication) throws {
-        _ = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
-        // iOS 26 的网格使用图片元素，载入提示消失时全屏图标下标会变化。
-        let first = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
-        let loaded = first.wait(for: \.isHittable, toEqual: true, timeout: 12)
+        let cancel = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
+        let limit = ProcessInfo.processInfo.systemUptime + 12
+        var visible: CGRect?
+        repeat {
+            visible = try firstTile(app)
+        } while visible == nil && ProcessInfo.processInfo.systemUptime < limit
         capture("grid")
-        guard loaded else {
+        guard let rect = visible else {
+            let root = try app.snapshot()
+            var pending = root.children
+            var count = 0
+            while let node = pending.popLast(), count < 24 {
+                if node.elementType == .image || node.elementType == .cell {
+                    print("Picker geometry", node.elementType.rawValue, node.frame)
+                    count += 1
+                }
+                pending.append(contentsOf: node.children)
+            }
             capture("missing-tile")
-            XCTFail("No photo in the picker")
+            XCTFail("No three-column photo row in the picker")
             throw Failure.missing
         }
-        let rect = first.frame
+        XCTAssertTrue(cancel.isHittable)
         XCTAssertGreaterThan(rect.width, 54)
         XCTAssertLessThan(abs(rect.height - rect.width), 5)
         XCTAssertLessThan(rect.width, app.frame.width / 2)
         XCTAssertLessThan(rect.midX, app.frame.width / 2)
-        first.tap()
+        let point = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: rect.midX - app.frame.minX, dy: rect.midY - app.frame.minY))
+        point.tap()
     }
 
     @MainActor
@@ -1881,7 +2137,7 @@ final class Native: XCTestCase {
         try find(app.buttons["照片"].firstMatch, "open-photos").tap()
         try firstPhoto(app)
         capture("selected")
-        let choose = try action(app, "(Add|添加|完成|Done|Select|选择)( [（(]?[0-9]+[）)]?)?", "photo-choose")
+        let choose = try action(app, "(Add|添加|完成|Done|Select|选择)( [（(]?1[）)]?( Photo| Item| 张照片)?)?", "photo-choose")
         XCTAssertTrue(choose.isEnabled && choose.isHittable)
         choose.tap()
         let target = try find(app.staticTexts["attachments.recipient"].firstMatch, "review-recipient")

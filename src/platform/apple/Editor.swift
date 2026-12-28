@@ -123,7 +123,7 @@ struct Editor: UIViewRepresentable {
     func updateUIView(_ view: Writer, context: Context) {
         context.coordinator.editor = self
         view.submit = submit
-        if view.markedTextRange == nil && view.text != text {
+        if view.markedTextRange == nil && !(view.text ?? "").utf8.elementsEqual(text.utf8) {
             view.text = text
             view.invalidateIntrinsicContentSize()
         }

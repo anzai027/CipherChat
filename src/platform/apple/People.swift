@@ -81,6 +81,7 @@ struct Directory: View {
         .searchable(text: $text, prompt: "搜索联系人")
         .toolbar {
             Button("添加好友", systemImage: "person.badge.plus") { route.sheet = .add }
+                .accessibilityIdentifier("people.add")
         }
         .record("people")
     }
@@ -91,28 +92,42 @@ struct AddFriend: View {
     @Environment(Route.self) private var route
     @State private var name = ""
     @State private var lookup = ""
+    @FocusState private var typing: Bool
+    private var account: String? { Username.normalized(name) }
     var body: some View {
         Form {
             Section {
                 TextField("对方的完整用户名", text: $name)
+                    .accessibilityIdentifier("people.username")
+                    .focused($typing)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable)
                     .submitLabel(.search).onSubmit { find() }
-                Button("查找", systemImage: "magnifyingglass") { find() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("查找", systemImage: "magnifyingglass") { find() }
+                    .accessibilityIdentifier("people.find").disabled(account == nil)
             } footer: {
-                Text("你的用户名是 @\(client.profile.str("username"))")
+                if !name.isEmpty && account == nil {
+                    Text("用户名可带 @，使用 3 至 24 位英文字母、数字或下划线。")
+                } else {
+                    Text("你的用户名是 @\(client.profile.str("username"))")
+                }
             }
-            if !lookup.isEmpty && lookup == name {
+            if !lookup.isEmpty && lookup == account {
                 if !client.chat.flag("searched") { ProgressView("正在查找") }
                 else if client.match.str("username") == lookup {
                     let id = client.match.str("account")
                     Section {
                         Person(data: client.match)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("people.result")
                         if client.friends.contains(where: { $0.str("account") == id }) {
                             Button("发消息") { route.show("p/" + id, using: client) }
                         } else if let request = client.requests.first(where: { $0.str("account") == id }) {
                             if request.flag("incoming") {
                                 Button("接受好友申请") { client.send("relate", [id, "accept"]) }
-                            } else { Label("已发送申请", systemImage: "checkmark") }
+                            } else {
+                                Label("已发送申请", systemImage: "checkmark")
+                                    .accessibilityIdentifier("people.waiting")
+                            }
                         } else if id != client.profile.str("account") {
                             Button("发送好友申请") { client.send("relate", [id, "request"]) }
                         }
@@ -121,12 +136,14 @@ struct AddFriend: View {
             }
         }
         .navigationTitle("添加好友")
+        .onChange(of: name) { _, value in
+            if Username.normalized(value) != lookup { lookup = "" }
+        }
     }
     private func find() {
-        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.first == "@" { name.removeFirst() }
-        guard !name.isEmpty else { return }
-        lookup = name
+        guard let account else { return }
+        typing = false
+        lookup = account
         client.send("search", [lookup])
     }
 }

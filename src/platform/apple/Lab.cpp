@@ -402,6 +402,15 @@ void Apple::observe(Panel *panel,Phone *phone,Guard *gate) {
             result["partner"]=other->property("profile").toMap().value("account").toString();
             result["other"]=other->property("state").toString();
             result["people"]=int(other->groupFriends().size());
+            result["otherRequests"]=int(other->property("requests").toList().size());
+            if (qEnvironmentVariable("CIPHERCHAT_CASE")=="phone-profile-upgrade") {
+                const auto card=other->groupFriends().value(0).toMap();
+                const auto changed=[](const QVariantMap &record) {
+                    return record.value("name")==QStringLiteral("林夏7") && record.value("avatar")=="L";
+                };
+                result["edited"]=changed(current) && current.value("bio")=="Lake";
+                result["shared"]=changed(card) && card.value("account")==current.value("account");
+            }
             result["otherRoom"]=other->groups().value(0).toMap().value("room").toString();
             result["otherReady"]=other->group().value("canSend").toBool();
             if (qEnvironmentVariable("CIPHERCHAT_CASE")=="phone-roster") {

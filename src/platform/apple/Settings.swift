@@ -81,10 +81,30 @@ struct Profile: View {
     @State private var name = ""
     @State private var glyph = ""
     @State private var bio = ""
+    @FocusState private var field: Int?
+    @State private var submitted: [String]?
     @State private var previous = ""
     @State private var pass = ""
     @State private var confirm = ""
     private var key: String { "p/" + client.profile.str("account") }
+    private var stored: [String] {
+        ["name", "avatar", "bio"].map { client.profile.str($0) }
+    }
+    private var nickname: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var changes: [String] { [nickname, glyph, bio] }
+    private var warning: String {
+        let issue = Nickname.issue(name)
+        if !issue.isEmpty { return issue }
+        if glyph.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return "头像符号不能有换行或控制字符。"
+        }
+        if glyph.utf8.count > 12 { return "头像符号最多 12 字节，请缩短后再试。" }
+        if bio.utf8.count > 192 { return "个人简介最多 192 字节，请缩短后再试。" }
+        if bio.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return "个人简介请写在一行内，去掉制表符等控制字符。"
+        }
+        return ""
+    }
     var body: some View {
         Form {
             Section {
@@ -99,11 +119,32 @@ struct Profile: View {
                     }
                 }
                 LabeledContent("用户名", value: "@" + client.profile.str("username"))
-                TextField("昵称", text: $name)
-                TextField("头像符号", text: $glyph)
-                TextField("个人简介", text: $bio, axis: .vertical).lineLimit(1...5)
-                Button("保存资料") { client.send("edit", [name, glyph, bio]) }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("昵称").font(.caption).foregroundStyle(.secondary)
+                    TextField("昵称", text: $name, prompt: Text("必填，最多 24 个字"))
+                        .accessibilityIdentifier("profile.name")
+                        .focused($field, equals: 0).submitLabel(.next).onSubmit { field = 1 }
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("头像符号").font(.caption).foregroundStyle(.secondary)
+                    TextField("头像符号", text: $glyph, prompt: Text("一个字或表情"))
+                        .accessibilityIdentifier("profile.glyph")
+                        .focused($field, equals: 1).submitLabel(.next).onSubmit { field = 2 }
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("个人简介").font(.caption).foregroundStyle(.secondary)
+                    TextField("个人简介", text: $bio, prompt: Text("一句话介绍自己"), axis: .vertical)
+                        .accessibilityIdentifier("profile.bio")
+                        .focused($field, equals: 2).lineLimit(1...5)
+                }
+                if !warning.isEmpty { Text(warning).font(.footnote).foregroundStyle(.red) }
+                Button("保存资料") {
+                    field = nil
+                    submitted = changes
+                    client.send("edit", changes)
+                }
+                .accessibilityIdentifier("profile.save")
+                .disabled(!client.online || changes == stored || !warning.isEmpty)
             } footer: { Text("照片只保存在本机。昵称、头像符号和简介会更新到账号资料。") }
             Section("修改登录密码") {
                 SecureField("当前密码", text: $previous).textContentType(.password)
@@ -117,10 +158,22 @@ struct Profile: View {
             }
         }
         .navigationTitle("个人资料")
+        .autocorrectionDisabled()
+        .scrollDismissesKeyboard(.immediately)
         .onChange(of: scene) { _, phase in
             if phase == .background { previous = ""; pass = ""; confirm = "" }
         }
-        .onAppear { name = client.profile.str("name"); glyph = client.profile.str("avatar"); bio = client.profile.str("bio") }
+        .onChange(of: key, initial: true) { _, _ in
+            name = client.profile.str("name")
+            glyph = client.profile.str("avatar")
+            bio = client.profile.str("bio")
+            submitted = nil
+        }
+        .onChange(of: stored) { _, updated in
+            guard let submitted, submitted == updated else { return }
+            self.submitted = nil
+            client.notify("个人资料已更新")
+        }
     }
 }
 

@@ -39,7 +39,7 @@ def verify(info, code):
     hooks = (b"CIPHERCHAT_CASE", b"SIMULATOR1.org.cipherchat", b"SIMCTL_CHILD_", b"test-account.vault",
              b"Checks/metrics.jsonl", b"CipherChat.UI.Measure", b"XCTest.framework", b"server.key",
              b"partner-code.png", b"phone-identity", b"Checks/contrast", b"phone-resume-upgrade",
-             b"bridgeClock", b"tablet-controls-upgrade", b"tablet-speed-upgrade")
+             b"bridgeClock", b"tablet-controls-upgrade", b"tablet-speed-upgrade", b"tablet-drop", b"drop.trail")
     require(not any(marker in code for marker in hooks), "simulator hooks")
     magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", code)
     require((magic, cpu, kind) == (0xfeedfacf, 0x100000c, 2), "arm64 executable required")

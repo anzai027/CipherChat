@@ -4,8 +4,9 @@ import Observation
 @MainActor @Observable
 final class Draft {
     var text = "" {
-        didSet { if oldValue != text { revision &+= 1 } }
+        didSet { if !oldValue.utf8.elementsEqual(text.utf8) { revision &+= 1 } }
     }
+    var excess: Int { max(0, text.utf8.count - 8192) }
     @ObservationIgnored fileprivate var revision = 0
     fileprivate(set) var waiting = false
     fileprivate(set) var sent = 0
@@ -16,7 +17,7 @@ final class Outbox {
     private var pending = [String: (key: String, draft: Draft, revision: Int)]()
 
     func begin(_ draft: Draft, key: String) -> String? {
-        guard !key.isEmpty, !draft.waiting else { return nil }
+        guard !key.isEmpty, !draft.waiting, draft.excess == 0 else { return nil }
         let id = UUID().uuidString
         draft.waiting = true
         pending[id] = (key, draft, draft.revision)

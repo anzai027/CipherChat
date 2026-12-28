@@ -118,6 +118,13 @@ struct Home: View {
                 case .settings: Settings()
                 }
             }
+#if targetEnvironment(simulator)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "tablet-drop" {
+                    SampleDocument()
+                }
+            }
+#endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 0) {
                     ForEach(Place.allCases, id: \.self) { screen in

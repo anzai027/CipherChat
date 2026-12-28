@@ -147,7 +147,7 @@ def start(device, role, cert, server=True, album=None):
     path.mkdir(parents=True, exist_ok=True)
     for name in ["ca.pem", "other.pem"] + (["server.pem", "server.key"] if server else []):
         shutil.copyfile(cert/name, path/name)
-    case = "phone-" + album if album in ("pinyin", "identity", "roster") else role
+    case = role + "-" + album if album in ("pinyin", "identity", "roster", "drop") else role
     client = Native(role, device, case, path)
     client.view("setup")
     client.album = album or role
@@ -223,6 +223,59 @@ def tablet(device, cert):
     sim("terminate", device, bundle)
 
 
+def drop(device, cert):
+    pad = start(device, "tablet", cert, album="drop")
+    name = "trail.txt"
+    content = ("湖畔步道 · Morning route\n"*105).encode()
+    (pad.path/name).write_bytes(content)
+    port = (pad.path/"port").read_text()
+    pad.configure(port)
+    pad.authenticate(port)
+    users = {}
+    for number, (user, line) in enumerate([("leaf/叶青", "下午在图书馆碰面吧"),
+                                           ("robin/江野", "新的地图已经寄出，明天见。")], 1):
+        users[user] = connect(pad, user, number)
+        pad.order("peer.send", line)
+        pad.order("expect", line, lambda r: r["found"] and r["otherFound"] and r["copies"] == 1)
+    leaf, robin = users.values()
+    require(leaf != robin, "two independent drop recipients")
+
+    def partner(user):
+        pad.order("companion", user, lambda r: r.get("partner") == users[user] and r["other"] == "online")
+        pad.order("peer.expect", name, lambda r: not r["otherFound"])
+    partner("leaf/叶青")
+    exercise.test(pad, ["Native/testDropCancel"], ["review", "cancelled"], "drop-cancel")
+    pad.wait(lambda r: r["peer"] == leaf and not r["working"] and not r["busy"] and
+             not r["found"] and not r["otherFound"] and r["pending"] == r["jobs"] == 0)
+    require(True, "cancel cleared the temporary copy without submitting to the first contact")
+    partner("robin/江野")
+    pad.order("peer.reading", "on")
+    exercise.test(pad, ["Native/testDropReview"], ["review"], "drop-review")
+    pad.wait(lambda r: r["peer"] == robin and not r["found"] and not r["otherFound"]
+             and r["pending"] == r["jobs"] == 1)
+    data = pad.path.parent.parent.resolve()
+    copies = [p for p in data.rglob("scratch/job-*/0/*") if p.is_file() and not p.is_symlink()]
+    require(len(copies) == 1 and copies[0].resolve().is_relative_to(data) and copies[0].read_bytes() == content,
+            "one byte-identical temporary drag copy, awaiting user approval")
+    exercise.test(pad, ["Native/testDropSend"], ["sent"], "drop-send")
+    pad.wait(lambda r: r["peer"] == robin and not r["working"] and not r["busy"] and r["jobs"] == r["pending"] == 0
+             and r["copies"] == 1 and r["otherFound"] and r["mark"] == "read")
+    require(not copies[0].exists() and (pad.path/name).read_bytes() == content,
+            "submission removed the temporary file and preserved its source")
+    pad.order("peer.download", name, lambda r: r.get("digest") == hashlib.sha256(content).hexdigest()
+              and not r["otherBusy"])
+    require(True, "drag handoff to second contact, SHA256 matched "+hashlib.sha256(content).hexdigest())
+    partner("leaf/叶青")
+    require(True, "first contact still has no copy")
+    pad.order("companion", "robin/江野", lambda r: r.get("partner") == robin and r["other"] == "online")
+    text = "\n".join(f"Lake {i} · 湖畔 🌱" for i in range(1, 10))
+    pad.order("peer.send", text, lambda r: r["copies"] == 1 and r["otherMark"] == "read")
+    exercise.test(pad, ["TranscriptTests/testDraftAcknowledgements", "Native/testPaste"], ["draft", "sent"], "paste")
+    pad.order("peer.expect", text+"7", lambda r: r["copies"] == 1 and r["otherFound"] and r["mark"] == "read")
+    require(True, "nine lines pasted, edited and delivered intact with one read receipt")
+    sim("terminate", device, bundle)
+
+
 def populate(pad):
     other = pair(pad)
     pad.view("thread")
@@ -256,6 +309,30 @@ def library(device, cert):
     require(guest != phone.id, "contact accepted on screen and confirmed on the other device")
     exercise.test(phone, ["Native/testInbox"], ["recent", "actions", "groups", "group", "search"], "threads")
     phone.wait(lambda r: r["friends"] == 5 and r["joined"] and r["listed"] >= 5)
+    sim("terminate", device, bundle)
+    lookup = Native("phone", device, "phone-lookup-upgrade")
+    lookup.authenticate(port, first.id)
+    lookup.wait(lambda r: r["friends"] == 5 and not r["requests"])
+    guest = lookup.order("companion", "kevin/林越", lambda r: r.get("partner") and r["other"] == "online"
+                         and not r["otherRequests"] and not r["people"])["partner"]
+    require(guest != first.id, "new contact has a separate identity")
+    exercise.test(lookup, ["TranscriptTests/testUsername", "Native/testLookup"], ["matched", "waiting"], "lookup")
+    lookup.wait(lambda r: r["requests"] == r["otherRequests"] == 1 and r["friends"] == 5)
+    lookup.order("peer.accept", first.id, lambda r: r["friends"] == 6 and r["people"] == 1
+                 and not r["requests"] and not r["otherRequests"])
+    exercise.test(lookup, ["Native/testAccepted"], ["ready", "conversation"], "accepted")
+    lookup.wait(lambda r: r["peer"] == guest and r["friends"] == 6)
+    require(True, "mixed case @username opened the correct chat after the independent peer accepted")
+    sim("terminate", device, bundle)
+    profile = Native("phone", device, "phone-profile-upgrade")
+    profile.authenticate(port, first.id)
+    profile.wait(lambda r: r["friends"] == 6)
+    before = profile.order("companion", "kevin/林越", lambda r: r.get("partner") == guest and
+                           r["other"] == "online" and r["people"] == 1)
+    require(not before["edited"] and not before["shared"], "matched the original profile before editing it")
+    exercise.test(profile, ["Native/testProfile"], ["editing", "updated"], "profile")
+    profile.wait(lambda r: r["id"] == first.id and r["edited"] and r["shared"])
+    require(True, "same account, updated nickname and avatar seen by friend, own biography received from server")
     sim("terminate", device, bundle)
 
 
@@ -556,7 +633,11 @@ def run(device, role, operation, cert):
             if operation is account:
                 print("Account entry diagnostics limited to test summary and approved screens")
                 raise
-            old.diagnosis({roster: "roster", document: "document", library: "library", pinyin: "pinyin", picker: "picker", identity: "identity"}.get(operation, role), device)
+            name = {roster: "roster", document: "document", library: "library", pinyin: "pinyin",
+                    picker: "picker", identity: "identity", drop: "drop"}.get(operation, role)
+            if operation.__name__ in ("controls", "measure"):
+                name = operation.__name__
+            old.diagnosis(name, device)
         finally:
             raise
     finally:
@@ -578,6 +659,11 @@ if __name__ == "__main__":
             run(device, "tablet", migrate, cert)
         elif sys.argv[1] == "tablet":
             run(tablets[0]["udid"], "tablet", tablet, cert)
+        elif sys.argv[1] == "drop":
+            require(len(tablets) >= 2 and tablets[0]["udid"] != tablets[1]["udid"],
+                    "separate iPad for drag handoff")
+            print("Drag on", tablets[1]["name"], flush=True)
+            run(tablets[1]["udid"], "tablet", drop, cert)
         elif sys.argv[1] == "identity":
             require(len(phones) >= 2 and phones[0]["udid"] != phones[-1]["udid"],
                     "identity comparison and ordinary photo picker have different libraries")
@@ -603,7 +689,12 @@ if __name__ == "__main__":
             print("Document picker on", phones[1]["name"], flush=True)
             run(phones[1]["udid"], "phone", document, cert)
         elif sys.argv[1] == "library":
-            run(phones[0]["udid"], "phone", library, cert)
+            index = 2 if os.environ.get("SCOPE") == "contacts" else 0
+            require(index == 0 or (len(phones) >= 4 and phones[index]["udid"] not in
+                                   (phones[0]["udid"], phones[1]["udid"], phones[-1]["udid"])),
+                    "separate phone for lookup and profile edits")
+            print("Directory on", phones[index]["name"], flush=True)
+            run(phones[index]["udid"], "phone", library, cert)
         elif sys.argv[1] == "pinyin":
             index = 1 if os.environ.get("SCOPE") in ("interaction", "typing", "review") else 0
             require(len(phones) > index and (index == 0 or phones[1]["udid"] != phones[0]["udid"]),

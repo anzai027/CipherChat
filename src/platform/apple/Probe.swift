@@ -1,5 +1,26 @@
 #if targetEnvironment(simulator)
 import UIKit
+import SwiftUI
+
+// 只在指定模拟器上提供拖动起点，接收端使用应用原有的系统拖放入口。
+struct SampleDocument: View {
+    var body: some View {
+        Label("trail.txt", systemImage: "doc.text")
+            .font(.headline)
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("drop.trail")
+            .onDrag {
+                let path = URL.documentsDirectory.appending(path: "Checks/trail.txt")
+                guard let item = NSItemProvider(contentsOf: path) else { return NSItemProvider() }
+                item.suggestedName = "trail.txt"
+                return item
+            }
+            .padding()
+    }
+}
 
 // 只记耗时、行数和位移，不记录消息、账号或会话标识。
 @MainActor

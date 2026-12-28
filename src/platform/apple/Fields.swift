@@ -1,5 +1,34 @@
 import Foundation
 
+// 与服务器一致，先检查原始字符，再统一英文字母大小写。
+enum Username {
+    static func normalized(_ text: String) -> String? {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.first == "@" { value.removeFirst() }
+        guard (3...24).contains(value.utf8.count), value.utf8.allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95
+        }) else { return nil }
+        return value.lowercased()
+    }
+}
+
+// 注册与修改资料共用提示，提交时仍由 Panel 和服务器校验。
+enum Nickname {
+    static func issue(_ text: String) -> String {
+        let units = text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars
+        if units.isEmpty { return "请填写昵称。" }
+        if units.count > 24 { return "昵称最多 24 个字。" }
+        for ch in units where ch != "_" && ch != "-" {
+            switch ch.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber: continue
+            default: return "昵称可用汉字、字母、数字、下划线或短横线，请去掉空格和其他符号。"
+            }
+        }
+        return ""
+    }
+}
+
 // 两次输入须与业务层使用的 UTF-8 字节一致。
 enum Password {
     static func same(_ first: String, _ second: String) -> Bool {

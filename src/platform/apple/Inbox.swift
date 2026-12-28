@@ -139,6 +139,7 @@ struct Inbox: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(wide ? .immediately : .interactively)
         .searchable(text: $search, isPresented: $searching, prompt: wide ? "搜索会话" : "搜索昵称、用户名或群聊")
         .navigationTitle(scopes[scope])
         .toolbar {

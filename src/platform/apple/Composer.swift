@@ -9,14 +9,22 @@ struct Composer: View {
     var key: String
     let allowed: () -> Bool
     private var draft: String { route.draft(key).text }
+    private var excess: Int { route.draft(key).excess }
     private var canSend: Bool {
-        allowed() && !route.draft(key).waiting && !composing && client.active && route.selection == key &&
+        allowed() && !route.draft(key).waiting && excess == 0 && !composing && client.active && route.selection == key &&
             client.key == key && client.writable &&
             !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var body: some View {
         @Bindable var viewport = viewport
         VStack(spacing: 4) {
+            if excess > 0 && !composing {
+                Label("消息超出 \(String(excess)) 字节，请分成几条发送。", systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(.red)
+                    .frame(maxWidth: 850, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.top, 5)
+                    .accessibilityIdentifier("chat.limit")
+            }
             if !client.chat.str("quote").isEmpty {
                 HStack {
                     RoundedRectangle(cornerRadius: 2).fill(Color.jade).frame(width: 3)
@@ -75,7 +83,6 @@ struct Composer: View {
     }
     private func send() {
         guard canSend else { return }
-        guard draft.utf8.count <= 8192 else { client.notify("消息太长，请分成几条发送"); return }
         guard let id = client.outbox.begin(route.draft(key), key: key) else { return }
         client.send("send", [draft, id])
     }

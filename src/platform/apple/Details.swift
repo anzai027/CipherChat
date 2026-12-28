@@ -185,9 +185,9 @@ struct Verification: View {
                         scan = client.digits
                     }
                     .disabled(client.device.flag("busy") || !client.online || trust == "changed")
-                    .confirmationDialog("二维码来自独立可信渠道吗？", isPresented: Binding(
+                    .alert("二维码来自独立可信渠道吗？", isPresented: Binding(
                         get: { !scan.isEmpty }, set: { if !$0 { scan = "" } }
-                    ), titleVisibility: .visible, presenting: scan) { value in
+                    ), presenting: scan) { value in
                         Button("选择图片并核验") {
                             guard account == client.key, value == client.digits, !value.isEmpty else {
                                 client.notify("会话或安全号码已变化，请重新核对")
