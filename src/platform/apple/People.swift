@@ -126,6 +126,8 @@ struct AddFriend: View {
                                 Button("接受好友申请") { client.send("relate", [id, "accept"]) }
                             } else {
                                 Label("已发送申请", systemImage: "checkmark")
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityLabel("已发送申请")
                                     .accessibilityIdentifier("people.waiting")
                             }
                         } else if id != client.profile.str("account") {

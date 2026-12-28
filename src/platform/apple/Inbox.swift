@@ -30,38 +30,53 @@ struct ThreadRow: View {
     let entry: Draft
     private var draft: String { entry.text }
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var words
     private var row: Fields { item.row }
     private var unread: Int { row.int("unread") }
     private var muted: Bool { row.flag("muted") }
+    private var stacked: Bool { type >= .xxLarge || (words && !row.str("mark").isEmpty) }
+    @ViewBuilder private var metadata: some View {
+        if !row.str("mark").isEmpty { Receipt(mark: row.str("mark")) }
+        Text(item.timestamp).font(.caption)
+            .foregroundStyle(unread > 0 && !muted ? Color.jade : Color(uiColor: .stamp))
+            .lineLimit(1).layoutPriority(1)
+    }
     var body: some View {
         HStack(spacing: 12) {
             Avatar(key: item.id, name: item.name, glyph: row.str("avatar"), faces: row.rows("faces"), size: min(size, 74))
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Text(item.name).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(item.name).font(.body.weight(.semibold)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     if row.flag("pinned") { Image(systemName: "pin.fill").accessibilityLabel("已置顶") }
                     if muted { Image(systemName: "bell.slash.fill").accessibilityLabel("已静音") }
                     Spacer(minLength: 4)
-                    if !row.str("mark").isEmpty { Receipt(mark: row.str("mark")) }
-                    Text(item.timestamp).font(.caption).foregroundStyle(unread > 0 && !muted ? Color.jade : Color(uiColor: .stamp))
-                        .lineLimit(1).layoutPriority(1)
+                    if !stacked { metadata }
                 }
                 HStack(spacing: 5) {
                     if !draft.isEmpty {
-                        Text("草稿").foregroundStyle(.orange).fontWeight(.medium)
+                        Text("草稿").foregroundStyle(.orange).fontWeight(.medium).lineLimit(1)
                     } else if !item.icon.isEmpty {
                         Image(systemName: item.icon).font(.footnote)
                     }
-                    Text(draft.isEmpty ? item.preview : draft).lineLimit(1)
+                    Text(draft.isEmpty ? item.preview : draft).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     Spacer(minLength: 2)
                     if unread > 0 {
                         Text(unread > 99 ? "99+" : String(unread)).font(.caption.bold().monospacedDigit())
-                            .foregroundStyle(.white).padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
-                            .background(muted ? Color.gray : .pine, in: Capsule())
+                            .foregroundStyle(muted ? Color.primary : Color.white)
+                            .padding(.horizontal, 6).frame(minWidth: 22, minHeight: 22)
+                            .background(muted ? Color(uiColor: .secondarySystemFill) : .pine, in: Capsule())
                             .accessibilityLabel("\(unread) 条未读").layoutPriority(1)
                     }
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
+                if stacked {
+                    if type.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 2) { metadata }
+                    } else {
+                        HStack(spacing: 5) { metadata }
+                    }
+                }
             }
             .imageScale(.small)
         }

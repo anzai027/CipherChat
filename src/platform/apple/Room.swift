@@ -16,7 +16,7 @@ struct Room: View {
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
     private var exposed: Bool {
-        visible && session == client.epoch && channel == client.key && route.selection == channel &&
+        visible && !client.feed.waiting && session == client.epoch && channel == client.key && route.selection == channel &&
             route.sheet == nil && file == nil && client.preview == nil &&
             client.active && !client.shielding && !client.gate.flag("locked")
     }
@@ -52,11 +52,21 @@ struct Room: View {
             }
             ZStack(alignment: .bottomTrailing) {
                 Paper(style: client.device.int("wallpaper"))
-                Timeline(client: client, channel: channel, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
-                    .record("timeline")
-                EmptyRoom(client: client)
+                if client.feed.waiting {
+                    VStack(spacing: 12) {
+                        Text("正在重新读取会话").font(.headline)
+                        Button("重新加载") { client.send("refresh") }
+                    }
+                    .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { viewport.presented = false }
+                } else {
+                    Timeline(client: client, channel: channel, viewport: viewport, reduced: reduce || client.device.flag("reduced"), onChoice: choose)
+                        .record("timeline")
+                    EmptyRoom(client: client)
+                }
             }
-            if client.key == channel {
+            if !client.feed.waiting && client.key == channel {
                 if client.device.flag("pending") || !client.chat.str("fileStatus").isEmpty { Transfers().id(channel) }
                 bottom.id(channel)
             }

@@ -92,8 +92,14 @@ struct Line: Identifiable {
         name = fields.str("sender")
         avatar = fields.str("avatar")
         text = fields.str("body")
-        let clock = fields.str("time").split(separator: " ").last ?? ""
-        time = String(clock.prefix(5))
+        let stamp = fields.int("stamp")
+        if stamp > 0 && stamp < 253_402_300_800_000 {
+            let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
+            time = date.formatted(date: .omitted, time: .shortened)
+        } else {
+            let clock = fields.str("time").split(separator: " ").last ?? ""
+            time = String(clock.prefix(5))
+        }
         mark = fields.str("mark")
         status = fields.str("status")
         divider = fields.str("divider")
@@ -128,6 +134,26 @@ final class Transcript {
     @ObservationIgnored private var identifiers = Set<String>()
     @ObservationIgnored private(set) var revised: Range<Int>?
     private(set) var revision = 0
+    private(set) var waiting = false
+
+    // 会话切换和完整刷新都必须带上可用的消息列表。
+    func receive(_ packet: Fields, key: String, reset: Bool) -> Bool {
+        if waiting && !reset { return false }
+        if packet["patch"] == nil && key.isEmpty && reset {
+            waiting = false
+            return apply([:], key: "", reset: true)
+        }
+        if let patch = packet["patch"] as? Fields,
+           patch["start"] is Int, patch["tail"] is Int, patch["items"] is [Fields],
+           apply(patch, key: key, reset: reset) {
+            if waiting { waiting = false }
+            return true
+        }
+        // 不留下上一位联系人的消息，也不把后续增量当成完整记录。
+        _ = apply([:], key: "", reset: true)
+        waiting = true
+        return false
+    }
 
     // 打开确认框后，原消息可能已移除，或重发资格已改变。
     func allows(_ original: Line, key: String, resend: Bool) -> Bool {

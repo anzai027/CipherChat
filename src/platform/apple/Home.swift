@@ -72,6 +72,9 @@ struct Home: View {
                 }
             }
             .environment(route)
+            .onChange(of: wide) { _, split in
+                if !split { route.inspector = false }
+            }
             .overlay(alignment: .top) { shortcuts(wide: wide) }
             .sheet(item: $route.sheet) { sheet in
                 NavigationStack {

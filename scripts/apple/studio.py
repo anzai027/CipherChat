@@ -213,13 +213,24 @@ def tablet(device, cert):
     pad.view("login")
     pad.authenticate(port)
     take(device, "tablet-empty")
-    populate(pad)
+    robin = populate(pad)
     exercise.test(pad, ["TranscriptTests", "Native/testTablet"],
                   ["portrait", "sheet", "landscape", "triple", "group", "members", "direct"])
     sim("ui", device, "appearance", "dark")
     sim("ui", device, "content_size", "extra-extra-large")
     exercise.test(pad, ["Native/testDark"], ["night", "night-group"], "tablet-dark")
     exercise.test(pad, ["Native/testDrafts"], ["writing", "separate", "restored"], "tablet-drafts")
+    if os.environ.get("SCOPE") == "workspace":
+        exercise.test(pad, ["Native/testWindow"], ["wide", "compact", "expanded"], "window")
+        pad.wait(lambda r: r["peer"] == robin and r["reading"])
+        pad.order("companion", "robin/江野", lambda r: r["other"] == "online" and r.get("partner") == robin)
+        pad.order("peer.select", pad.id, lambda r: r["otherTrust"] == "verified")
+        text = "湖边长椅见。"
+        pad.order("peer.send", text)
+        pad.order("expect", text, lambda r: r["otherFound"] and r["copies"] == 1 and r["otherMark"] == "read"
+                  and r["reading"] and r["peer"] == robin)
+        require(True, "after window resizing, original chat received one new message and returned a read receipt")
+        take(device, "window-arrival")
     sim("terminate", device, bundle)
 
 
@@ -290,6 +301,7 @@ def populate(pad):
             pad.order("mute", who)
     pad.wait(lambda x: x["listed"] == 5 and x["requests"] == 0)
     require(True, "four friends and one encrypted group")
+    return other
 
 
 def library(device, cert):
@@ -689,7 +701,7 @@ if __name__ == "__main__":
             print("Document picker on", phones[1]["name"], flush=True)
             run(phones[1]["udid"], "phone", document, cert)
         elif sys.argv[1] == "library":
-            index = 2 if os.environ.get("SCOPE") == "contacts" else 0
+            index = 2 if os.environ.get("SCOPE") in ("contacts", "workspace") else 0
             require(index == 0 or (len(phones) >= 4 and phones[index]["udid"] not in
                                    (phones[0]["udid"], phones[1]["udid"], phones[-1]["udid"])),
                     "separate phone for lookup and profile edits")

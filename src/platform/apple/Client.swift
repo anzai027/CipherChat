@@ -167,8 +167,13 @@ final class Client {
         if reset || data["people"] != nil { people = data.rows("people") }
         if reset || data["photos"] != nil { photos = data.row("photos") }
         if reset || data["requests"] != nil { requests = data.rows("requests") }
-        if reset || data["patch"] != nil {
-            if !feed.apply(data.row("patch"), key: key, reset: reset) { send("refresh") }
+        if reset || data["patch"] != nil || data["key"] != nil {
+            let blocked = feed.waiting
+            if !feed.receive(data, key: signed ? key : "", reset: reset), !blocked {
+                focusID = ""
+                send("reading", [false])
+                send("refresh")
+            }
 #if targetEnvironment(simulator)
             if let row = feed.rows.first { Probe.data(row.id, clock: data["bridgeClock"], arrived: arrived) }
 #endif

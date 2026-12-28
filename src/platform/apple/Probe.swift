@@ -11,13 +11,15 @@ struct SampleDocument: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
             .contentShape(Rectangle())
-            .accessibilityIdentifier("drop.trail")
             .onDrag {
                 let path = URL.documentsDirectory.appending(path: "Checks/trail.txt")
                 guard let item = NSItemProvider(contentsOf: path) else { return NSItemProvider() }
                 item.suggestedName = "trail.txt"
                 return item
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("trail.txt")
+            .accessibilityIdentifier("drop.trail")
             .padding()
     }
 }

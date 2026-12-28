@@ -55,6 +55,18 @@ final class TranscriptTests: XCTestCase {
         XCTAssertFalse(Password.same("Case", "case"))
     }
 
+    func testSystemClock() {
+        var row = item(1)
+        XCTAssertEqual(Line(row, revision: 1).time, "12:31")
+        for stamp in [1_798_416_060_000, 1_798_459_260_000] {
+            row["stamp"] = stamp
+            let date = Date(timeIntervalSince1970: Double(stamp) / 1000)
+            XCTAssertEqual(Line(row, revision: 2).time, date.formatted(date: .omitted, time: .shortened))
+        }
+        row["stamp"] = Int.max
+        XCTAssertEqual(Line(row, revision: 3).time, "12:31")
+    }
+
     func testPasswordEntry() {
         let first = "a\u{0301}", second = "\u{e1}"
         XCTAssertEqual(first, second)
@@ -145,6 +157,34 @@ final class TranscriptTests: XCTestCase {
         XCTAssertFalse(feed.allows(original, key: key, resend: false))
         XCTAssertTrue(feed.apply(["items": [item(1, key: "g/alice")]], key: "g/alice", reset: true))
         XCTAssertFalse(feed.allows(original, key: "g/alice", resend: false))
+    }
+
+    @MainActor
+    func testMissingChannelHistory() throws {
+        let feed = Transcript()
+        func packet(_ rows: [Fields]) -> Fields {
+            ["patch": ["start": 0, "tail": 0, "items": rows] as Fields]
+        }
+        let alice = packet([item(1)])
+        let group = packet([item(2, key: "g/hill")])
+        XCTAssertTrue(feed.receive(alice, key: "p/alice", reset: true))
+        let old = try XCTUnwrap(feed.rows.first)
+        XCTAssertFalse(feed.receive([:], key: "g/hill", reset: false))
+        XCTAssertTrue(feed.waiting && feed.rows.isEmpty)
+        XCTAssertFalse(feed.allows(old, key: "p/alice", resend: false))
+        XCTAssertFalse(feed.receive(group, key: "g/hill", reset: false))
+        XCTAssertTrue(feed.waiting && feed.rows.isEmpty)
+        XCTAssertFalse(feed.receive(alice, key: "g/hill", reset: true))
+        XCTAssertTrue(feed.waiting && feed.rows.isEmpty)
+        XCTAssertTrue(feed.receive(group, key: "g/hill", reset: true))
+        XCTAssertFalse(feed.waiting)
+        XCTAssertEqual(feed.rows.map(\.message), ["2"])
+        XCTAssertFalse(feed.receive(["patch": ["items": [item(3)]]], key: "p/alice", reset: false))
+        XCTAssertTrue(feed.waiting && feed.rows.isEmpty)
+        XCTAssertTrue(feed.receive([:], key: "", reset: true))
+        XCTAssertFalse(feed.waiting)
+        XCTAssertTrue(feed.receive(packet([]), key: "p/alice", reset: false))
+        XCTAssertTrue(feed.rows.isEmpty)
     }
 
     @MainActor
@@ -880,7 +920,10 @@ final class Native: XCTestCase {
         let input = try find(app.textViews["chat.input"].firstMatch, "drag-room")
         let attach = try find(app.buttons["chat.attach"].firstMatch, "drag-trusted")
         XCTAssertTrue(attach.wait(for: \.isEnabled, toEqual: true, timeout: 6))
-        XCTAssertTrue(start.isHittable && input.isHittable)
+        print("Drag source and editor", start.elementType.rawValue, start.frame, input.frame)
+        XCTAssertEqual(start.label, "trail.txt")
+        XCTAssertTrue(start.isHittable)
+        XCTAssertTrue(input.isHittable)
         XCTAssertLessThan(start.frame.maxX, input.frame.midX)
         let source = start.coordinate(withNormalizedOffset: CGVector(dx: 0.32, dy: 0.5))
         let target = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.54))
@@ -1147,7 +1190,11 @@ final class Native: XCTestCase {
         let input = try find(app.textViews["chat.input"].firstMatch, "night-input")
         XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
         capture("night")
-        try find(app.buttons["thread.group"].firstMatch, "night-group").tap()
+        let group = app.buttons["thread.group"].firstMatch
+        reveal(group, in: app, below: true)
+        try find(group, "night-group")
+        XCTAssertTrue(group.isHittable)
+        group.tap()
         try find(message(app, "带上相机"), "night-members")
         XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
         capture("night-group")
@@ -1239,6 +1286,61 @@ final class Native: XCTestCase {
         XCTAssertEqual(input.value as? String, "Book 103")
         XCTAssertFalse(message(app, "Book 103").exists)
         XCTAssertFalse(app.staticTexts["会话已切换，请重新操作"].exists)
+    }
+
+    @MainActor
+    private func resize(_ window: XCUIElement, width: CGFloat, height: CGFloat) {
+        // 拖动系统窗口的右下角，不在应用内模拟窗口宽度。
+        let area = window.frame
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: area.width - 8, dy: area.height - 8))
+        let end = origin.withOffset(CGVector(dx: width - 8, dy: height - 8))
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+
+    @MainActor
+    func testWindow() throws {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        let window = try find(app.windows.firstMatch, "workspace-window")
+        let row = app.buttons["thread.robin"].firstMatch
+        let input = app.textViews["chat.input"].firstMatch
+        let title = app.buttons["room.title"].firstMatch
+        let list = app.collectionViews["chat.timeline"].firstMatch
+        let done = app.buttons["inspector.done"].firstMatch
+        let line = message(app, "樱花")
+        reveal(row, in: app, below: false)
+        try find(row, "workspace-row").tap()
+        try find(line, "workspace-start")
+        try find(input, "workspace-draft")
+        XCTAssertEqual(input.value as? String, "Map 204")
+        try find(title, "workspace-title").tap()
+        try find(done, "workspace-details")
+        let initial = window.frame
+        print("Window before resize", initial, list.frame)
+        XCTAssertGreaterThanOrEqual(initial.width, 1080)
+        capture("wide")
+        resize(window, width: 520, height: initial.height - 38)
+        let closed = done.waitForNonExistence(timeout: 6)
+        capture("compact")
+        print("Window after shrinking", window.frame, list.frame)
+        XCTAssertTrue(closed)
+        XCTAssertLessThan(window.frame.width, 700)
+        XCTAssertFalse(row.exists && row.isHittable)
+        try find(line, "workspace-compact")
+        XCTAssertTrue(input.isHittable && line.isHittable)
+        XCTAssertEqual(input.value as? String, "Map 204")
+        XCTAssertLessThanOrEqual(list.frame.maxY, input.frame.minY + 2)
+        resize(window, width: initial.width - 14, height: initial.height - 14)
+        let reopened = row.waitForExistence(timeout: 6)
+        capture("expanded")
+        print("Window expanded", window.frame, list.frame)
+        XCTAssertTrue(reopened && row.isHittable)
+        XCTAssertGreaterThanOrEqual(window.frame.width, 700)
+        XCTAssertLessThanOrEqual(row.frame.maxX, list.frame.minX + 2)
+        XCTAssertTrue(input.isHittable && line.isHittable)
+        XCTAssertEqual(input.value as? String, "Map 204")
+        XCTAssertFalse(done.exists || message(app, "Map 204").exists)
     }
 
     @MainActor
@@ -2025,11 +2127,21 @@ final class Native: XCTestCase {
     @MainActor
     private func firstPhoto(_ app: XCUIApplication) throws {
         let cancel = try action(app, "Cancel|取消|Close|关闭|Dismiss", "photo-opened")
+        // 在原有时限内等系统图库出现，避免连续拉取整棵辅助功能树。
         let limit = ProcessInfo.processInfo.systemUptime + 12
-        var visible: CGRect?
-        repeat {
+        var visible = try firstTile(app)
+        if visible == nil {
+            let loaded = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ OR label MATCHES[c] %@", "PXG",
+                "Photos|Collections|图库|照片|精选集|相簿")).firstMatch
+            _ = loaded.waitForExistence(timeout: max(0, limit - ProcessInfo.processInfo.systemUptime))
             visible = try firstTile(app)
-        } while visible == nil && ProcessInfo.processInfo.systemUptime < limit
+        }
+        if visible == nil && ProcessInfo.processInfo.systemUptime < limit {
+            let images = app.images.matching(NSPredicate(format: "identifier BEGINSWITH %@", "PXG"))
+            _ = images.firstMatch.waitForExistence(timeout: max(0, limit - ProcessInfo.processInfo.systemUptime))
+            visible = try firstTile(app)
+        }
         capture("grid")
         guard let rect = visible else {
             let root = try app.snapshot()
