@@ -10,6 +10,9 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <sodium.h>
+#ifdef CIPHERCHAT_SIMULATOR
+#import <QuartzCore/QuartzCore.h>
+#endif
 
 namespace {
 // 整个进程只有一套业务对象，窗口切换不会重建设备或网络连接。
@@ -17,6 +20,14 @@ QObject *dispatcher=nullptr;
 Mobile::Bridge *bridge=nullptr;
 using Receiver=void (^)(NSDictionary<NSString *, id> *);
 Receiver callback;
+
+#ifdef CIPHERCHAT_SIMULATOR
+// 只在业务线程读写，模拟器测量不保留账号或消息。
+struct Clock {
+    double posted=0, arrived=0, selected=0;
+};
+Clock timing;
+#endif
 
 void deliver(NSDictionary *data) {
     dispatch_async(dispatch_get_main_queue(),^{
@@ -46,8 +57,20 @@ void setup() {
         deliver(@{@"existing":@(existing)});
         bridge=new Mobile::Bridge(root,[](const QByteArray &bytes){
             @autoreleasepool {
+#ifdef CIPHERCHAT_SIMULATOR
+                const auto published=CACurrentMediaTime();
+#endif
                 id data=[NSJSONSerialization JSONObjectWithData:bytes.toNSData() options:0 error:nil];
-                if ([data isKindOfClass:NSDictionary.class]) deliver(data);
+                if (![data isKindOfClass:NSDictionary.class]) return;
+#ifdef CIPHERCHAT_SIMULATOR
+                if (timing.selected && [(NSDictionary *)data objectForKey:@"patch"]) {
+                    NSMutableDictionary *snapshot=[data mutableCopy];
+                    snapshot[@"bridgeClock"]=@[@(timing.posted),@(timing.arrived),@(timing.selected),
+                                                @(published),@(CACurrentMediaTime())];
+                    return deliver(snapshot);
+                }
+#endif
+                deliver(data);
             }
         });
         bridge->setParent(dispatcher);
@@ -99,8 +122,18 @@ void Apple::post(std::function<void()> job) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:command options:0 error:nil];
     if (!data || data.length>128*1024) return;
     auto bytes=std::make_shared<QByteArray>(static_cast<const char *>(data.bytes),qsizetype(data.length));
-    Apple::post([bytes]{
+#ifdef CIPHERCHAT_SIMULATOR
+    const auto posted=[command[@"cmd"] isEqual:@"select"] &&
+        qEnvironmentVariable("CIPHERCHAT_CASE")=="tablet-speed-upgrade" ? CACurrentMediaTime() : 0.0;
+#endif
+    Apple::post([=]{
+#ifdef CIPHERCHAT_SIMULATOR
+        if (posted) timing={posted,CACurrentMediaTime(),0};
+#endif
         if (bridge) bridge->call(*bytes);
+#ifdef CIPHERCHAT_SIMULATOR
+        if (posted) timing.selected=CACurrentMediaTime();
+#endif
         sodium_memzero(bytes->data(),size_t(bytes->size()));
     });
 }

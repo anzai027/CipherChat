@@ -4,7 +4,8 @@ import UIKit
 // 只记耗时、行数和位移，不记录消息、账号或会话标识。
 @MainActor
 final class Probe: NSObject {
-    static let enabled = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "tablet-speed-upgrade"
+    static let enabled = ["tablet-speed-upgrade", "tablet-controls-upgrade"].contains(
+        ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] ?? "")
     private static let queue = DispatchQueue(label: "CipherChat.UI.Measure")
     private static let pinyin = ProcessInfo.processInfo.environment["CIPHERCHAT_CASE"] == "phone-pinyin"
     private static var recorded = false
@@ -97,9 +98,17 @@ final class Probe: NSObject {
         misses = 0
     }
 
-    static func data(_ id: String) {
+    static func data(_ id: String, clock: Any?, arrived: CFTimeInterval) {
         guard enabled, received == nil, let item = pending, id.hasPrefix(item.0 + "/") else { return }
-        received = CACurrentMediaTime()
+        let end = CACurrentMediaTime()
+        received = end
+        guard let values = clock as? [Double], values.count == 5 else { return }
+        let marks = [item.1] + values + [arrived, end]
+        guard marks == marks.sorted() else { return }
+        let parts = ["encode", "worker", "select", "publish", "decode", "main", "apply"]
+        for (i, name) in parts.enumerated() {
+            spans[name] = 1000 * (marks[i + 1] - marks[i])
+        }
     }
 
     static func render(_ id: String?) {

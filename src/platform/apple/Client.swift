@@ -1,5 +1,8 @@
 import SwiftUI
 import Observation
+#if targetEnvironment(simulator)
+import QuartzCore
+#endif
 
 @MainActor @Observable
 final class Client {
@@ -112,6 +115,9 @@ final class Client {
     }
 
     func receive(_ data: Fields) {
+#if targetEnvironment(simulator)
+        let arrived = CACurrentMediaTime()
+#endif
         if let value = data["existing"] as? Bool { existing = value }
         if let value = data["failure"] as? String { failure = value }
         guard data.int("v") == 1 else { return }
@@ -164,7 +170,7 @@ final class Client {
         if reset || data["patch"] != nil {
             if !feed.apply(data.row("patch"), key: key, reset: reset) { send("refresh") }
 #if targetEnvironment(simulator)
-            if let row = feed.rows.first { Probe.data(row.id) }
+            if let row = feed.rows.first { Probe.data(row.id, clock: data["bridgeClock"], arrived: arrived) }
 #endif
         }
         for event in data.rows("events") {

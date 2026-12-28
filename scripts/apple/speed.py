@@ -2,6 +2,7 @@
 import json
 import shutil
 import statistics
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -35,6 +36,13 @@ def inspect(path):
     for phase in phases:
         spans = [r[phase] for r in events]
         print("Switch phase median/max ms", phase, round(statistics.median(spans), 3), round(max(spans), 3))
+    parts = ("encode", "worker", "select", "publish", "decode", "main", "apply")
+    require(all(all(k in r and r[k] >= 0 for k in parts) and
+                abs(sum(r[k] for k in parts) - r["model"]) < 0.01 for r in events),
+            "all switch clocks span the full model duration")
+    for name in parts:
+        spans = [r[name] for r in events]
+        print("Bridge phase median/max ms", name, round(statistics.median(spans), 3), round(max(spans), 3))
     require(events[0]["reused"] == 0 and all(row["reused"] == 1 for row in events[1:]),
             "one UIKit stream served all twelve iPad selections")
     for key in ("geometry", "cells"):
@@ -111,7 +119,60 @@ def measure(device, cert):
             shutil.copyfile(metrics, evidence/"timing.jsonl")
 
 
+def controls(device, cert):
+    # 每个输入设备用例都重新打开同一份真实历史，避免前一页的键盘或菜单挡住后一项。
+    pad = start(device, "tablet", cert, album="controls")
+    port = (pad.path/"port").read_text()
+    pad.configure(port)
+    pad.authenticate(port)
+    for count, (user, text) in enumerate([("leaf/叶青", "下午在图书馆碰面吧"),
+                                          ("robin/江野", "新的地图已经寄出，明天见。")], 1):
+        robin = connect(pad, user, count)
+        pad.order("peer.send", text)
+        pad.order("expect", text, lambda x: x["found"] and x["otherFound"] and x["copies"] == 1)
+    pad.wait(lambda r: r["listed"] == 2 and r["friends"] == 2)
+    tests = [("pointer", "Pointer", ["hover", "opened", "menu", "closed"]),
+             ("escape", "EscapeKey", ["multiline", "hidden"]),
+             ("add", "NewContactKey", ["new"]),
+             ("find", "SearchKey", ["filtered"]),
+             ("focused", "FocusedKeys", ["composed", "sent", "new", "find"])]
+    errors = []
+    sim("terminate", device, bundle)
+    for name, case, screens in tests:
+        current = Native("tablet", device, "tablet-controls-upgrade")
+        current.authenticate(port, pad.id)
+        current.wait(lambda r: r["listed"] == 2 and r["friends"] == 2)
+        cases = ["Native/test"+case]
+        if name == "focused":
+            current.order("companion", "robin/江野", lambda r: r.get("partner") == robin and r.get("other") == "online")
+            current.order("peer.select", current.id, lambda r: r["otherTrust"] == "verified")
+            current.order("peer.reading", "on")
+            cases = ["TranscriptTests/testMarkedText", "TranscriptTests/testConfirmedMessage",
+                     "TranscriptTests/testConversationBoundary"] + cases
+        try:
+            exercise.test(current, cases, screens, name)
+            if name == "focused":
+                current.order("peer.expect", "Map 425", lambda r: r["otherFound"] and r["copies"] == 1 and r["mark"] == "read")
+                require(True, "one keyboard message seen and read by the authenticated peer")
+        except RuntimeError as error:
+            errors.append(name)
+            print("FAILED", name, str(error)[:160], flush=True)
+        finally:
+            metrics = current.path/"metrics.jsonl"
+            if metrics.is_file():
+                shutil.copyfile(metrics, evidence/"controls.jsonl")
+            sim("terminate", device, bundle)
+    if errors:
+        raise RuntimeError("iPad input checks failed: "+", ".join(errors))
+
+
 if __name__ == "__main__":
     _, tablets = devices()
     with tempfile.TemporaryDirectory() as folder:
-        run(tablets[0]["udid"], "tablet", measure, inputs(Path(folder)))
+        if sys.argv[1:] not in ([], ["controls"]):
+            raise ValueError("expected no argument or controls")
+        index = 1 if sys.argv[1:] else 0
+        require(len(tablets) > index and (not index or tablets[index]["udid"] != tablets[0]["udid"]),
+                "independent iPad for input and scrolling")
+        print("Selected", tablets[index]["name"], flush=True)
+        run(tablets[index]["udid"], "tablet", controls if index else measure, inputs(Path(folder)))

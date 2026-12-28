@@ -18,27 +18,42 @@ final class Writer: UITextView {
         let original = super.keyCommands ?? []
         return markedTextRange == nil ? shortcuts + original : original
     }
-    static func sending(_ key: UIKeyboardHIDUsage, flags: UIKeyModifierFlags) -> Bool {
+    static func sending(_ key: UIKeyboardHIDUsage, flags: UIKeyModifierFlags, event: UIKeyModifierFlags = []) -> Bool {
         (key == .keyboardReturnOrEnter || key == .keypadEnter) &&
-        flags.intersection([.command, .alternate, .control, .shift]) == .command
+        flags.union(event).intersection([.command, .alternate, .control, .shift]) == .command
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         // 有些键盘把组合键直接交给文本视图，保留普通回车和拼音选字。
-        guard markedTextRange == nil, presses.count == 1, let key = presses.first?.key else {
+        guard isFirstResponder, markedTextRange == nil else {
             super.pressesBegan(presses, with: event)
             return
         }
-        if Self.sending(key.keyCode, flags: key.modifierFlags) {
+        let flags = event?.modifierFlags ?? []
+        let keys = presses.lazy.filter { press in
+            guard let key = press.key else { return true }
+            return key.keyCode != .keyboardLeftGUI && key.keyCode != .keyboardRightGUI
+        }
+        guard keys.count == 1, let press = keys.first, let key = press.key else {
+            super.pressesBegan(presses, with: event)
+            return
+        }
 #if targetEnvironment(simulator)
-            Probe.record("shortcut", ["press": 1])
+        if key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter {
+            Probe.record("shortcut", ["command": key.modifierFlags.contains(.command) ? 1 : 0,
+                                      "event": flags.contains(.command) ? 1 : 0])
+        }
 #endif
+        if Self.sending(key.keyCode, flags: key.modifierFlags, event: flags) {
             submit?()
-        } else if key.keyCode == .keyboardEscape && key.modifierFlags.isEmpty {
+        } else if key.keyCode == .keyboardEscape && key.modifierFlags.union(flags).isEmpty {
             close()
         } else {
             super.pressesBegan(presses, with: event)
+            return
         }
+        let rest = presses.subtracting([press])
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
     }
 
     @objc func sendNow(_ command: UIKeyCommand) {
@@ -60,6 +75,12 @@ struct Editor: UIViewRepresentable {
     class Coordinator: NSObject, UITextViewDelegate {
         var editor: Editor
         init(_ editor: Editor) { self.editor = editor }
+#if targetEnvironment(simulator)
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText value: String) -> Bool {
+            if value == "\n" || value == "\r" { Probe.record("shortcut", ["newline": 1]) }
+            return true
+        }
+#endif
         func textViewDidChange(_ view: UITextView) {
             let marked = view.markedTextRange != nil
 #if targetEnvironment(simulator)

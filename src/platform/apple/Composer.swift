@@ -7,9 +7,10 @@ struct Composer: View {
     var viewport: Viewport
     @State private var composing = false
     var key: String
+    let allowed: () -> Bool
     private var draft: String { route.draft(key).text }
     private var canSend: Bool {
-        !route.draft(key).waiting && !composing && client.active && route.selection == key &&
+        allowed() && !route.draft(key).waiting && !composing && client.active && route.selection == key &&
             client.key == key && client.writable &&
             !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -62,7 +63,7 @@ struct Composer: View {
                         .frame(width: 44, height: 44).contentShape(Circle())
                 }
                 .accessibilityLabel("发送").accessibilityIdentifier("chat.send").disabled(!canSend)
-                if viewport.writing && !composing {
+                if viewport.writing && !composing && allowed() {
                     action.keyboardShortcut(.return, modifiers: .command)
                 } else {
                     action

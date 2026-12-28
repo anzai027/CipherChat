@@ -85,6 +85,37 @@ final class TranscriptTests: XCTestCase {
     }
 
     @MainActor
+    func testConfirmedMessage() throws {
+        let feed = Transcript()
+        let key = "p/alice"
+        var row = item(1)
+        row["resend"] = true
+        row["version"] = 4
+        row["mine"] = true
+        XCTAssertTrue(feed.apply(["items": [row]], key: key, reset: true))
+        let original = try XCTUnwrap(feed.rows.first)
+        XCTAssertTrue(feed.allows(original, key: key, resend: true))
+        XCTAssertTrue(feed.allows(original, key: key, resend: false))
+        XCTAssertFalse(feed.allows(original, key: "g/alice", resend: false))
+        var bad = row
+        bad["author"] = "bob"
+        XCTAssertFalse(feed.apply(["items": [bad]], key: key, reset: false))
+        bad = row
+        bad["id"] = "2"
+        XCTAssertFalse(feed.apply(["items": [bad]], key: key, reset: true))
+        row["version"] = 5
+        XCTAssertTrue(feed.apply(["items": [row]], key: key, reset: false))
+        XCTAssertFalse(feed.allows(original, key: key, resend: true))
+        row["pending"] = true
+        row["resend"] = false
+        XCTAssertTrue(feed.apply(["items": [row]], key: key, reset: false))
+        XCTAssertFalse(feed.allows(original, key: key, resend: false))
+        XCTAssertTrue(feed.apply([:], key: key, reset: false))
+        XCTAssertFalse(feed.allows(original, key: key, resend: false))
+        XCTAssertTrue(feed.apply(["items": [item(1, key: "g/alice")]], key: "g/alice", reset: true))
+        XCTAssertFalse(feed.allows(original, key: "g/alice", resend: false))
+    }
+
     func testConversationBoundary() throws {
         let feed = Transcript()
         let a = item(1), b = item(2)
@@ -303,6 +334,10 @@ final class TranscriptTests: XCTestCase {
     @MainActor
     func testMarkedText() throws {
         XCTAssertTrue(Writer.sending(.keyboardReturnOrEnter, flags: .command))
+        XCTAssertTrue(Writer.sending(.keyboardReturnOrEnter, flags: [], event: .command))
+        XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: .shift, event: .command))
+        XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: .command, event: .alternate))
+        XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: .control, event: .command))
         XCTAssertTrue(Writer.sending(.keypadEnter, flags: [.command, .numericPad]))
         XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: []))
         XCTAssertFalse(Writer.sending(.keyboardReturnOrEnter, flags: [.shift, .command]))
@@ -799,9 +834,96 @@ final class Native: XCTestCase {
     }
 
     @MainActor
+    private func sidebar() throws -> XCUIApplication {
+        let app = try screen()
+        XCUIDevice.shared.orientation = .landscapeRight
+        try find(app.buttons["thread.leaf"].firstMatch, "sidebar-leaf")
+        try find(app.buttons["thread.robin"].firstMatch, "sidebar-robin")
+        return app
+    }
+
+    @MainActor
+    func testPointer() throws {
+        let app = try sidebar()
+        let row = app.buttons["thread.robin"].firstMatch
+        row.hover()
+        capture("hover")
+        row.click()
+        let line = try find(message(app, "新的地图"), "click-open")
+        XCTAssertTrue(row.isHittable && line.isHittable)
+        capture("opened")
+        line.rightClick()
+        let quote = try find(app.buttons["回复"].firstMatch, "right-click")
+        XCTAssertTrue(quote.isHittable)
+        capture("menu")
+        quote.click()
+        let cancel = try find(app.buttons["取消回复"].firstMatch, "click-quote")
+        cancel.click()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(line.isHittable)
+        capture("closed")
+    }
+
+    @MainActor
+    func testNewContactKey() throws {
+        let app = try sidebar()
+        app.typeKey("n", modifierFlags: .command)
+        try find(app.navigationBars["添加好友"].firstMatch, "new-contact")
+        try find(app.textFields.firstMatch, "new-name")
+        capture("new")
+        try find(app.buttons["完成"].firstMatch, "new-dismiss").tap()
+        XCTAssertTrue(app.navigationBars["添加好友"].firstMatch.waitForNonExistence(timeout: 6))
+    }
+
+    @MainActor
+    func testSearchKey() throws {
+        let app = try sidebar()
+        app.typeKey("f", modifierFlags: .command)
+        let search = try find(app.searchFields.firstMatch, "sidebar-search")
+        XCTAssertTrue(search.isHittable)
+        try typing(app)
+        search.typeText("robin")
+        XCTAssertTrue(app.buttons["thread.leaf"].firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["thread.robin"].firstMatch.isHittable)
+        capture("filtered")
+    }
+
+    @MainActor
+    func testEscapeKey() throws {
+        let app = try sidebar()
+        app.buttons["thread.robin"].firstMatch.tap()
+        try find(message(app, "新的地图"), "edit-open")
+        let input = try find(app.textViews["chat.input"].firstMatch, "edit-field")
+        input.tap()
+        try typing(app)
+        input.typeText("First\nSecond")
+        entered(input, "First\nSecond")
+        XCTAssertEqual(input.value as? String, "First\nSecond")
+        XCTAssertFalse(message(app, "First").exists)
+        capture("multiline")
+        input.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(input.value as? String, "First\nSecond")
+        XCTAssertFalse(message(app, "First").exists)
+        capture("hidden")
+    }
+
+    @MainActor
+    func testFocusedKeys() throws {
+        let app = try sidebar()
+        app.buttons["thread.robin"].firstMatch.tap()
+        try compose(app, focused: true)
+    }
+
+    @MainActor
     func testKeys() throws {
         let app = try screen()
         XCUIDevice.shared.orientation = .landscapeRight
+        try compose(app, focused: false)
+    }
+
+    @MainActor
+    private func compose(_ app: XCUIApplication, focused: Bool) throws {
         let latest = try find(message(app, "新的地图"), "keys-thread")
         let input = try find(app.textViews["chat.input"].firstMatch, "keys-input")
         input.tap()
@@ -812,13 +934,18 @@ final class Native: XCTestCase {
         let send = try find(app.buttons["chat.send"].firstMatch, "keys-send")
         XCTAssertTrue(send.isEnabled)
         capture("composed")
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        let target: XCUIElement = focused ? input : app
+        if focused {
+            input.typeKey(XCUIKeyboardKey.return, modifierFlags: .command)
+        } else {
+            target.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        }
         let sent = try find(message(app, "Map 425"), "keys-delivered")
         XCTAssertTrue(sent.isHittable && latest.isHittable)
         XCTAssertFalse(send.isEnabled)
         XCTAssertNotEqual(input.value as? String, "Map 425")
         capture("sent")
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        target.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
         app.typeKey("n", modifierFlags: .command)
         try find(app.navigationBars["添加好友"].firstMatch, "shortcut-add")

@@ -8,7 +8,7 @@ on:
         description: Simulator coverage and packaging
         type: choice
         default: release
-        options: [phone, tablet, account, access, roster, forms, upgrade, cross, personal, typing, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
+        options: [phone, tablet, account, access, roster, forms, upgrade, cross, personal, typing, controls, speed, navigation, document, review, library, picker, identity, photos, offline, pinyin, interaction, release]
 permissions:
   contents: read
 concurrency:
@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      SCOPE: ${{ inputs.suite || 'photos' }}
+      SCOPE: ${{ inputs.suite || 'controls' }}
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CMAKE_BUILD_PARALLEL_LEVEL: 3
     defaults:
@@ -137,8 +137,11 @@ jobs:
       - name: Upgrade a populated v17 iPhone and talk to native iPad
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && steps.baseline.outcome == 'success' && steps.service.outcome == 'success' && env.SCOPE == 'cross'"
         run: python3 -u scripts/apple/cross.py 2>&1 | tee evidence/cross.log
+      - name: Check iPad pointer and hardware keyboard events separately
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && env.SCOPE == 'controls'"
+        run: python3 -u scripts/apple/speed.py controls 2>&1 | tee evidence/controls.log
       - name: Measure iPad switching, pagination and scrolling
-        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'forms' || env.SCOPE == 'navigation' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
+        if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'speed' || env.SCOPE == 'controls' || env.SCOPE == 'forms' || env.SCOPE == 'navigation' || env.SCOPE == 'interaction' || env.SCOPE == 'review')"
         run: python3 -u scripts/apple/speed.py 2>&1 | tee evidence/speed.log
       - name: Type with the Apple Simplified Chinese Pinyin keyboard
         if: "!cancelled() && steps.simulator.outcome == 'success' && steps.driver.outcome == 'success' && (env.SCOPE == 'pinyin' || env.SCOPE == 'interaction' || env.SCOPE == 'typing' || env.SCOPE == 'review')"

@@ -15,11 +15,17 @@ struct Room: View {
     @State private var file: Export?
     private var group: Bool { client.key.hasPrefix("g/") }
     private var current: Fields { group ? client.group : client.contact }
+    private var exposed: Bool {
+        visible && session == client.epoch && channel == client.key && route.selection == channel &&
+            route.sheet == nil && file == nil && client.preview == nil &&
+            client.active && !client.shielding && !client.gate.flag("locked")
+    }
+    private var interactive: Bool {
+        exposed && viewport.erase == nil && viewport.retry == nil &&
+            !client.device.flag("busy") && !client.device.flag("pending")
+    }
     private var watching: Bool {
-        visible && viewport.presented && viewport.bottom && !client.chat.flag("detached") &&
-            session == client.epoch && channel == client.key && route.sheet == nil &&
-            client.active && client.online && !client.gate.flag("locked") && client.preview == nil &&
-            file == nil && route.selection == client.key
+        exposed && viewport.presented && viewport.bottom && !client.chat.flag("detached") && client.online
     }
     private var subtitle: String {
         if !client.online { return "正在重新连接…" }
@@ -56,7 +62,7 @@ struct Room: View {
             }
         }
         .onDrop(of: [.data, .image, .fileURL], isTargeted: $dragging) { items in
-            guard client.key == channel, client.key == route.selection, client.writable, !client.device.flag("busy"),
+            guard interactive, client.writable,
                   client.chat.flag("attachments"), !client.chat.flag("fileBusy"),
                   !client.chat.flag("fileRetry") else {
                 client.notify("请先确认收件人身份，或等当前传输完成")
@@ -90,12 +96,18 @@ struct Room: View {
         .confirmationDialog("在本机删除此消息？", isPresented: Binding(
             get: { viewport.erase != nil }, set: { if !$0 { viewport.erase = nil } }
         ), titleVisibility: .visible, presenting: viewport.erase) { item in
-            Button("删除", role: .destructive) { client.send("erase", [item.message, item.author, true]) }
+            Button("删除", role: .destructive) {
+                guard exposed, client.feed.allows(item, key: channel, resend: false) else { return }
+                client.send("erase", [item.message, item.author, true])
+            }
         } message: { _ in Text("其他人的设备上仍会保留这条消息。") }
         .confirmationDialog("重新发送这条消息？", isPresented: Binding(
             get: { viewport.retry != nil }, set: { if !$0 { viewport.retry = nil } }
         ), titleVisibility: .visible, presenting: viewport.retry) { item in
-            Button("重新发送") { client.send("resend", [item.message, item.version]) }
+            Button("重新发送") {
+                guard exposed, client.writable, client.feed.allows(item, key: channel, resend: true) else { return }
+                client.send("resend", [item.message, item.version])
+            }
         } message: { _ in Text("将使用当前已确认的设备身份和群成员列表。") }
         .onChange(of: channel) { _, _ in file = nil }
         .modifier(ExportSheet(file: $file) { item in
@@ -165,7 +177,7 @@ struct Room: View {
                 Button("核对安全号码后可发送文件", systemImage: "shield") { route.sheet = .verify }
                     .font(.footnote).padding(.vertical, 8)
             }
-            Composer(viewport: viewport, key: client.key)
+            Composer(viewport: viewport, key: channel, allowed: { interactive })
         } else if !group && !client.archived && ["new", "changed"].contains(client.chat.str("trust")) {
             Button(client.chat.str("trust") == "new" ? "确认对方设备" : "设备身份已变化，请重新核验", systemImage: "lock.shield") {
                 route.sheet = .verify
@@ -178,7 +190,7 @@ struct Room: View {
         }
     }
     private func choose(_ action: Choice, line: Line) {
-        guard channel == client.key, route.selection == client.key && client.key + "/" + line.author + "/" + line.message == line.id else { return }
+        guard exposed, line.belongs(to: channel) else { return }
         switch action {
         case .copy: client.send("copy", [line.text]); client.notify("已复制，剪贴板将在一分钟后清除")
         case .reply:

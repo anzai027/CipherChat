@@ -80,6 +80,9 @@ struct Line: Identifiable {
     let version: Int
     let revision: Int
     var photo: Bool { attachment && ["image/jpeg", "image/png"].contains(media) }
+    func belongs(to key: String) -> Bool {
+        !key.isEmpty && !message.isEmpty && id == key + "/" + author + "/" + message
+    }
 
     init(_ fields: Fields, revision: Int) {
         self.revision = revision
@@ -126,14 +129,24 @@ final class Transcript {
     @ObservationIgnored private(set) var revised: Range<Int>?
     private(set) var revision = 0
 
+    // 打开确认框后，原消息可能已移除，或重发资格已改变。
+    func allows(_ original: Line, key: String, resend: Bool) -> Bool {
+        guard key == target, original.belongs(to: key),
+              let line = rows.first(where: { $0.id == original.id }),
+              line.text == original.text, line.own == original.own, line.attachment == original.attachment else {
+            return false
+        }
+        if resend { return original.resend && line.resend && line.version == original.version }
+        return !original.pending && !line.pending
+    }
+
     func apply(_ patch: Fields, key: String, reset: Bool) -> Bool {
         let replace = reset || key != target
         let start = patch.int("start"), tail = patch.int("tail")
         let count = replace ? 0 : rows.count
         guard start >= 0, tail >= 0, start <= count, tail <= count - start else { return false }
         let fresh = patch.rows("items").map { Line($0, revision: revision &+ 1) }
-        let prefix = key + "/"
-        guard fresh.allSatisfy({ !$0.message.isEmpty && $0.id.hasPrefix(prefix) }) else { return false }
+        guard fresh.allSatisfy({ $0.belongs(to: key) }) else { return false }
         let range = start..<(count - tail)
         // 只变回执时，旧行标识已通过校验。
         if !replace && range.count == fresh.count &&
